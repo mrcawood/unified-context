@@ -1,0 +1,21 @@
+{
+  "config_version": "1.0.0",
+  "silo": "silo-a",
+  "index": {
+    "path": "../index/context_index.db",
+    "backend": "sqlite"
+  },
+  "sources": [
+    {
+      "id": "kb-main",
+      "kind": "kb",
+      "root": "roots/does-not-exist"
+    }
+  ],
+  "policy_scopes": {
+    "default": {
+      "builtin": "generic-v1"
+    }
+  },
+  "default_policy_ref": "default"
+}

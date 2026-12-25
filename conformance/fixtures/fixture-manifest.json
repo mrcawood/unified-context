@@ -1,0 +1,15 @@
+{
+  "git": {
+    "pinned_path": "notes/alpha.md",
+    "repository": "git/repo-one"
+  },
+  "notes": "Synthetic corpus; no private roots, live identifiers, or secrets.",
+  "schema_version": "1.0.0",
+  "sensitivity": "SYNTHETIC",
+  "silo": "silo-a",
+  "sources": {
+    "git-main": "git",
+    "kb-main": "kb",
+    "workstreams-main": "workstreams"
+  }
+}

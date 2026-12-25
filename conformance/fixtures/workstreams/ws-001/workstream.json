@@ -1,0 +1,10 @@
+{
+  "git_branches": [
+    "synthetic-branch"
+  ],
+  "jira_key": "SYN-001",
+  "manifest_version": "1.0.0",
+  "status": "active",
+  "title": "Synthetic Active Workstream",
+  "workstream_id": "ws-001"
+}

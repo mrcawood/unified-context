@@ -1,0 +1,136 @@
+{
+  "$id": "urn:unified-context:core:turn:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifacts": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "content_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "files": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "identifiers": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "normalized_value": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "interrupted": {
+      "type": "boolean"
+    },
+    "legacy_aliases": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "low_value": {
+      "type": "boolean"
+    },
+    "prompt": {
+      "minLength": 0,
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "session_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "session_uri": {
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    },
+    "silo": {
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "type": "string"
+    },
+    "summary": {
+      "minLength": 0,
+      "type": "string"
+    },
+    "timestamp": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "title": {
+      "minLength": 0,
+      "type": "string"
+    },
+    "turn_index": {
+      "maximum": 1000000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "uri": {
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "uri",
+    "session_uri",
+    "silo",
+    "session_id",
+    "turn_index",
+    "timestamp",
+    "title",
+    "prompt",
+    "summary",
+    "files",
+    "artifacts",
+    "low_value",
+    "interrupted",
+    "identifiers",
+    "legacy_aliases",
+    "content_sha256"
+  ],
+  "title": "Turn",
+  "type": "object"
+}

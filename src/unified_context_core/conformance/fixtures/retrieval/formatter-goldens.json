@@ -1,0 +1,196 @@
+{
+  "cases": [
+    {
+      "expected": "# Context Dossier\n> Freshness: Index Built 2026-12-14T00:00:00+00:00 | KB Commit: 27067c4 (in-sync) | Corpus: 7 docs | Hits: 4\n> Sessions: silo-a 14h old, silo-b STALE (Checksum mismatch)\n\n## Tier 1: Exact Matches\n- **[Exact: SYN-001] Demo Workstream** (workstream) `Path: fixtures/synthetic/workstreams/SYN-001-demo`: workstream_id: SYN-001-demo jira_key: SYN-001 title: Demo Workstream status: active git_branches: ['feature/demo'] # Demo Workstream Notes Implementation notes for portable context retrieval.\n- **[Exact: SYN-001] Beta Phrase Notes** (kb) `Path: fixtures/synthetic/kb/beta.md`: title: Beta Phrase Notes summary: Phrase search example temporal: head status: active updated: 2026-12-02 # Beta Phrase Notes The exact phrase portable context appears here. SYN-001 is referenced.\n- **[Exact: SYN-001] Alpha Retrieval Guide** (kb) `Path: fixtures/synthetic/kb/alpha.md`: title: Alpha Retrieval Guide description: Portable context retrieval guide summary: Alpha summary for baseline capture temporal: living status: active updated: 2026-12-01 # Alpha Retrieval Guide This page explains portable context retrieval. Identifier SYN-001. ## Details Use th\n- **[Exact: SYN-001] SYN-001 Add portable context baseline fixture** (git) `Path: demo-repo@27067c40c7`: SYN-001 Add portable context baseline fixture\n\n## Prior Sessions (Unverified History)\n- **Session `sess-alpha` [silo-b] (2026-12-13 11:00:00Z, Turn 0)**:\n  Prompt: \"portable context from silo b\"\n  Summary: Agent summary (unverified): Silo B summary\n- **Session `sess-alpha` [silo-a] (2026-12-13 10:00:00Z, Turn 0)**:\n  Prompt: \"fix portable context retrieval\"\n  Summary: Agent summary (unverified): Fixed retrieval in alpha.md\n  Files: `alpha.md`\n  Artifacts: `https://example.test/pr/1`",
+      "expected_token_count": 470,
+      "id": "synthetic-search-exact-identifier-dell",
+      "max_tokens": 1400,
+      "meta": {
+        "built_at": "2026-12-14T00:00:00+00:00",
+        "document_count": 7,
+        "kb_commit": "27067c40c78a2bf10725be2d6476dafb83585494",
+        "kb_sync": "in-sync",
+        "session_results": [
+          {
+            "artifacts": "",
+            "files": "",
+            "prompt": "portable context from silo b",
+            "session_id": "sess-alpha",
+            "silo": "silo-b",
+            "summary": "Agent summary (unverified): Silo B summary",
+            "ts": "2026-12-13 11:00:00Z",
+            "turn_index": 0
+          },
+          {
+            "artifacts": "https://example.test/pr/1",
+            "files": "alpha.md",
+            "prompt": "fix portable context retrieval",
+            "session_id": "sess-alpha",
+            "silo": "silo-a",
+            "summary": "Agent summary (unverified): Fixed retrieval in alpha.md",
+            "ts": "2026-12-13 10:00:00Z",
+            "turn_index": 0
+          }
+        ],
+        "session_silo_silo-a_created_at": "2026-12-13T10:00:00+00:00",
+        "session_silo_silo-a_status": "OK",
+        "session_silo_silo-b_message": "Checksum mismatch",
+        "session_silo_silo-b_status": "STALE",
+        "session_silos": "silo-a,silo-b"
+      },
+      "profile": "dell-v1-synthetic",
+      "results": [
+        {
+          "body": "workstream_id: SYN-001-demo jira_key: SYN-001 title: Demo Workstream status: active git_branches: ['feature/demo'] # Demo Workstream Notes Implementation notes for portable context retrieval.",
+          "display_path": "fixtures/synthetic/workstreams/SYN-001-demo",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": true,
+          "source": "workstream",
+          "tier": 1,
+          "title": "Demo Workstream"
+        },
+        {
+          "body": "title: Beta Phrase Notes summary: Phrase search example temporal: head status: active updated: 2026-12-02 # Beta Phrase Notes The exact phrase portable context appears here. SYN-001 is referenced.",
+          "display_path": "fixtures/synthetic/kb/beta.md",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": false,
+          "source": "kb",
+          "tier": 1,
+          "title": "Beta Phrase Notes"
+        },
+        {
+          "body": "title: Alpha Retrieval Guide description: Portable context retrieval guide summary: Alpha summary for baseline capture temporal: living status: active updated: 2026-12-01 # Alpha Retrieval Guide This page explains portable context retrieval. Identifier SYN-001. ## Details Use th",
+          "display_path": "fixtures/synthetic/kb/alpha.md",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": false,
+          "source": "kb",
+          "tier": 1,
+          "title": "Alpha Retrieval Guide"
+        },
+        {
+          "body": "SYN-001 Add portable context baseline fixture",
+          "display_path": "demo-repo@27067c40c7",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": false,
+          "source": "git",
+          "tier": 1,
+          "title": "SYN-001 Add portable context baseline fixture"
+        }
+      ]
+    },
+    {
+      "expected": "# Context Dossier\n> Freshness: Index Built 2026-12-14T00:00:00+00:00 | KB Commit: 27067c4 (in-sync) | Corpus: 7 docs | Hits: 4\n> Sessions: silo-a 14h old, silo-b STALE (Checksum mismatch)\n\n## Tier 1: Exact Matches\n- **[Exact: SYN-001] Demo Workstream** (workstream) `Path: fixtures/synthetic/workstreams/SYN-001-demo`: workstream_id: SYN-001-demo jira_key: SYN-001 title: Demo Workstream status: active git_branches: ['feature/demo'] # Demo Workstream Notes Implementation notes for portable context retrieval.\n- **[Exact: SYN-001] Beta Phrase Notes** (kb) `Path: fixtures/synthetic/kb/beta.md`: title: Beta Phrase Notes summary: Phrase search example temporal: head status: active updated: 2026-12-02 # Beta Phrase Notes The exact phrase portable context appears here. SYN-001 is referenced.\n- **[Exact: SYN-001] Alpha Retrieval Guide** (kb) `Path: fixtures/synthetic/kb/alpha.md`: title: Alpha Retrieval Guide description: Portable context retrieval guide summary: Alpha summary for baseline capture temporal: living status: active updated: 2026-12-01 # Alpha Retrieval Guide This page explains portable context retrieval. Identifier SYN-001. ## Details Use th\n- **[Exact: SYN-001] SYN-001 Add portable context baseline fixture** (git) `Path: demo-repo@27067c40c7`: SYN-001 Add portable context baseline fixture\n\n## Prior Sessions (Unverified History)\n- **Session `sess-alpha` [silo-b] (2026-12-13 11:00:00Z, Turn 0)**:\n  Prompt: \"portable context from silo b\"\n  Summary: Agent summary (unverified): Silo B summary\n- **Session `sess-alpha` [silo-a] (2026-12-13 10:00:00Z, Turn 0)**:\n  Prompt: \"fix portable context retrieval\"\n  Summary: Agent summary (unverified): Fixed retrieval in alpha.md\n  Files: `alpha.md`\n  Artifacts: `https://example.test/pr/1`",
+      "expected_token_count": 470,
+      "id": "synthetic-search-exact-identifier-generic",
+      "max_tokens": 1400,
+      "meta": {
+        "built_at": "2026-12-14T00:00:00+00:00",
+        "document_count": 7,
+        "kb_commit": "27067c40c78a2bf10725be2d6476dafb83585494",
+        "kb_sync": "in-sync",
+        "session_results": [
+          {
+            "artifacts": "",
+            "files": "",
+            "prompt": "portable context from silo b",
+            "session_id": "sess-alpha",
+            "silo": "silo-b",
+            "summary": "Agent summary (unverified): Silo B summary",
+            "ts": "2026-12-13 11:00:00Z",
+            "turn_index": 0
+          },
+          {
+            "artifacts": "https://example.test/pr/1",
+            "files": "alpha.md",
+            "prompt": "fix portable context retrieval",
+            "session_id": "sess-alpha",
+            "silo": "silo-a",
+            "summary": "Agent summary (unverified): Fixed retrieval in alpha.md",
+            "ts": "2026-12-13 10:00:00Z",
+            "turn_index": 0
+          }
+        ],
+        "session_silo_silo-a_created_at": "2026-12-13T10:00:00+00:00",
+        "session_silo_silo-a_status": "OK",
+        "session_silo_silo-b_message": "Checksum mismatch",
+        "session_silo_silo-b_status": "STALE",
+        "session_silos": "silo-a,silo-b"
+      },
+      "profile": "generic-v1",
+      "results": [
+        {
+          "body": "workstream_id: SYN-001-demo jira_key: SYN-001 title: Demo Workstream status: active git_branches: ['feature/demo'] # Demo Workstream Notes Implementation notes for portable context retrieval.",
+          "display_path": "fixtures/synthetic/workstreams/SYN-001-demo",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": true,
+          "source": "workstream",
+          "tier": 1,
+          "title": "Demo Workstream"
+        },
+        {
+          "body": "title: Beta Phrase Notes summary: Phrase search example temporal: head status: active updated: 2026-12-02 # Beta Phrase Notes The exact phrase portable context appears here. SYN-001 is referenced.",
+          "display_path": "fixtures/synthetic/kb/beta.md",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": false,
+          "source": "kb",
+          "tier": 1,
+          "title": "Beta Phrase Notes"
+        },
+        {
+          "body": "title: Alpha Retrieval Guide description: Portable context retrieval guide summary: Alpha summary for baseline capture temporal: living status: active updated: 2026-12-01 # Alpha Retrieval Guide This page explains portable context retrieval. Identifier SYN-001. ## Details Use th",
+          "display_path": "fixtures/synthetic/kb/alpha.md",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": false,
+          "source": "kb",
+          "tier": 1,
+          "title": "Alpha Retrieval Guide"
+        },
+        {
+          "body": "SYN-001 Add portable context baseline fixture",
+          "display_path": "demo-repo@27067c40c7",
+          "is_identifier_hit": true,
+          "matched_identifier": "SYN-001",
+          "pinned_tier1": false,
+          "source": "git",
+          "tier": 1,
+          "title": "SYN-001 Add portable context baseline fixture"
+        }
+      ]
+    },
+    {
+      "expected": "# Context Dossier\n> Freshness: Index Built 2026-01-02T00:00:00+00:00 | KB Commit: unknown (unknown) | Corpus: 6 docs | Hits: 1\n\n## Tier 2: Search Matches\n- **Synthetic Retrieval Guide** [Match: Strong (1/1 terms)] [living/active] (kb) `Path: notes/alpha.md`: title: Synthetic Retrieval Guide description: Alpha beta retrieval overview for synthetic conformance. status: active temporal_policy: living # Synthetic Retrieval Guide Alpha beta gamma retrieval. Portable lexical contract phrase appears here.",
+      "expected_token_count": 119,
+      "id": "synthetic-generic-v1",
+      "limit": 5,
+      "max_tokens": 1600,
+      "meta": {
+        "built_at": "2026-01-02T00:00:00+00:00",
+        "document_count": 6
+      },
+      "profile": "generic-v1",
+      "query": "alpha"
+    },
+    {
+      "expected": "# Context Dossier\n> Freshness: Index Built 2026-01-02T00:00:00+00:00 | KB Commit: unknown (unknown) | Corpus: 6 docs | Hits: 1\n\n## Tier 1: Exact Matches\n- **[Exact: SYN-001] Synthetic Active Workstream** (workstream) `Path: ws-001`: workstream_id: ws-001 jira_key: SYN-001 title: Synthetic Active Workstream status: active git_branches: ['synthetic-branch'] manifest_version: 1.0.0 # Synthetic Active Workstream Active workstream pin and exact identifier SYN-001 are synthetic.",
+      "expected_token_count": 121,
+      "id": "synthetic-dell-v1-synthetic",
+      "limit": 5,
+      "max_tokens": 1400,
+      "meta": {
+        "built_at": "2026-01-02T00:00:00+00:00",
+        "document_count": 6
+      },
+      "profile": "dell-v1-synthetic",
+      "query": "SYN-001"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "sensitivity": "SYNTHETIC"
+}

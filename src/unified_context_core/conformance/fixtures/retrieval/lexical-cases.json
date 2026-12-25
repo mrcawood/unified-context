@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0.0",
+  "sensitivity": "SYNTHETIC",
+  "cases": [
+    {
+      "id": "exact-identifier",
+      "query": "SYN-001",
+      "expected_identifier": "SYN-001"
+    },
+    {
+      "id": "quoted-phrase",
+      "query": "\"portable lexical contract\"",
+      "expected_phrase_terms": ["portable", "lexical", "contract"]
+    },
+    {
+      "id": "lexical-only",
+      "query": "alpha beta",
+      "expected_terms": ["alpha", "beta"]
+    },
+    {
+      "id": "strict-negative",
+      "query": "zzzz-not-present-token",
+      "expected_results": 0
+    },
+    {
+      "id": "weak-negative",
+      "query": "alpha zzzz-not-present-token",
+      "expected_strength_not": "strong"
+    }
+  ],
+  "token_stream_cases": [
+    {"text": "Alpha, beta!", "tokens": ["alpha", "beta"]},
+    {
+      "text": "Portable lexical contract",
+      "tokens": ["portable", "lexical", "contract"]
+    },
+    {
+      "text": "path/to/file.py:123",
+      "tokens": ["path/to/file.py:123"]
+    }
+  ],
+  "feature_cases": [
+    {
+      "id": "tiny-exact-features",
+      "query": "alpha beta",
+      "documents": [
+        {
+          "native_id": "ref-a",
+          "title": "",
+          "body": "alpha alpha beta",
+          "tokens": ["alpha", "alpha", "beta"],
+          "document_length": 3,
+          "term_frequencies": {"alpha": 2, "beta": 1},
+          "phrase_offsets": [[0, [1]]]
+        },
+        {
+          "native_id": "ref-b",
+          "title": "",
+          "body": "beta gamma",
+          "tokens": ["beta", "gamma"],
+          "document_length": 2,
+          "term_frequencies": {"beta": 1, "gamma": 1},
+          "phrase_offsets": [[0, []]]
+        }
+      ],
+      "candidate_native_ids": ["ref-a", "ref-b"],
+      "corpus": {
+        "document_count": 2,
+        "average_document_length": 2.5,
+        "document_frequency": {"alpha": 1, "beta": 2},
+        "collection_frequency": {"alpha": 2, "beta": 2}
+      },
+      "scorer_order": {
+        "portable-bm25-v1": ["ref-a", "ref-b"],
+        "sqlite-bm25-v1": ["ref-a", "ref-b"]
+      }
+    }
+  ],
+  "tolerances": {
+    "score_rtol": 0.0,
+    "score_atol": 1e-12
+  },
+  "scorers": ["portable-bm25-v1", "sqlite-bm25-v1"]
+}

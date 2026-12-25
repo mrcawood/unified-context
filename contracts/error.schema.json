@@ -1,0 +1,76 @@
+{
+  "$id": "urn:unified-context:core:error:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "error": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "INVALID_ARGUMENT",
+            "NOT_FOUND",
+            "AMBIGUOUS_DOCUMENT",
+            "AMBIGUOUS_WORKSTREAM",
+            "AMBIGUOUS_SESSION",
+            "AMBIGUOUS_SESSION_SOURCE",
+            "CAPABILITY_DISABLED",
+            "INDEX_UNAVAILABLE",
+            "INDEX_SCHEMA_UNSUPPORTED",
+            "INDEX_CORRUPT",
+            "SOURCE_UNAVAILABLE",
+            "POLICY_VIOLATION",
+            "SECRET_PROVIDER_UNAVAILABLE",
+            "SNAPSHOT_INVALID",
+            "REMOTE_INCOMPATIBLE",
+            "VECTOR_MODEL_MISMATCH",
+            "PRUNE_BLOCKED",
+            "TIMEOUT",
+            "INTERNAL"
+          ],
+          "type": "string"
+        },
+        "details": {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "reason": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "message": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "silo": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+          "type": "string"
+        },
+        "source_instance": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "error"
+  ],
+  "title": "ErrorEnvelope",
+  "type": "object"
+}

@@ -1,0 +1,158 @@
+{
+  "$id": "urn:unified-context:core:restore-receipt:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "chunk_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "covered_realm_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "covered_store_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "document_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "dump_artifact_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "minLength": 1,
+      "type": "string"
+    },
+    "integrity_check_result": {
+      "enum": [
+        "PASS",
+        "FAIL"
+      ],
+      "type": "string"
+    },
+    "owner": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "read_query_check_result": {
+      "enum": [
+        "PASS",
+        "FAIL"
+      ],
+      "type": "string"
+    },
+    "receipt_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "restore_target": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "signature_ref": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source_build_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "store_checks": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "document_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "integrity_check": {
+            "enum": [
+              "PASS",
+              "FAIL"
+            ],
+            "type": "string"
+          },
+          "read_query_check": {
+            "enum": [
+              "PASS",
+              "FAIL"
+            ],
+            "type": "string"
+          },
+          "realm_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "store_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "realm_id",
+          "document_count",
+          "chunk_count",
+          "integrity_check",
+          "read_query_check",
+          "verified_at"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "verified_at": {
+      "format": "date-time",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "receipt_id",
+    "covered_store_ids",
+    "covered_realm_ids",
+    "dump_artifact_sha256",
+    "source_build_id",
+    "restore_target",
+    "verified_at",
+    "expires_at",
+    "document_count",
+    "chunk_count",
+    "integrity_check_result",
+    "read_query_check_result",
+    "owner",
+    "signature_ref",
+    "store_checks"
+  ],
+  "title": "RestoreReceipt",
+  "type": "object"
+}

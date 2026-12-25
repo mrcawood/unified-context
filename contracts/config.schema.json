@@ -1,0 +1,687 @@
+{
+  "$id": "urn:unified-context:core:config:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "config_version": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "default_policy_ref": {
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "type": "string"
+    },
+    "index": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+          "type": "string"
+        },
+        "backend_options": {
+          "type": "object"
+        },
+        "busy_timeout_ms": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expected_schema_major": {
+          "const": 3,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "retain_previous": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "default_limit": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_documents_per_source": {
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_file_bytes": {
+          "maximum": 10485760,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_frontmatter_bytes": {
+          "maximum": 65536,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_limit": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_native_id_chars": {
+          "maximum": 2048,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_path_chars": {
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_query_chars": {
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_session_id_chars": {
+          "maximum": 512,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_snapshot_bytes": {
+          "maximum": 268435456,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_snapshot_records": {
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_turn_index": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_uri_chars": {
+          "maximum": 8192,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tool_timeout_ms": {
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "policy_scopes": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "authority_profile": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "builtin": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fail_closed": {
+            "type": "boolean"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reduction_profile": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retrieval_legs": {
+            "additionalProperties": false,
+            "properties": {
+              "optional": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "required": {
+                "items": {
+                  "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "reduction": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_reason_samples": {
+          "maximum": 16,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "policy_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "restore_receipts_dir": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "runtime": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_source_sync": {
+          "type": "boolean"
+        },
+        "expected_refresh_seconds": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "log_content": {
+          "type": "boolean"
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allow_wildcard_bind": {
+                  "type": "boolean"
+                },
+                "audit_content": {
+                  "type": "boolean"
+                },
+                "audit_retention_days": {
+                  "anyOf": [
+                    {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "authn_ref": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bind_address": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "client_scopes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "client_id": {
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                        "type": "string"
+                      },
+                      "session_silos": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "source_instances": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "tools": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "client_id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "enum": [
+                    "stdio",
+                    "loopback",
+                    "non-loopback"
+                  ],
+                  "type": "string"
+                },
+                "named_consumer": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "sessions": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "allow_unqualified_legacy_lookup": {
+              "type": "boolean"
+            },
+            "allow_unversioned_remote": {
+              "type": "boolean"
+            },
+            "authorized_producers": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "producer_id": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  },
+                  "silo": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  },
+                  "source_instance": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "silo",
+                  "source_instance",
+                  "producer_id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "authorized_silos": {
+              "anyOf": [
+                {
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "backup_adapter": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "canonical_producer_order": {
+              "anyOf": [
+                {
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "legacy_default_silo": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "legacy_v1_producers": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "producer_id": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  },
+                  "silo": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  },
+                  "source_instance": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "silo",
+                  "source_instance",
+                  "producer_id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "retention_days": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "snapshots_dir": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "tombstones_path": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "silo": {
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "connector": {
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expected_refresh_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+            "type": "string"
+          },
+          "kind": {
+            "pattern": "^(?:kb|git|workstream|session|x-[a-z0-9][a-z0-9._-]{0,60})$",
+            "type": "string"
+          },
+          "options": {
+            "type": "object"
+          },
+          "policy_ref": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "revision_pin": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "commit": {
+                    "pattern": "^[0-9a-f]{40}$",
+                    "type": "string"
+                  },
+                  "vcs": {
+                    "const": "git",
+                    "default": "git",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "commit"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "config_version",
+    "silo",
+    "index",
+    "sources",
+    "policy_scopes",
+    "default_policy_ref"
+  ],
+  "title": "CoreConfig",
+  "type": "object"
+}

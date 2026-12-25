@@ -1,0 +1,50 @@
+{
+  "$id": "urn:unified-context:core:identity-map:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "aliases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "type": "string"
+          },
+          "uri": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias",
+          "uri"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "uris": {
+      "items": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "version": {
+      "const": "1.0.0",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "uris",
+    "aliases"
+  ],
+  "title": "IdentityMap",
+  "type": "object"
+}

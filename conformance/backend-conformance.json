@@ -1,0 +1,191 @@
+{
+  "adapter_optional_checks": {
+    "activation_rollback": "NOT_INSTALLED"
+  },
+  "backend": "sqlite",
+  "cases": [
+    {
+      "details": {
+        "document_count": 5,
+        "schema_version": "3.0.0"
+      },
+      "id": "normalized_records",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "ambiguous_alias": "AMBIGUOUS_DOCUMENT",
+        "unique_alias": true
+      },
+      "id": "identity_aliases",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "phrases": [
+          [
+            "portable",
+            "lexical",
+            "contract",
+            "phrase"
+          ]
+        ],
+        "terms": [
+          "portable",
+          "lexical",
+          "contract",
+          "phrase"
+        ]
+      },
+      "id": "lexical_ast",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "candidates_checked": 6
+      },
+      "id": "lexical_features",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "scorers": [
+          "portable-bm25-v1",
+          "sqlite-bm25-v1"
+        ]
+      },
+      "id": "lexical_scorers",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "ranking_owner": "core"
+      },
+      "id": "rrf_ranking",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "coverage": {
+          "git-main": "full",
+          "kb-main": "full",
+          "workstreams-main": "full"
+        },
+        "source_states": 3
+      },
+      "id": "freshness_completeness",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "status": "UNKNOWN"
+      },
+      "id": "freshness_unknown",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "absence_candidates": 1,
+        "carry_forward": 0,
+        "explicit_deletions": 1
+      },
+      "id": "full_delta_builds",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "source_modes": {
+          "git-main": "DELTA",
+          "kb-main": "FULL_SNAPSHOT"
+        }
+      },
+      "id": "per_source_build_modes",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "build_modes": {
+          "git-main": "DELTA",
+          "kb-main": "FULL_SNAPSHOT"
+        }
+      },
+      "id": "mixed_mode_manifest",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "complete_fresh_authorized": "READY",
+        "first_prune_unauthorized": "BLOCKED_FIRST_PRUNE_UNAUTHORIZED",
+        "missing_receipt": "BLOCKED_NO_RESTORE_RECEIPT",
+        "partial_scan": "BLOCKED_INCOMPLETE_SCAN",
+        "restore_failure": "BLOCKED_RESTORE_FAILURE",
+        "stale_receipt": "BLOCKED_STALE_RECEIPT",
+        "wrong_realm_receipt": "BLOCKED_COVERAGE"
+      },
+      "id": "prune_gate",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "binding": "VECTOR_MODEL_MISMATCH",
+        "list_position_only": true
+      },
+      "id": "vector_order_binding",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "conflicts": 1,
+        "winning_turns": 0
+      },
+      "id": "session_conflicts",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "excluded": 1,
+        "indexed": 1
+      },
+      "id": "reduction",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "parameterized": true,
+        "read_only_no_create": true
+      },
+      "id": "security",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "backend_outage": true,
+        "corrupt_schema_rejected": true,
+        "required_incomplete_aborts": true
+      },
+      "id": "failure_injection",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "activation": "ACTIVATED",
+        "adapter_status": "NOT_INSTALLED",
+        "failed_validation_pointer_unchanged": true,
+        "legacy_adapter_binary_check": "NOT_RUN",
+        "old_binary_hash_unchanged": false,
+        "old_binary_write_rejected": false,
+        "rollback": "ROLLED_BACK",
+        "symlink": true
+      },
+      "id": "activation_rollback",
+      "status": "PASS"
+    }
+  ],
+  "contract": "storage-retrieval-v1",
+  "core_version": "1.0.0",
+  "failures": [],
+  "profile": "generic-v1",
+  "ranking_owner": "core",
+  "status": "PASS",
+  "suite": "backend"
+}

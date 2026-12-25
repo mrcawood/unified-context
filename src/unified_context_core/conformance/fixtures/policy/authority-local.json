@@ -1,0 +1,20 @@
+{
+  "kind": "authority-values",
+  "policy_id": "authority-local",
+  "version": "1.0.0",
+  "sensitivity": "SYNTHETIC",
+  "annotations": {
+    "ucdoc:v1:silo-a:workstream:workstreams-main:ws-001": {
+      "authority_tier": "tier.synthetic",
+      "epistemic_status": "status.synthetic",
+      "warning_code": "warning.synthetic",
+      "ranking_weight": 1.0,
+      "presentation_label": "label.synthetic"
+    }
+  },
+  "bounds": {
+    "minimum": 0.0,
+    "default": 1.0,
+    "maximum": 10.0
+  }
+}

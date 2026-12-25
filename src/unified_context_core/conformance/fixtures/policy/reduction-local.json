@@ -1,0 +1,22 @@
+{
+  "kind": "reduction-rules",
+  "policy_id": "reduction-local",
+  "version": "1.0.0",
+  "sensitivity": "SYNTHETIC",
+  "rules": [
+    {
+      "field": "source_kind",
+      "equals": "session",
+      "index_eligible": false,
+      "artifact_class": "artifact.session",
+      "content_class": "content.history",
+      "risk_class": "risk.medium",
+      "reasons": ["reason.optional_history"]
+    }
+  ],
+  "default_eligible": true,
+  "default_artifact_class": "artifact.document",
+  "default_content_class": "content.knowledge",
+  "default_risk_class": "risk.low",
+  "default_reasons": []
+}

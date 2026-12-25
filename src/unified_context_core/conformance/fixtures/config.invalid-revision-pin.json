@@ -1,0 +1,25 @@
+{
+  "config_version": "1.0.0",
+  "silo": "silo-a",
+  "index": {
+    "path": "../index/context_index.db",
+    "backend": "sqlite"
+  },
+  "sources": [
+    {
+      "id": "git-main",
+      "kind": "git",
+      "root": "roots/git",
+      "revision_pin": {
+        "vcs": "git",
+        "commit": "abc123"
+      }
+    }
+  ],
+  "policy_scopes": {
+    "default": {
+      "builtin": "generic-v1"
+    }
+  },
+  "default_policy_ref": "default"
+}

@@ -1,0 +1,47 @@
+{
+  "algorithm": "sha256",
+  "files": [
+    {
+      "bytes": 1720,
+      "path": "config.valid.json",
+      "sha256": "8879b176d72341d153647e383b7eedc50c9a9bfa8afb7b3d77523f22866f005c"
+    },
+    {
+      "bytes": 361,
+      "path": "config.invalid-root.json",
+      "sha256": "b74dc8c5c9790d5103f432da3ace3b33cbf542bcc2964887920f6de19e0fd3dd"
+    },
+    {
+      "bytes": 451,
+      "path": "config.invalid-transport.json",
+      "sha256": "7482ffdc7dedab7e934a23d7d0388ad0515dde773d0c2a499e3cae25acdaffcc"
+    },
+    {
+      "bytes": 386,
+      "path": "config.invalid-policy-ref.json",
+      "sha256": "94589f126682f09ca29b95cab9c67b21593e058ab127b5744ee96332f7dbcf5e"
+    },
+    {
+      "bytes": 353,
+      "path": "config.invalid-backend.json",
+      "sha256": "6521e7d9fb58369c7cda4526fbeebba38345be1391d3ad56c1f89d1df3c1a70e"
+    },
+    {
+      "bytes": 434,
+      "path": "config.invalid-revision-pin.json",
+      "sha256": "c29138d2d622b37da913e0f73faa610780eb30d925a6243ec36063653c2c2b77"
+    },
+    {
+      "bytes": 468,
+      "path": "config.revision-pin.json",
+      "sha256": "1a83196b544eda906e7abc07b056c7f481ba2d63ab398a6df27f66131a46975a"
+    },
+    {
+      "bytes": 1779,
+      "path": "synthetic_manifest.json",
+      "sha256": "4bd25c46e99ed403d413b83fef9131791db730c867ec96f5eca0ad9d7708538a"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "sensitivity": "SYNTHETIC"
+}

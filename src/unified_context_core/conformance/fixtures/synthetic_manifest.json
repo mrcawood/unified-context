@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0.0",
+  "sensitivity": "SYNTHETIC",
+  "silos": [
+    "silo-a",
+    "silo-b"
+  ],
+  "source_instances": [
+    "kb-main",
+    "git-main",
+    "workstreams-main"
+  ],
+  "documents": [
+    {
+      "uri": "ucdoc:v1:silo-a:kb:kb-main:notes%2Falpha.md",
+      "legacy_aliases": [
+        "notes/alpha.md"
+      ],
+      "artifact_path": "roots/kb/notes/alpha.md"
+    },
+    {
+      "uri": "ucdoc:v1:silo-a:git:git-main:0123456789abcdef0123456789abcdef01234567",
+      "legacy_aliases": [
+        "repo@0123456"
+      ],
+      "artifact_path": "roots/git"
+    },
+    {
+      "uri": "ucdoc:v1:silo-b:workstream:workstreams-main:ws-001",
+      "legacy_aliases": [
+        "WS-001"
+      ],
+      "artifact_path": "roots/workstreams/ws-001/workstream.json"
+    }
+  ],
+  "sessions": [
+    {
+      "uri": "ucsession:v1:wsl-devin:synthetic-session-001",
+      "legacy_aliases": [
+        "session://wsl-devin/synthetic-session-001/0"
+      ]
+    },
+    {
+      "uri": "ucsession:v1:tunas-devin:synthetic-session-001",
+      "legacy_aliases": [
+        "session://tunas-devin/synthetic-session-001/0"
+      ]
+    }
+  ],
+  "turns": [
+    {
+      "uri": "ucturn:v1:wsl-devin:synthetic-session-001:0",
+      "session_uri": "ucsession:v1:wsl-devin:synthetic-session-001",
+      "turn_index": 0
+    },
+    {
+      "uri": "ucturn:v1:tunas-devin:synthetic-session-001:0",
+      "session_uri": "ucsession:v1:tunas-devin:synthetic-session-001",
+      "turn_index": 0
+    }
+  ],
+  "ambiguous_alias": {
+    "alias": "shared-legacy-alias",
+    "uris": [
+      "ucdoc:v1:silo-a:kb:kb-main:notes%2Falpha.md",
+      "ucdoc:v1:silo-b:workstream:workstreams-main:ws-001"
+    ]
+  },
+  "artifact_bytes": "Synthetic artifact content; identity operations must not rewrite these bytes.\n"
+}

@@ -1,0 +1,62 @@
+{
+  "$id": "urn:unified-context:core:connector-descriptor:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "capabilities": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "document_schema_versions": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "id": {
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "type": "string"
+    },
+    "mutates_sources": {
+      "type": "boolean"
+    },
+    "network_access": {
+      "type": "boolean"
+    },
+    "source_kinds": {
+      "items": {
+        "pattern": "^(?:kb|git|workstream|session|x-[a-z0-9][a-z0-9._-]{0,60})$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "turn_schema_versions": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "version": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "source_kinds",
+    "document_schema_versions",
+    "turn_schema_versions",
+    "capabilities",
+    "network_access",
+    "mutates_sources"
+  ],
+  "title": "ConnectorDescriptor",
+  "type": "object"
+}

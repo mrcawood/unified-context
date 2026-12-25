@@ -1,0 +1,22 @@
+{
+  "expected_residual": 0,
+  "fields": [
+    "title",
+    "metadata",
+    "body",
+    "git_subject",
+    "workstream_metadata",
+    "notes",
+    "identifiers",
+    "display_path",
+    "legacy_aliases",
+    "file_lists",
+    "artifacts"
+  ],
+  "schema_version": "1.0.0",
+  "secret_fragments": [
+    "ghp_",
+    "A1b2C3d4"
+  ],
+  "sensitivity": "SYNTHETIC"
+}

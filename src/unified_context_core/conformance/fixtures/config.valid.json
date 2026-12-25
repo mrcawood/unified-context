@@ -1,0 +1,83 @@
+{
+  "config_version": "1.0.0",
+  "silo": "silo-a",
+  "index": {
+    "path": "../index/context_index.db",
+    "expected_schema_major": 3,
+    "busy_timeout_ms": 5000,
+    "retain_previous": 1,
+    "backend": "sqlite",
+    "backend_options": {}
+  },
+  "sources": [
+    {
+      "id": "kb-main",
+      "kind": "kb",
+      "root": "roots/kb",
+      "enabled": true,
+      "required": true,
+      "connector": "builtin",
+      "options": {}
+    },
+    {
+      "id": "git-main",
+      "kind": "git",
+      "root": "roots/git",
+      "enabled": true,
+      "required": true,
+      "connector": "builtin",
+      "options": {},
+      "policy_ref": "git-scope"
+    },
+    {
+      "id": "workstreams-main",
+      "kind": "workstream",
+      "root": "roots/workstreams",
+      "enabled": true,
+      "required": true,
+      "connector": "builtin",
+      "options": {}
+    }
+  ],
+  "policy_scopes": {
+    "default": {
+      "builtin": "generic-v1",
+      "fail_closed": true,
+      "retrieval_legs": {
+        "required": ["lexical"],
+        "optional": []
+      }
+    },
+    "git-scope": {
+      "builtin": "generic-v1",
+      "fail_closed": true,
+      "authority_profile": "authority-local",
+      "reduction_profile": "reduction-local",
+      "retrieval_legs": {
+        "required": ["lexical"],
+        "optional": ["vector"]
+      }
+    }
+  },
+  "default_policy_ref": "default",
+  "limits": {
+    "default_limit": 10,
+    "max_limit": 50
+  },
+  "sessions": {
+    "enabled": false
+  },
+  "runtime": {
+    "read_only": true,
+    "allow_source_sync": false,
+    "log_content": false,
+    "transport": {
+      "mode": "stdio"
+    }
+  },
+  "reduction": {
+    "enabled": false,
+    "dry_run": true,
+    "max_reason_samples": 0
+  }
+}

@@ -1,0 +1,316 @@
+{
+  "$id": "urn:unified-context:core:source-state:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "checkpoint_fingerprint": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "completed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "completeness": {
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "coverage": {
+          "enum": [
+            "full",
+            "partial",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "missing_scopes": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason_codes": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "complete",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "connector": {
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "type": "string"
+    },
+    "connector_version": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "counters": {
+      "additionalProperties": false,
+      "properties": {
+        "embed_errors": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "indexed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pruned": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scanned": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skipped": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scanned",
+        "indexed",
+        "skipped",
+        "removed",
+        "embed_errors",
+        "pruned"
+      ],
+      "type": "object"
+    },
+    "dirty": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error_codes": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "expected_refresh_seconds": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "freshness_deadline": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "policy_fingerprint": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "prune_outcome": {
+      "additionalProperties": false,
+      "properties": {
+        "first_prune_authorized": {
+          "type": "boolean"
+        },
+        "reason_codes": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "restore_receipt_expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restore_receipt_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "NOT_REQUESTED",
+            "BLOCKED_INCOMPLETE_SCAN",
+            "BLOCKED_NO_RESTORE_RECEIPT",
+            "BLOCKED_STALE_RECEIPT",
+            "BLOCKED_COVERAGE",
+            "BLOCKED_RESTORE_FAILURE",
+            "BLOCKED_FIRST_PRUNE_UNAUTHORIZED",
+            "READY",
+            "PRUNED"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "record_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "refresh_owner": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "resolved_revision": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "commit": {
+              "pattern": "^[0-9a-f]{40}$",
+              "type": "string"
+            },
+            "dirty": {
+              "type": "boolean"
+            },
+            "observed_at": {
+              "format": "date-time",
+              "minLength": 1,
+              "type": "string"
+            },
+            "vcs": {
+              "const": "git",
+              "type": "string"
+            }
+          },
+          "required": [
+            "vcs",
+            "commit",
+            "dirty",
+            "observed_at"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source_instance": {
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "type": "string"
+    },
+    "started_at": {
+      "format": "date-time",
+      "minLength": 1,
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "OK",
+        "STALE",
+        "DEGRADED",
+        "FAILED",
+        "DISABLED",
+        "NON_CURRENT",
+        "UNKNOWN"
+      ],
+      "type": "string"
+    },
+    "watermark": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "source_instance",
+    "connector",
+    "connector_version",
+    "status",
+    "started_at",
+    "completed_at",
+    "watermark",
+    "checkpoint_fingerprint",
+    "record_count",
+    "error_codes",
+    "refresh_owner",
+    "expected_refresh_seconds",
+    "freshness_deadline",
+    "policy_fingerprint",
+    "resolved_revision",
+    "dirty",
+    "completeness",
+    "counters",
+    "prune_outcome"
+  ],
+  "title": "SourceState",
+  "type": "object"
+}

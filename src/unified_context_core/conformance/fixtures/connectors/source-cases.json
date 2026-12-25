@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0.0",
+  "sensitivity": "SYNTHETIC",
+  "sources": [
+    {"id": "kb-main", "kind": "kb", "mode": "FULL_SNAPSHOT"},
+    {"id": "git-main", "kind": "git", "mode": "DELTA"},
+    {"id": "workstreams-main", "kind": "workstream", "mode": "FULL_SNAPSHOT"}
+  ],
+  "expected_git_commits": 2,
+  "expected_duplicate_locations": 2,
+  "expected_full_sha_length": 40
+}

@@ -1,0 +1,146 @@
+{
+  "cases": [
+    {
+      "expected_identifier": "SYN-001",
+      "id": "exact-identifier",
+      "query": "SYN-001"
+    },
+    {
+      "expected_phrase_terms": [
+        "portable",
+        "lexical",
+        "contract"
+      ],
+      "id": "quoted-phrase",
+      "query": "\"portable lexical contract\""
+    },
+    {
+      "expected_terms": [
+        "alpha",
+        "beta"
+      ],
+      "id": "lexical-only",
+      "query": "alpha beta"
+    },
+    {
+      "expected_results": 0,
+      "id": "strict-negative",
+      "query": "zzzz-not-present-token"
+    },
+    {
+      "expected_strength_not": "strong",
+      "id": "weak-negative",
+      "query": "alpha zzzz-not-present-token"
+    }
+  ],
+  "feature_cases": [
+    {
+      "candidate_native_ids": [
+        "ref-a",
+        "ref-b"
+      ],
+      "corpus": {
+        "average_document_length": 2.5,
+        "collection_frequency": {
+          "alpha": 2,
+          "beta": 2
+        },
+        "document_count": 2,
+        "document_frequency": {
+          "alpha": 1,
+          "beta": 2
+        }
+      },
+      "documents": [
+        {
+          "body": "alpha alpha beta",
+          "document_length": 3,
+          "native_id": "ref-a",
+          "phrase_offsets": [
+            [
+              0,
+              [
+                1
+              ]
+            ]
+          ],
+          "term_frequencies": {
+            "alpha": 2,
+            "beta": 1
+          },
+          "title": "",
+          "tokens": [
+            "alpha",
+            "alpha",
+            "beta"
+          ]
+        },
+        {
+          "body": "beta gamma",
+          "document_length": 2,
+          "native_id": "ref-b",
+          "phrase_offsets": [
+            [
+              0,
+              []
+            ]
+          ],
+          "term_frequencies": {
+            "beta": 1,
+            "gamma": 1
+          },
+          "title": "",
+          "tokens": [
+            "beta",
+            "gamma"
+          ]
+        }
+      ],
+      "id": "tiny-exact-features",
+      "query": "alpha beta",
+      "scorer_order": {
+        "portable-bm25-v1": [
+          "ref-a",
+          "ref-b"
+        ],
+        "sqlite-bm25-v1": [
+          "ref-a",
+          "ref-b"
+        ]
+      }
+    }
+  ],
+  "schema_version": "1.0.0",
+  "scorers": [
+    "portable-bm25-v1",
+    "sqlite-bm25-v1"
+  ],
+  "sensitivity": "SYNTHETIC",
+  "token_stream_cases": [
+    {
+      "text": "Alpha, beta!",
+      "tokens": [
+        "alpha",
+        "beta"
+      ]
+    },
+    {
+      "text": "Portable lexical contract",
+      "tokens": [
+        "portable",
+        "lexical",
+        "contract"
+      ]
+    },
+    {
+      "text": "path/to/file.py:123",
+      "tokens": [
+        "path/to/file.py:123"
+      ]
+    }
+  ],
+  "tolerances": {
+    "score_atol": 1e-12,
+    "score_rtol": 0.0
+  }
+}
