@@ -701,6 +701,27 @@ def _connect_read_only(path: Path) -> sqlite3.Connection:
     return connection
 
 
+_REQUIRED_TABLES = frozenset(
+    {
+        "schema_migrations",
+        "index_meta",
+        "kb_docs",
+        "context_fts",
+        "document_aliases",
+        "identifiers",
+        "session_turns",
+        "session_fts",
+        "session_identifiers",
+        "session_source_state",
+        "session_conflicts",
+        "source_state",
+        "identity_map",
+        "uc_chunks",
+        "chunk_fts",
+    }
+)
+
+
 def _schema_version(connection: sqlite3.Connection) -> str | None:
     try:
         row = connection.execute(
@@ -844,6 +865,16 @@ class SQLiteIndexWriter:
                         field_name="chunks",
                         reason="CHUNK_INPUT_INVALID",
                     )
+                if (
+                    chunk.token_count < chunking_policy.min_tokens
+                    or chunk.token_count > chunking_policy.max_tokens
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk token_count is outside min_tokens/max_tokens",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
                 if chunk.chunk_id in seen_chunk_ids or chunk.ordinal in ordinals_by_document.get(
                     chunk.document_uri, []
                 ):
@@ -865,6 +896,16 @@ class SQLiteIndexWriter:
                         field_name="chunks",
                         reason="CHUNK_INPUT_INVALID",
                     )
+            missing_documents = sorted(
+                uri for uri in eligible_uris if uri not in ordinals_by_document
+            )
+            if missing_documents:
+                raise CoreError(
+                    ErrorCode.POLICY_VIOLATION,
+                    "explicit chunks must cover every eligible document",
+                    field_name="chunks",
+                    reason="CHUNK_INPUT_INVALID",
+                )
         metadata = replace(
             metadata,
             document_count=len(eligible_documents),
@@ -1437,6 +1478,19 @@ class SQLiteIndexReader:
                 "index schema version is not supported",
                 field_name="index",
                 reason="INDEX_SCHEMA_UNSUPPORTED",
+            )
+        present = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+            ).fetchall()
+        }
+        if not _REQUIRED_TABLES <= present:
+            raise CoreError(
+                ErrorCode.INDEX_CORRUPT,
+                "index schema is missing required tables",
+                field_name="index",
+                reason="INDEX_CORRUPT",
             )
         return connection
 
@@ -2093,13 +2147,27 @@ class SQLiteIndexAdmin:
             except OSError:
                 errors.append("STAT_FAILED")
         connection: sqlite3.Connection | None = None
+        schema_error = False
         try:
             connection = _connect_read_only(resolved)
             schema_version = _schema_version(connection)
             checks["schema_version_3"] = schema_version == SCHEMA_VERSION
             if schema_version != SCHEMA_VERSION:
                 errors.append("INDEX_SCHEMA_UNSUPPORTED")
+                schema_error = True
                 raise ValueError("unsupported schema")
+            present = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type IN ('table', 'view')"
+                ).fetchall()
+            }
+            checks["schema_tables"] = _REQUIRED_TABLES <= present
+            if not _REQUIRED_TABLES <= present:
+                errors.append("INDEX_CORRUPT")
+                schema_error = True
+                raise ValueError("missing required tables")
             quick = connection.execute("PRAGMA quick_check").fetchone()
             integrity = str(quick[0]) if quick else "FAIL"
             checks["quick_check"] = integrity.lower() == "ok"
@@ -2231,7 +2299,8 @@ class SQLiteIndexAdmin:
             if not checks["no_wal_shm"]:
                 errors.append("TRANSIENT_SIDECAR_PRESENT")
         except ValueError:
-            errors.append("INDEX_CORRUPT")
+            if not schema_error:
+                errors.append("INDEX_CORRUPT")
             checks["readable"] = False
         except (sqlite3.DatabaseError, CoreError, KeyError, TypeError):
             errors.append("INDEX_CORRUPT")

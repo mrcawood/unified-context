@@ -139,6 +139,16 @@ def test_min_tokens_changes_packing() -> None:
     assert higher
     assert [chunk.text for chunk in default] != [chunk.text for chunk in higher]
     assert all(chunk.token_count <= 400 for chunk in default + higher)
+    assert all(chunk.token_count >= 200 for chunk in default)
+    assert all(chunk.token_count >= 300 for chunk in higher)
+
+
+def test_short_document_fitting_max_tokens_is_not_split() -> None:
+    body = "# One\n" + " ".join(f"short{index}" for index in range(331))
+    document = _document(body=body)
+    chunks = chunk_document(document, policy=ChunkingPolicy())
+    assert len(chunks) == 1
+    assert 200 <= chunks[0].token_count <= 400
 
 
 def test_huge_fence_splits_on_lines_and_keeps_balanced_fences() -> None:
@@ -157,6 +167,32 @@ def test_huge_fence_splits_on_lines_and_keeps_balanced_fences() -> None:
     joined = "\n".join(chunk.text for chunk in chunks)
     assert "value_0 = 0" in joined
     assert "value_199 = 199" in joined
+
+
+def test_huge_single_line_fence_stays_balanced() -> None:
+    line = " ".join(f"code{index}" for index in range(400))
+    code = "```python\n" + line + "\n```"
+    document = _document(body="# Code\n" + code + "\n")
+    chunks = chunk_document(document, policy=GenericPolicy())
+    assert len(chunks) >= 2
+    for chunk in chunks:
+        assert 200 <= chunk.token_count <= 400
+        assert chunk.text.count("```") % 2 == 0
+
+
+def test_duplicate_heading_labels_are_not_merged() -> None:
+    one = " ".join(f"one{index}" for index in range(150))
+    two = " ".join(f"two{index}" for index in range(150))
+    body = f"# Same\n{one}\n\n## Same\n{two}\n\n# Title\n{one}\n\n# Title\n{two}\n"
+    document = _document(body=body)
+    chunks = chunk_document(document, policy=GenericPolicy())
+    assert len(chunks) == 4
+    assert [chunk.heading for chunk in chunks] == ["Same", "Same", "Title", "Title"]
+    first_lines = [chunk.text.splitlines() for chunk in chunks]
+    assert "## Same" in first_lines[1]
+    assert "# Same" not in first_lines[1]
+    assert "one149" in chunks[2].text and "two0" not in chunks[2].text
+    assert "two149" in chunks[3].text and "one0" not in chunks[3].text
 
 
 def test_headings_are_never_merged() -> None:

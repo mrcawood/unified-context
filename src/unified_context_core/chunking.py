@@ -187,6 +187,15 @@ def _split_text_by_tokens(text: str, max_tokens: int) -> list[str]:
     return parts
 
 
+def _split_text_balanced(text: str, max_tokens: int) -> list[str]:
+    total = _count_tokens(text)
+    if total <= max_tokens:
+        return _split_text_by_tokens(text, max_tokens)
+    pieces_needed = max(1, math.ceil(total / max_tokens))
+    target = max(1, math.ceil(total / pieces_needed))
+    return _split_text_by_tokens(text, target)
+
+
 def _is_fence_block(text: str) -> bool:
     lines = text.splitlines(keepends=True)
     if not lines:
@@ -234,7 +243,7 @@ def _split_fence_block(text: str, max_tokens: int) -> list[str]:
         if _count_tokens(line) <= inner_budget:
             segments.append(line)
         else:
-            for piece in _split_text_by_tokens(line, inner_budget):
+            for piece in _split_text_balanced(line, inner_budget):
                 segments.append(piece + ("\n" if not piece.endswith("\n") else ""))
     if not segments:
         return [text.strip()]
@@ -331,8 +340,13 @@ def _sections(blocks: Iterable[tuple[str, str]]) -> list[tuple[str, list[str]]]:
     current_heading: str | None = None
     current_texts: list[str] = []
     for heading, text in blocks:
-        if current_heading is None or heading == current_heading:
+        first_line = text.lstrip().splitlines()[0] if text.strip() else ""
+        starts_heading = _HEADING_RE.match(first_line) is not None
+        if current_heading is None:
             current_heading = heading
+            current_texts.append(text)
+            continue
+        if heading == current_heading and not starts_heading:
             current_texts.append(text)
             continue
         sections.append((current_heading, current_texts))
@@ -409,7 +423,10 @@ def _resolve_chunking_policy(policy: object | None) -> ChunkingPolicy:
 
 
 def _pack_pieces(
-    pieces: Sequence[str], max_body: int, min_body: int
+    pieces: Sequence[str],
+    max_body: int,
+    min_body: int,
+    first_max_body: int | None = None,
 ) -> list[list[str]]:
     atoms: list[str] = []
     for piece in pieces:
@@ -417,17 +434,23 @@ def _pack_pieces(
             atoms.extend(_split_block(piece, max_body))
         else:
             atoms.append(piece)
+    total_atoms = sum(_count_tokens(atom) for atom in atoms)
+    first_capacity = max(first_max_body or max_body, max_body)
+    if total_atoms <= first_capacity:
+        return [atoms] if atoms else []
     groups: list[list[str]] = []
     current: list[str] = []
     current_tokens = 0
+    capacity = first_capacity
     for atom in atoms:
         tokens = _count_tokens(atom)
         if current and (
-            current_tokens + tokens > max_body or current_tokens >= min_body
+            current_tokens + tokens > capacity or current_tokens >= min_body
         ):
             groups.append(current)
             current = []
             current_tokens = 0
+            capacity = max_body
         current.append(atom)
         current_tokens += tokens
     if current:
@@ -502,6 +525,7 @@ def chunk_document(
         prefix = _prefix(document, heading, prefix_budget)
         prefix_tokens = _count_tokens(prefix)
         max_body = max(1, chunking.max_tokens - prefix_tokens - max_overlap_cap)
+        first_max_body = max(max_body, chunking.max_tokens - prefix_tokens)
         min_body = max(1, chunking.min_tokens - prefix_tokens)
         min_body = min(min_body, max_body)
         atom_size = max(20, min(60, max_body // 5))
@@ -511,7 +535,7 @@ def chunk_document(
                 pieces.extend(_split_block(text, max_body))
             else:
                 pieces.extend(_split_block(text, atom_size))
-        for group in _pack_pieces(pieces, max_body, min_body):
+        for group in _pack_pieces(pieces, max_body, min_body, first_max_body):
             body_text = "".join(group).strip()
             if not body_text:
                 continue

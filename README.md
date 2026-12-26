@@ -83,7 +83,8 @@ with repo, path, title, heading, and commit metadata. Chunk policy lives on
 `GenericPolicy` (`chunker_version`, `chunk_min_tokens`, `chunk_max_tokens`,
 `chunk_overlap_tokens`) and is included in `policy_fingerprint`.
 `IndexWriter.build` accepts an optional `chunks=` sequence or generates
-chunks from documents; `IndexMetadata` records `chunk_count`,
+chunks from documents; explicit chunks must cover every eligible document
+and stay within the 200-400 token bounds. `IndexMetadata` records `chunk_count`,
 `chunker_version`, and `tokenizer_id`. `IndexReader` exposes
 `chunks_for_document` and `chunk_candidates`; RRF dedupe remains by parent
 document URI.

@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import hashlib
 from pathlib import Path
 import sqlite3
 
 import pytest
 
-from unified_context_core.chunking import chunk_document, chunk_id
+from unified_context_core.chunking import (
+    chunk_document,
+    chunk_documents,
+    chunk_id,
+    count_tokens,
+)
 from unified_context_core.conformance.runner import _make_batch
 from unified_context_core.connectors.base import FULL_SNAPSHOT
 from unified_context_core.errors import CoreError
+from unified_context_core.models import document_uri
 from unified_context_core.storage.conformance import _build_generation
 from unified_context_core.storage.registry import builtin_registry
 from unified_context_core.storage.sqlite import SQLiteIndexAdmin, SQLiteIndexReader
@@ -27,17 +34,44 @@ def _batches(documents):
     )
 
 
+def _long_documents(documents):
+    base = documents[0]
+    long_documents = []
+    for marker in ("alpha", "beta"):
+        native_id = f"chunk-long-{marker}"
+        body = "# Long\n" + " ".join(
+            f"{marker}word{index}" for index in range(400)
+        )
+        long_documents.append(
+            replace(
+                base,
+                uri=document_uri(
+                    base.silo,
+                    base.source_kind,
+                    base.source_instance,
+                    native_id,
+                ),
+                native_id=native_id,
+                display_path=f"chunk-long-{marker}.md",
+                title=f"Long {marker}",
+                body=body,
+            )
+        )
+    return tuple(long_documents)
+
+
 def test_index_writer_accepts_explicit_chunks_and_exposes_reader(
     profile, documents, tmp_path: Path
 ) -> None:
     work = tmp_path / "work"
     work.mkdir()
-    batch = _batches(documents)
-    explicit = chunk_document(documents[0], policy=profile.policy)
+    explicit_documents = _long_documents(documents)[:1]
+    batch = _batches(explicit_documents)
+    explicit = chunk_documents(explicit_documents, policy=profile.policy)
     index_path, _plan, metadata, _receipt = _build_generation(
         profile=profile,
         work=work,
-        documents=documents,
+        documents=explicit_documents,
         batches=batch,
         build_id="chunk-explicit",
         backend_factory=builtin_registry().resolve("sqlite"),
@@ -48,8 +82,13 @@ def test_index_writer_accepts_explicit_chunks_and_exposes_reader(
     assert metadata.tokenizer_id == profile.policy.tokenizer_id
     reader = SQLiteIndexReader(index_path, policy=profile.policy)
     try:
-        chunks = reader.chunks_for_document(documents[0].uri)
-        assert chunks == explicit
+        chunks = reader.chunks_for_document(explicit_documents[0].uri)
+        expected_first = tuple(
+            chunk
+            for chunk in explicit
+            if chunk.document_uri == explicit_documents[0].uri
+        )
+        assert chunks == expected_first
         assert reader.chunks_for_document("missing") == ()
     finally:
         reader.close()
@@ -60,20 +99,21 @@ def test_index_writer_rejects_duplicate_or_orphan_chunks(
 ) -> None:
     work = tmp_path / "work"
     work.mkdir()
-    batch = _batches(documents)
-    chunks = chunk_document(documents[0], policy=profile.policy)
+    explicit_documents = _long_documents(documents)[:1]
+    batch = _batches(explicit_documents)
+    chunks = chunk_document(explicit_documents[0], policy=profile.policy)
     with pytest.raises(CoreError) as excinfo:
         _build_generation(
             profile=profile,
             work=work,
-            documents=documents,
+            documents=explicit_documents,
             batches=batch,
             build_id="chunk-duplicate",
             backend_factory=builtin_registry().resolve("sqlite"),
             chunks=(chunks[0], chunks[0]),
         )
     assert excinfo.value.reason == "CHUNK_IDENTITY_DUPLICATE"
-    orphan = chunk_document(documents[0], policy=profile.policy)[0]
+    orphan = chunks[0]
     orphan = type(orphan)(
         chunk_id="orphan#chunk-0",
         document_uri="ucdoc:v1:silo-a:kb:kb-main:missing",
@@ -87,7 +127,7 @@ def test_index_writer_rejects_duplicate_or_orphan_chunks(
         _build_generation(
             profile=profile,
             work=work,
-            documents=documents,
+            documents=explicit_documents,
             batches=batch,
             build_id="chunk-orphan",
             backend_factory=builtin_registry().resolve("sqlite"),
@@ -104,6 +144,7 @@ def test_index_writer_rejects_duplicate_or_orphan_chunks(
         lambda chunk: replace(chunk, token_count=chunk.token_count + 1),
         lambda chunk: replace(chunk, text=""),
         lambda chunk: replace(chunk, ordinal=-1),
+        lambda chunk: replace(chunk, ordinal=True),
     ),
 )
 def test_index_writer_rejects_malformed_explicit_chunks(
@@ -184,3 +225,98 @@ def test_reader_and_validator_reject_pre_chunk_schema(
     validation = SQLiteIndexAdmin(policy=profile.policy).validate(index_path)
     assert validation.valid is False
     assert "INDEX_SCHEMA_UNSUPPORTED" in validation.errors
+    assert "INDEX_CORRUPT" not in validation.errors
+
+
+def test_reader_rejects_missing_chunk_tables_with_typed_error(
+    profile, documents, tmp_path: Path
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    index_path, _plan, _metadata, _receipt = _build_generation(
+        profile=profile,
+        work=work,
+        documents=documents,
+        batches=_batches(documents),
+        build_id="chunk-missing-tables",
+        backend_factory=builtin_registry().resolve("sqlite"),
+    )
+    index_path.chmod(0o600)
+    connection = sqlite3.connect(index_path)
+    try:
+        connection.execute("DROP TABLE chunk_fts")
+        connection.commit()
+    finally:
+        connection.close()
+    reader = SQLiteIndexReader(index_path, policy=profile.policy)
+    try:
+        with pytest.raises(CoreError) as excinfo:
+            reader.chunks_for_document(documents[0].uri)
+        assert excinfo.value.reason == "INDEX_CORRUPT"
+    finally:
+        reader.close()
+    validation = SQLiteIndexAdmin(policy=profile.policy).validate(index_path)
+    assert validation.valid is False
+    assert "INDEX_CORRUPT" in validation.errors
+
+
+def test_index_writer_rejects_empty_or_partial_chunk_coverage(
+    profile, documents, tmp_path: Path
+) -> None:
+    explicit_documents = _long_documents(documents)
+    all_chunks = chunk_documents(explicit_documents, policy=profile.policy)
+    for label, chunks in (
+        ("empty", ()),
+        (
+            "partial",
+            tuple(
+                chunk
+                for chunk in all_chunks
+                if chunk.document_uri == explicit_documents[0].uri
+            ),
+        ),
+    ):
+        work = tmp_path / f"work-{label}"
+        work.mkdir()
+        with pytest.raises(CoreError) as excinfo:
+            _build_generation(
+                profile=profile,
+                work=work,
+                documents=explicit_documents,
+                batches=_batches(explicit_documents),
+                build_id=f"chunk-{label}",
+                backend_factory=builtin_registry().resolve("sqlite"),
+                chunks=chunks,
+            )
+        assert excinfo.value.reason == "CHUNK_INPUT_INVALID"
+
+
+@pytest.mark.parametrize("mode", ("oversize", "undersize"))
+def test_index_writer_rejects_explicit_chunks_outside_bounds(
+    profile, documents, tmp_path: Path, mode: str
+) -> None:
+    explicit_documents = _long_documents(documents)[:1]
+    base = chunk_document(explicit_documents[0], policy=profile.policy)[0]
+    if mode == "oversize":
+        text = " ".join(f"oversize{index}" for index in range(401))
+    else:
+        text = "tiny chunk"
+    chunk = replace(
+        base,
+        text=text,
+        token_count=count_tokens(text),
+        content_sha256=hashlib.sha256(text.encode()).hexdigest(),
+    )
+    work = tmp_path / f"work-{mode}"
+    work.mkdir()
+    with pytest.raises(CoreError) as excinfo:
+        _build_generation(
+            profile=profile,
+            work=work,
+            documents=explicit_documents,
+            batches=_batches(explicit_documents),
+            build_id=f"chunk-{mode}",
+            backend_factory=builtin_registry().resolve("sqlite"),
+            chunks=(chunk,),
+        )
+    assert excinfo.value.reason == "CHUNK_INPUT_INVALID"
