@@ -8,11 +8,10 @@ Mapping (U-02 resolution):
 
 * session identity is ``ucsession:v1:<silo>:<encoded archive source_id>``
   (silo plus archive conversation id);
-* turn identity is ``ucturn:v1:<silo>:<encoded session_id>:<turn_index>``
-  with the canonical ``turn_id`` preserved as an identifier (``turn_id`` and
-  ``archive_turn_id``);
+* turn identity is ``ucturn:v1:<silo>:<encoded session_id>:id=<encoded turn_id>``
+  using the canonical ``turn_id``;
 * ``content_sha256`` on every emitted turn and session state is the canonical
-  record ``content_hash``;
+  record ``content_hash``, verified against the canonical turn content;
 * no legacy ``session://`` alias is emitted;
 * the manifest sha256 is the revision pin recorded in the source state
   watermark/checkpoint and in each D7 archive citation.
@@ -23,6 +22,7 @@ messages and stable reason codes.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
@@ -30,10 +30,16 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 from typing import Mapping
+import unicodedata
 
 from .._version import TURN_SCHEMA_VERSION
 from ..errors import CoreError, ErrorCode
-from ..identity import session_uri, turn_uri
+from ..identity import (
+    MAX_SESSION_ID_CHARS,
+    MAX_TURN_ID_CHARS,
+    session_uri,
+    turn_uri,
+)
 from ..models import (
     Completeness,
     ConnectorDescriptor,
@@ -46,10 +52,12 @@ from ..models import (
 )
 from .base import (
     BUILD_MODES,
+    DELTA,
     FULL_SNAPSHOT,
     CollectRequest,
     ConnectorBatch,
     fingerprint_json,
+    is_tombstoned,
     network_guard,
 )
 
@@ -61,6 +69,33 @@ CANONICAL_DIR = "canonical"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _RAW_EXPORT_NAME_RE = re.compile(r"^conversations(?:-[0-9]+)?\.json$")
 _ROLE_FALLBACK = "unknown"
+_CITATION_SEPARATORS = frozenset({";", "=", "#"})
+_REQUIRED_MANIFEST_COUNTS = (
+    "assistant_turns",
+    "attachments_referenced",
+    "attachments_resolved",
+    "attachments_unresolved",
+    "canonical_conversations",
+    "context_turns",
+    "duplicate_source_ids",
+    "raw_conversations",
+    "skipped_missing_id",
+    "turns_total",
+    "user_turns",
+)
+
+
+def _safe_text(value: object, *, max_chars: int) -> bool:
+    if not isinstance(value, str) or not value or len(value) > max_chars:
+        return False
+    if unicodedata.normalize("NFC", value) != value:
+        return False
+    for char in value:
+        if unicodedata.category(char) in {"Cc", "Cs"}:
+            return False
+        if char in _CITATION_SEPARATORS:
+            return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -95,16 +130,20 @@ class ArchiveCitation:
     turn_id: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.manifest_path:
-            raise ValueError("archive citation manifest_path is required")
+        for field_name, value in (
+            ("manifest_path", self.manifest_path),
+            ("shard_path", self.shard_path),
+            ("record_id", self.record_id),
+            ("turn_id", self.turn_id),
+        ):
+            if field_name == "turn_id" and value is None:
+                continue
+            if not _safe_text(value, max_chars=MAX_TURN_ID_CHARS if field_name == "turn_id" else 8_192):
+                raise ValueError(f"archive citation {field_name} is invalid")
         if _HEX64_RE.fullmatch(self.manifest_sha256) is None:
             raise ValueError("archive citation manifest_sha256 must be SHA-256")
-        if not self.shard_path:
-            raise ValueError("archive citation shard_path is required")
         if _HEX64_RE.fullmatch(self.shard_sha256) is None:
             raise ValueError("archive citation shard_sha256 must be SHA-256")
-        if not self.record_id:
-            raise ValueError("archive citation record_id is required")
 
     def format(self) -> str:
         parts = [
@@ -402,7 +441,7 @@ def _parse_manifest(
             field_name="manifest.counts",
             source_instance=source_instance,
         )
-    for key in ("canonical_conversations", "turns_total"):
+    for key in _REQUIRED_MANIFEST_COUNTS:
         value = counts.get(key)
         if not _is_int(value) or int(value) < 0:
             raise _error(
@@ -411,6 +450,60 @@ def _parse_manifest(
                 field_name=f"manifest.counts.{key}",
                 source_instance=source_instance,
             )
+    raw_roles = counts.get("roles")
+    if not isinstance(raw_roles, Mapping):
+        raise _error(
+            "MANIFEST_INVALID",
+            "conversation archive manifest roles are missing",
+            field_name="manifest.counts.roles",
+            source_instance=source_instance,
+        )
+    for role, count in raw_roles.items():
+        if (
+            not isinstance(role, str)
+            or not role
+            or not _is_int(count)
+            or int(count) < 0
+        ):
+            raise _error(
+                "MANIFEST_INVALID",
+                "conversation archive manifest roles are invalid",
+                field_name="manifest.counts.roles",
+                source_instance=source_instance,
+            )
+    raw_duplicates = payload.get("duplicate_source_ids")
+    if not isinstance(raw_duplicates, list):
+        raise _error(
+            "MANIFEST_INVALID",
+            "conversation archive manifest duplicate_source_ids is invalid",
+            field_name="manifest.duplicate_source_ids",
+            source_instance=source_instance,
+        )
+    if any(not isinstance(item, str) or not item for item in raw_duplicates):
+        raise _error(
+            "MANIFEST_INVALID",
+            "conversation archive manifest duplicate_source_ids is invalid",
+            field_name="manifest.duplicate_source_ids",
+            source_instance=source_instance,
+        )
+    duplicate_count = int(counts["duplicate_source_ids"])
+    if len(raw_duplicates) != min(duplicate_count, 50):
+        raise _error(
+            "MANIFEST_COUNT_MISMATCH",
+            "conversation archive duplicate_source_ids disagrees with manifest counts",
+            field_name="manifest.duplicate_source_ids",
+            source_instance=source_instance,
+        )
+    referenced = int(counts["attachments_referenced"])
+    if int(counts["attachments_resolved"]) + int(
+        counts["attachments_unresolved"]
+    ) != referenced:
+        raise _error(
+            "MANIFEST_COUNT_MISMATCH",
+            "conversation archive attachment counts disagree",
+            field_name="manifest.counts.attachments_unresolved",
+            source_instance=source_instance,
+        )
     declared_records = sum(shard.records for shard in shards)
     if declared_records != int(counts["canonical_conversations"]):
         raise _error(
@@ -422,27 +515,68 @@ def _parse_manifest(
     return payload, tuple(shards)
 
 
-def _is_tombstoned(tombstones: object, silo: str, session_id: str) -> bool:
-    if tombstones is None:
-        return False
-    contains = getattr(tombstones, "contains", None)
-    if callable(contains):
-        try:
-            if bool(contains(silo, session_id)):
-                return True
-        except Exception:
-            pass
-    keys = getattr(tombstones, "keys", None)
-    if callable(keys):
-        try:
-            return (silo, session_id) in {tuple(item) for item in keys()}
-        except Exception:
-            return False
-    return False
-
-
 def _record_identifier(value: str, kind: str) -> Identifier:
     return Identifier(value=value, kind=kind)
+
+
+def _canonical_record_id(
+    value: object,
+    *,
+    field_name: str,
+    max_chars: int,
+    source_instance: str,
+) -> str:
+    if not _safe_text(value, max_chars=max_chars):
+        raise _error(
+            "ARCHIVE_RECORD_INVALID",
+            "conversation archive record identifier is invalid",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    return value  # type: ignore[return-value]
+
+
+def _record_attachments(
+    record: Mapping[str, object],
+    *,
+    source_instance: str,
+) -> tuple[str, ...]:
+    raw = record.get("attachments")
+    if not isinstance(raw, list):
+        raise _error(
+            "ARCHIVE_RECORD_INVALID",
+            "conversation archive record attachments must be an array",
+            field_name="records.attachments",
+            source_instance=source_instance,
+        )
+    refs: list[str] = []
+    for index, item in enumerate(raw):
+        field_name = f"records.attachments[{index}]"
+        if not isinstance(item, Mapping):
+            raise _error(
+                "ARCHIVE_RECORD_INVALID",
+                "conversation archive attachment must be an object",
+                field_name=field_name,
+                source_instance=source_instance,
+            )
+        ref = _canonical_record_id(
+            item.get("ref"),
+            field_name=f"{field_name}.ref",
+            max_chars=MAX_TURN_ID_CHARS,
+            source_instance=source_instance,
+        )
+        for optional in ("asset_pointer", "scheme"):
+            if optional in item and (
+                not isinstance(item[optional], str) or not item[optional]
+            ):
+                raise _error(
+                    "ARCHIVE_RECORD_INVALID",
+                    "conversation archive attachment field is invalid",
+                    field_name=f"{field_name}.{optional}",
+                    source_instance=source_instance,
+                )
+        refs.append(ref)
+    return tuple(refs)
 
 
 class ConversationArchiveConnector:
@@ -482,6 +616,13 @@ class ConversationArchiveConnector:
                 raise _error(
                     "SOURCE_MODE_INVALID",
                     "conversation archive source mode is invalid",
+                    field_name="source.options.mode",
+                    source_instance=source.id,
+                )
+            if mode == DELTA:
+                raise _error(
+                    "SOURCE_MODE_UNSUPPORTED",
+                    "conversation archive source mode is not supported",
                     field_name="source.options.mode",
                     source_instance=source.id,
                 )
@@ -559,6 +700,8 @@ class ConversationArchiveConnector:
             conversation_count = 0
             total_turns = 0
             tombstoned_sessions = 0
+            role_counts: Counter[str] = Counter()
+            total_attachments = 0
 
             for shard in shards:
                 request.cancellation.check()
@@ -642,21 +785,12 @@ class ConversationArchiveConnector:
                             field_name="records",
                             source_instance=source.id,
                         )
-                    if record.get("schema_version") != ARCHIVE_SCHEMA_VERSION:
-                        raise _error(
-                            "ARCHIVE_RECORD_INVALID",
-                            "conversation archive record schema is invalid",
-                            field_name="records.schema_version",
-                            source_instance=source.id,
-                        )
-                    source_id = record.get("source_id")
-                    if not isinstance(source_id, str) or not source_id:
-                        raise _error(
-                            "ARCHIVE_RECORD_INVALID",
-                            "conversation archive record has no source_id",
-                            field_name="records.source_id",
-                            source_instance=source.id,
-                        )
+                    source_id = _canonical_record_id(
+                        record.get("source_id"),
+                        field_name="records.source_id",
+                        max_chars=MAX_SESSION_ID_CHARS,
+                        source_instance=source.id,
+                    )
                     conversation_count += 1
                     if conversation_count > max_conversations:
                         raise _error(
@@ -674,6 +808,46 @@ class ConversationArchiveConnector:
                         )
                     seen_conversations.add(source_id)
 
+                    if is_tombstoned(
+                        request.tombstones, request.silo, source_id
+                    ):
+                        tombstoned_sessions += 1
+                        # Manifest totals describe the canonical archive; gather
+                        # tolerant metadata for the skipped record without
+                        # validating its payload fields.
+                        tomb_turns = record.get("turns")
+                        if isinstance(tomb_turns, list):
+                            total_turns += len(tomb_turns)
+                            if total_turns > max_turns:
+                                raise _error(
+                                    "DOCUMENT_LIMIT",
+                                    "conversation archive exceeds its turn limit",
+                                    field_name="limits.max_snapshot_records",
+                                    source_instance=source.id,
+                                )
+                            for tomb_turn in tomb_turns:
+                                if isinstance(tomb_turn, Mapping):
+                                    raw_role = tomb_turn.get("role")
+                                    role_value = (
+                                        raw_role
+                                        if isinstance(raw_role, str) and raw_role
+                                        else _ROLE_FALLBACK
+                                    )
+                                else:
+                                    role_value = _ROLE_FALLBACK
+                                role_counts[role_value] += 1
+                        tomb_attachments = record.get("attachments")
+                        if isinstance(tomb_attachments, list):
+                            total_attachments += len(tomb_attachments)
+                        continue
+
+                    if record.get("schema_version") != ARCHIVE_SCHEMA_VERSION:
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record schema is invalid",
+                            field_name="records.schema_version",
+                            source_instance=source.id,
+                        )
                     content_hash = record.get("content_hash")
                     if (
                         not isinstance(content_hash, str)
@@ -701,6 +875,10 @@ class ConversationArchiveConnector:
                             field_name="limits.max_snapshot_records",
                             source_instance=source.id,
                         )
+                    attachment_refs = _record_attachments(
+                        record, source_instance=source.id
+                    )
+                    total_attachments += len(attachment_refs)
                     title_value = record.get("title")
                     if not isinstance(title_value, str):
                         raise _error(
@@ -716,12 +894,13 @@ class ConversationArchiveConnector:
                         source_instance=source.id,
                     )
 
-                    if _is_tombstoned(request.tombstones, request.silo, source_id):
-                        tombstoned_sessions += 1
-                        continue
-
                     conversation_turns: list[Turn] = []
                     seen_turn_ids: set[str] = set()
+                    record_roles: Counter[str] = Counter()
+                    record_user_chars = 0
+                    record_assistant_chars = 0
+                    content_digest = hashlib.sha256()
+                    session_uri_value = session_uri(request.silo, source_id)
                     for index, raw_turn in enumerate(raw_turns):
                         request.cancellation.check()
                         field_name = f"records.turns[{index}]"
@@ -732,14 +911,12 @@ class ConversationArchiveConnector:
                                 field_name=field_name,
                                 source_instance=source.id,
                             )
-                        turn_id = raw_turn.get("turn_id")
-                        if not isinstance(turn_id, str) or not turn_id:
-                            raise _error(
-                                "ARCHIVE_RECORD_INVALID",
-                                "conversation archive turn has no turn_id",
-                                field_name=f"{field_name}.turn_id",
-                                source_instance=source.id,
-                            )
+                        turn_id = _canonical_record_id(
+                            raw_turn.get("turn_id"),
+                            field_name=f"{field_name}.turn_id",
+                            max_chars=MAX_TURN_ID_CHARS,
+                            source_instance=source.id,
+                        )
                         if turn_id in seen_turn_ids:
                             raise _error(
                                 "DUPLICATE_ARCHIVE_TURN_ID",
@@ -777,20 +954,30 @@ class ConversationArchiveConnector:
                         if role == "user":
                             prompt = text
                             summary = ""
+                            record_user_chars += len(text)
                         else:
                             prompt = ""
                             summary = text
+                            if role == "assistant":
+                                record_assistant_chars += len(text)
+                        record_roles[role] += 1
+                        role_counts[role] += 1
+                        content_digest.update(role.encode("utf-8"))
+                        content_digest.update(b"\0")
+                        content_digest.update(text.encode("utf-8"))
+                        content_digest.update(b"\0")
                         identifiers = (
                             _record_identifier(source_id, "archive_record_id"),
                             _record_identifier(turn_id, "archive_turn_id"),
                             _record_identifier(turn_id, "turn_id"),
                             _record_identifier(citation.format(), "archive_citation"),
                         )
-                        session_uri_value = session_uri(request.silo, source_id)
                         conversation_turns.append(
                             Turn(
                                 REDACTED,
-                                uri=turn_uri(request.silo, source_id, index),
+                                uri=turn_uri(
+                                    request.silo, source_id, turn_id=turn_id
+                                ),
                                 session_uri=session_uri_value,
                                 silo=request.silo,
                                 session_id=source_id,
@@ -800,14 +987,68 @@ class ConversationArchiveConnector:
                                 prompt=prompt,
                                 summary=summary,
                                 files=(),
-                                artifacts=(),
+                                artifacts=attachment_refs,
                                 low_value=role not in {"user", "assistant"},
                                 interrupted=False,
                                 identifiers=identifiers,
                                 legacy_aliases=(),
                                 content_sha256=content_hash,
+                                turn_id=turn_id,
                             )
                         )
+
+                    record_turn_count = record.get("turn_count")
+                    expected_message_turns = record_roles.get(
+                        "user", 0
+                    ) + record_roles.get("assistant", 0)
+                    if not _is_int(record_turn_count) or int(record_turn_count) < 0:
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record turn_count is invalid",
+                            field_name="records.turn_count",
+                            source_instance=source.id,
+                        )
+                    if int(record_turn_count) != expected_message_turns:
+                        raise _error(
+                            "ARCHIVE_RECORD_METADATA_MISMATCH",
+                            "conversation archive record turn_count disagrees with its turns",
+                            field_name="records.turn_count",
+                            source_instance=source.id,
+                        )
+                    for metadata_key, expected_chars in (
+                        ("user_text_chars", record_user_chars),
+                        ("assistant_text_chars", record_assistant_chars),
+                        (
+                            "text_chars",
+                            record_user_chars + record_assistant_chars,
+                        ),
+                    ):
+                        metadata_value = record.get(metadata_key)
+                        if (
+                            not _is_int(metadata_value)
+                            or int(metadata_value) < 0
+                        ):
+                            raise _error(
+                                "ARCHIVE_RECORD_INVALID",
+                                "conversation archive record text count is invalid",
+                                field_name=f"records.{metadata_key}",
+                                source_instance=source.id,
+                            )
+                        if int(metadata_value) != expected_chars:
+                            raise _error(
+                                "ARCHIVE_RECORD_METADATA_MISMATCH",
+                                "conversation archive record text count disagrees with its turns",
+                                field_name=f"records.{metadata_key}",
+                                source_instance=source.id,
+                            )
+                    if content_digest.hexdigest() != content_hash:
+                        raise _error(
+                            "ARCHIVE_CONTENT_HASH_MISMATCH",
+                            "conversation archive record content_hash does not match its turns",
+                            field_name="records.content_hash",
+                            source_instance=source.id,
+                        )
+
                     turns_out.extend(conversation_turns)
                     states_out.append(
                         SessionSourceState(
@@ -823,9 +1064,8 @@ class ConversationArchiveConnector:
                         )
                     )
 
-            if conversation_count != int(
-                _manifest["counts"]["canonical_conversations"]
-            ):
+            counts = _manifest["counts"]
+            if conversation_count != int(counts["canonical_conversations"]):
                 # Defensive reconciliation: shard records were already counted
                 # above, so this branch only fires if manifest counts drifted.
                 raise _error(
@@ -834,11 +1074,40 @@ class ConversationArchiveConnector:
                     field_name="manifest.counts.canonical_conversations",
                     source_instance=source.id,
                 )
-            if total_turns != int(_manifest["counts"]["turns_total"]):
+            if total_turns != int(counts["turns_total"]):
                 raise _error(
                     "MANIFEST_COUNT_MISMATCH",
                     "conversation archive turn count disagrees with manifest",
                     field_name="manifest.counts.turns_total",
+                    source_instance=source.id,
+                )
+            declared_roles = {
+                str(role): int(value) for role, value in counts["roles"].items()
+            }
+            if declared_roles != dict(role_counts):
+                raise _error(
+                    "MANIFEST_COUNT_MISMATCH",
+                    "conversation archive role counts disagree with manifest",
+                    field_name="manifest.counts.roles",
+                    source_instance=source.id,
+                )
+            for role_name, count_key in (
+                ("assistant", "assistant_turns"),
+                ("user", "user_turns"),
+                ("context", "context_turns"),
+            ):
+                if int(counts[count_key]) != role_counts.get(role_name, 0):
+                    raise _error(
+                        "MANIFEST_COUNT_MISMATCH",
+                        "conversation archive role turn count disagrees with manifest",
+                        field_name=f"manifest.counts.{count_key}",
+                        source_instance=source.id,
+                    )
+            if total_attachments != int(counts["attachments_referenced"]):
+                raise _error(
+                    "MANIFEST_COUNT_MISMATCH",
+                    "conversation archive attachment count disagrees with manifest",
+                    field_name="manifest.counts.attachments_referenced",
                     source_instance=source.id,
                 )
 

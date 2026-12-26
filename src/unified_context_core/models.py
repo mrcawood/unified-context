@@ -1077,6 +1077,7 @@ class Turn:
     identifiers: tuple[Identifier, ...] = ()
     legacy_aliases: tuple[str, ...] = ()
     content_sha256: str = ""
+    turn_id: str | None = None
 
     def __post_init__(self) -> None:
         _require(
@@ -1090,12 +1091,30 @@ class Turn:
             "turn.uri",
             "must be a turn URI",
         )
-        expected = turn_uri(
-            self.silo,
-            self.session_id,
-            self.turn_index,
-            field_name="turn.uri",
-        )
+        parsed_turn_id = parsed.turn_id if isinstance(parsed, TurnURI) else None
+        if self.turn_id is None and parsed_turn_id is not None:
+            # A canonical string turn id is self-describing in the URI; derive
+            # it for callers that only carry the serialized turn URI.
+            object.__setattr__(self, "turn_id", parsed_turn_id)
+        if self.turn_id is not None:
+            validate_native_id(
+                self.turn_id,
+                field_name="turn.turn_id",
+                max_chars=MAX_NATIVE_ID_CHARS,
+            )
+            expected = turn_uri(
+                self.silo,
+                self.session_id,
+                turn_id=self.turn_id,
+                field_name="turn.uri",
+            )
+        else:
+            expected = turn_uri(
+                self.silo,
+                self.session_id,
+                self.turn_index,
+                field_name="turn.uri",
+            )
         _require(self.uri == expected, "turn.uri", "does not match its components")
         expected_session = session_uri(
             self.silo, self.session_id, field_name="turn.session_uri"
@@ -1137,7 +1156,7 @@ class Turn:
         object.__setattr__(self, "legacy_aliases", aliases)
 
     def to_dict(self) -> dict[str, JsonValue]:
-        return {
+        result: dict[str, JsonValue] = {
             "schema_version": self.schema_version,
             "uri": self.uri,
             "session_uri": self.session_uri,
@@ -1156,6 +1175,9 @@ class Turn:
             "legacy_aliases": list(self.legacy_aliases),
             "content_sha256": self.content_sha256,
         }
+        if self.turn_id is not None:
+            result["turn_id"] = self.turn_id
+        return result
 
 
 @dataclass(frozen=True)
@@ -2417,6 +2439,7 @@ def record_schemas() -> dict[str, dict[str, Any]]:
                 "minimum": 0,
                 "maximum": MAX_TURN_INDEX,
             },
+            "turn_id": _string_schema(max_length=MAX_NATIVE_ID_CHARS),
             "timestamp": _nullable(_timestamp_schema()),
             "title": _string_schema(min_length=0),
             "prompt": _string_schema(min_length=0),

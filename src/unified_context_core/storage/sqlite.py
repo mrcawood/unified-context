@@ -1221,18 +1221,19 @@ class SQLiteIndexWriter:
                 (alias, turn.uri, "legacy_alias", None),
             )
         parsed = parse_uri(turn.uri)
+        parsed_payload: dict[str, object] = {
+            "kind": type(parsed).__name__,
+            "silo": parsed.silo,
+            "session_id": parsed.session_id,
+            "turn_index": parsed.turn_index,
+        }
+        if parsed.turn_id is not None:
+            parsed_payload["turn_id"] = parsed.turn_id
         connection.execute(
             "INSERT OR REPLACE INTO identity_map(uri, parsed_json) VALUES (?, ?)",
             (
                 turn.uri,
-                _json(
-                    {
-                        "kind": type(parsed).__name__,
-                        "silo": parsed.silo,
-                        "session_id": parsed.session_id,
-                        "turn_index": parsed.turn_index,
-                    }
-                ),
+                _json(parsed_payload),
             ),
         )
 

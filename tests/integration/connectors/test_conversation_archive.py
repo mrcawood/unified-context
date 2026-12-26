@@ -234,12 +234,17 @@ def test_fixture_projection_maps_sessions_turns_hashes_and_citations(
         by_session.setdefault(turn.session_id, []).append(turn)
 
     assert [turn.uri for turn in by_session["archive-conv-001"]] == [
-        "ucturn:v1:silo-a:archive-conv-001:0",
-        "ucturn:v1:silo-a:archive-conv-001:1",
-        "ucturn:v1:silo-a:archive-conv-001:2",
-        "ucturn:v1:silo-a:archive-conv-001:3",
+        "ucturn:v1:silo-a:archive-conv-001:id=node-001-u1",
+        "ucturn:v1:silo-a:archive-conv-001:id=node-001-a1",
+        "ucturn:v1:silo-a:archive-conv-001:id=node-001-u2",
+        "ucturn:v1:silo-a:archive-conv-001:id=node-001-a2",
     ]
+    parsed_first = parse_uri(by_session["archive-conv-001"][0].uri)
+    assert isinstance(parsed_first, TurnURI)
+    assert parsed_first.turn_id == "node-001-u1"
+    assert parsed_first.turn_index is None
     first = by_session["archive-conv-001"][0]
+    assert first.turn_id == "node-001-u1"
     assert first.content_sha256 == CONVERSATION_ONE_HASH
     assert first.prompt == "Synthetic question about alpha widget indexing."
     assert first.summary == ""
@@ -323,7 +328,22 @@ def test_revision_pin_tracks_manifest_sha256(repo_root: Path, tmp_path: Path) ->
         ("duplicate_conversation_id", "AMBIGUOUS_ARCHIVE_ID"),
         ("duplicate_turn_id", "DUPLICATE_ARCHIVE_TURN_ID"),
         ("invalid_content_hash", "ARCHIVE_CONTENT_HASH_INVALID"),
+        ("content_hash_mismatch", "ARCHIVE_CONTENT_HASH_MISMATCH"),
         ("duplicate_shard_path", "DUPLICATE_SHARD_PATH"),
+        ("manifest_assistant_turns_mismatch", "MANIFEST_COUNT_MISMATCH"),
+        ("manifest_user_turns_mismatch", "MANIFEST_COUNT_MISMATCH"),
+        ("manifest_context_turns_mismatch", "MANIFEST_COUNT_MISMATCH"),
+        ("manifest_roles_mismatch", "MANIFEST_COUNT_MISMATCH"),
+        ("manifest_duplicate_count_mismatch", "MANIFEST_COUNT_MISMATCH"),
+        ("manifest_duplicate_list_mismatch", "MANIFEST_COUNT_MISMATCH"),
+        ("manifest_attachment_count_mismatch", "MANIFEST_COUNT_MISMATCH"),
+        ("record_turn_count_mismatch", "ARCHIVE_RECORD_METADATA_MISMATCH"),
+        ("record_text_chars_mismatch", "ARCHIVE_RECORD_METADATA_MISMATCH"),
+        ("record_assistant_chars_mismatch", "ARCHIVE_RECORD_METADATA_MISMATCH"),
+        ("record_user_chars_mismatch", "ARCHIVE_RECORD_METADATA_MISMATCH"),
+        ("turn_id_separator_injection", "ARCHIVE_RECORD_INVALID"),
+        ("record_id_separator_injection", "ARCHIVE_RECORD_INVALID"),
+        ("invalid_attachment", "ARCHIVE_RECORD_INVALID"),
     ],
 )
 def test_manifest_and_shard_fail_closed(
@@ -389,9 +409,74 @@ def test_manifest_and_shard_fail_closed(
             manifest,
             {"canonical/conversations-000.jsonl": [record]},
         )
+    elif mutation == "content_hash_mismatch":
+        record = _records(archive, "canonical/conversations-000.jsonl")[0]
+        # Same length and metadata, different content: shard hash is
+        # recomputed but the canonical content_hash is stale.
+        record["turns"][0]["text"] = record["turns"][0]["text"].replace(
+            "alpha", "kappa"
+        )
+        _write_shard_and_manifest(
+            archive,
+            manifest,
+            {"canonical/conversations-000.jsonl": [record]},
+        )
     elif mutation == "duplicate_shard_path":
         manifest["shards"][1]["file"] = manifest["shards"][0]["file"]
         (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation == "manifest_assistant_turns_mismatch":
+        manifest["counts"]["assistant_turns"] = 999
+        (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation == "manifest_user_turns_mismatch":
+        manifest["counts"]["user_turns"] = 0
+        (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation == "manifest_context_turns_mismatch":
+        manifest["counts"]["context_turns"] = 1
+        (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation == "manifest_roles_mismatch":
+        manifest["counts"]["roles"]["assistant"] = 999
+        (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation == "manifest_duplicate_count_mismatch":
+        manifest["counts"]["duplicate_source_ids"] = 1
+        (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation == "manifest_duplicate_list_mismatch":
+        manifest["duplicate_source_ids"] = ["archive-conv-001"]
+        (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation == "manifest_attachment_count_mismatch":
+        manifest["counts"]["attachments_referenced"] = 1
+        manifest["counts"]["attachments_resolved"] = 1
+        (archive / "manifest.json").write_text(json.dumps(manifest))
+    elif mutation in {
+        "record_turn_count_mismatch",
+        "record_text_chars_mismatch",
+        "record_assistant_chars_mismatch",
+        "record_user_chars_mismatch",
+        "turn_id_separator_injection",
+        "record_id_separator_injection",
+        "invalid_attachment",
+    }:
+        record = _records(archive, "canonical/conversations-000.jsonl")[0]
+        if mutation == "record_turn_count_mismatch":
+            record["turn_count"] = 999
+        elif mutation == "record_text_chars_mismatch":
+            record["text_chars"] = 1
+        elif mutation == "record_assistant_chars_mismatch":
+            record["assistant_text_chars"] = 1
+        elif mutation == "record_user_chars_mismatch":
+            record["user_text_chars"] = 1
+        elif mutation == "turn_id_separator_injection":
+            record["turns"][0]["turn_id"] = "node;record=evil\nline"
+        elif mutation == "record_id_separator_injection":
+            record["source_id"] = "archive;evil"
+        elif mutation == "invalid_attachment":
+            record["attachments"] = [
+                {"asset_pointer": "file-service://file-missing-ref"}
+            ]
+        _write_shard_and_manifest(
+            archive,
+            manifest,
+            {"canonical/conversations-000.jsonl": [record]},
+        )
     else:  # pragma: no cover - parametrization is exhaustive
         raise AssertionError(mutation)
 
@@ -465,6 +550,140 @@ def test_symlinked_shard_escape_is_contained(
     with pytest.raises(CoreError) as excinfo:
         _collect(archive)
     assert excinfo.value.reason == "SOURCE_CONTAINMENT"
+
+
+def test_archive_citation_rejects_separator_and_control_fields() -> None:
+    valid = {
+        "manifest_path": "manifest.json",
+        "manifest_sha256": "0" * 64,
+        "shard_path": "canonical/conversations-000.jsonl",
+        "shard_sha256": "1" * 64,
+        "record_id": "archive-conv-001",
+        "turn_id": "node-001-u1",
+    }
+    ArchiveCitation(**valid)
+    for field_name, value in (
+        ("manifest_path", "manifest;json"),
+        ("shard_path", "canonical/a#b.jsonl"),
+        ("record_id", "archive=evil"),
+        ("turn_id", "node\nline"),
+        ("turn_id", "node;record=evil"),
+    ):
+        bad = dict(valid)
+        bad[field_name] = value
+        with pytest.raises(ValueError):
+            ArchiveCitation(**bad)
+
+
+def test_tombstone_store_load_errors_fail_closed(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    archive = _archive_fixture(repo_root)
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{not-json", encoding="utf-8")
+    malformed.chmod(0o600)
+    with pytest.raises(ValueError):
+        _collect(archive, tombstones=TombstoneStore(malformed))
+
+    bad_mode = tmp_path / "bad-mode.json"
+    TombstoneStore(bad_mode).add("silo-a", "archive-conv-001")
+    bad_mode.chmod(0o644)
+    with pytest.raises(ValueError):
+        _collect(archive, tombstones=TombstoneStore(bad_mode))
+
+
+def test_tombstoned_corrupt_payload_is_skipped_before_validation(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    archive = _copy_archive(repo_root, tmp_path)
+    manifest = _manifest(archive)
+    record = _records(archive, "canonical/conversations-000.jsonl")[0]
+    record["content_hash"] = "not-a-sha256"
+    record["title"] = 123
+    _write_shard_and_manifest(
+        archive,
+        manifest,
+        {"canonical/conversations-000.jsonl": [record]},
+    )
+    tombstones = TombstoneStore(tmp_path / "tombstones.json")
+    tombstones.add("silo-a", "archive-conv-001", reason="fixture-tombstone")
+    batch = _collect(archive, tombstones=tombstones)
+    assert {turn.session_id for turn in batch.turns} == {"archive-conv-002"}
+    assert batch.stats["tombstoned_sessions"] == 1
+    assert batch.warnings == ("TOMBSTONED_SESSION_SKIPPED",)
+
+
+def test_delta_mode_is_rejected_with_typed_source_mode_error(
+    repo_root: Path,
+) -> None:
+    archive = _archive_fixture(repo_root)
+    policy = load_profile("generic-v1").policy
+    delta_source = SourceConfig(
+        id="archive-main",
+        kind="session",
+        root=archive,
+        options={"mode": "DELTA"},
+    )
+    with pytest.raises(CoreError) as excinfo:
+        collect_source(
+            delta_source,
+            silo="silo-a",
+            policy=policy,
+            limits=LimitsConfig(),
+        )
+    assert excinfo.value.reason == "SOURCE_MODE_UNSUPPORTED"
+    assert excinfo.value.to_dict()["error"]["details"]["field"] == "source.options.mode"
+
+    invalid_source = SourceConfig(
+        id="archive-main",
+        kind="session",
+        root=archive,
+        options={"mode": "UNKNOWN"},
+    )
+    with pytest.raises(CoreError) as excinfo:
+        collect_source(
+            invalid_source,
+            silo="silo-a",
+            policy=policy,
+            limits=LimitsConfig(),
+        )
+    assert excinfo.value.reason == "SOURCE_MODE_INVALID"
+
+
+def test_attachments_map_to_turn_artifacts(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    archive = _copy_archive(repo_root, tmp_path)
+    manifest = _manifest(archive)
+    record = _records(archive, "canonical/conversations-000.jsonl")[0]
+    record["attachments"] = [
+        {
+            "asset_pointer": "file-service://file-synthetic-001",
+            "ref": "file-synthetic-001.dat",
+            "file_id": "file-synthetic-001",
+            "scheme": "file-service",
+            "content_type": "image/png",
+            "size_bytes": 12,
+        }
+    ]
+    _write_shard_and_manifest(
+        archive,
+        manifest,
+        {"canonical/conversations-000.jsonl": [record]},
+    )
+    manifest = _manifest(archive)
+    manifest["counts"]["attachments_referenced"] = 1
+    manifest["counts"]["attachments_resolved"] = 1
+    manifest["counts"]["attachments_unresolved"] = 0
+    (archive / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    )
+    batch = _collect(archive)
+    for turn in batch.turns:
+        if turn.session_id == "archive-conv-001":
+            assert turn.artifacts == ("file-synthetic-001.dat",)
+        else:
+            assert turn.artifacts == ()
 
 
 def test_fixture_projection_rollback_and_tombstone_canary(

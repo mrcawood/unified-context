@@ -86,7 +86,10 @@ it never makes raw query text part of the portable core contract.
 ## Snapshot, identity, and storage controls
 
 - Silo, source, and producer IDs use strict grammars before path or remote
-  operations. Native IDs are percent-encoded into stable URIs.
+  operations. Native IDs are percent-encoded into stable URIs. `ucturn:v1`
+  supports both the numeric positional index and the canonical
+  `id=<encoded turn_id>` form; the two are unambiguous because `=` is not
+  emitted by the percent-encoder's unreserved set.
 - Snapshot v2 names are injective: `<silo>~<producer_id>.jsonl`. The `~`
   delimiter is forbidden by the ID grammar. Current and last-good snapshots
   receive the same full validation, including producer authorization,
@@ -142,7 +145,10 @@ replace, those test results.
   and is delegated to local acceptance; it is not claimed as erased.
 - Snapshots are projections, not canonical full-fidelity archives.
 - The conversation archive connector reads only `manifest.json` and
-  `canonical/` shards, refuses raw export layouts, and declares
-  `network_access=false`/`mutates_sources=false`.
+  `canonical/` shards, refuses raw export layouts, rejects `DELTA`, verifies
+  canonical content hashes and manifest/record counts, validates citation
+  identifiers, maps attachment refs to turn artifacts, and declares
+  `network_access=false`/`mutates_sources=false`. Tombstone-store load
+  failures abort collection fail-closed.
 - No Postgres backend, canonical archive implementation, production
   signer, or live endpoint is part of this campaign.
