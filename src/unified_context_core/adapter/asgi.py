@@ -32,18 +32,90 @@ def _authorization_header(scope: Scope) -> tuple[bool, str | None]:
     return True, found[0]
 
 
-def _content_length(scope: Scope) -> int | None:
+def _content_length(scope: Scope) -> tuple[int | None, bool]:
+    """Return (declared_length, invalid) for Content-Length headers.
+
+    Missing Content-Length is valid (chunked/streamed).  Duplicate identical
+    values are accepted; conflicting or non-numeric values are rejected.
+    """
+
+    values: list[int] = []
     for raw_name, raw_value in scope.get("headers") or ():  # type: ignore[misc]
         try:
             name = bytes(raw_name).decode("latin-1").lower()
             value = bytes(raw_value).decode("latin-1").strip()
         except (UnicodeDecodeError, TypeError):
-            return None
-        if name == "content-length":
-            if value.isdigit():
-                return int(value)
-            return None
-    return None
+            return None, True
+        if name != "content-length":
+            continue
+        if not value or not value.isascii() or not value.isdigit():
+            return None, True
+        try:
+            values.append(int(value))
+        except ValueError:
+            return None, True
+    if not values:
+        return None, False
+    if len(set(values)) > 1:
+        return None, True
+    return values[0], False
+
+
+async def _buffer_bounded_request(
+    receive: Receive, max_bytes: int
+) -> tuple[list[dict[str, object]] | None, int]:
+    """Read the actual HTTP request stream, capped at max_bytes.
+
+    Returns (buffered_messages, total_bytes).  buffered_messages is None when
+    the limit was exceeded, so the caller can emit a bounded 413 without
+    forwarding anything to the inner app.
+    """
+
+    messages: list[dict[str, object]] = []
+    total = 0
+    while True:
+        message = await receive()
+        if not isinstance(message, dict):
+            return None, total
+        message_type = message.get("type")
+        if message_type == "http.disconnect":
+            messages.append(message)
+            return messages, total
+        if message_type != "http.request":
+            messages.append(message)
+            return messages, total
+        body = message.get("body", b"")
+        if not isinstance(body, (bytes, bytearray, memoryview)):
+            return None, total
+        body_bytes = bytes(body)
+        total += len(body_bytes)
+        if total > max_bytes:
+            return None, total
+        buffered = dict(message)
+        buffered["body"] = body_bytes
+        messages.append(buffered)
+        if not message.get("more_body", False):
+            return messages, total
+
+
+def _invalid_content_length() -> dict[str, object]:
+    return {
+        "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid content-length",
+            "retryable": False,
+        }
+    }
+
+
+def _request_too_large() -> dict[str, object]:
+    return {
+        "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "request is too large",
+            "retryable": False,
+        }
+    }
 
 
 async def _send_json(
@@ -118,9 +190,15 @@ class BearerAuthMiddleware:
             pass
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope.get("type") != "http":
+        scope_type = scope.get("type")
+        if scope_type == "lifespan":
             await self.app(scope, receive, send)
             return
+        if scope_type == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if scope_type != "http":
+            raise RuntimeError("unsupported ASGI scope type")
         valid_headers, header = _authorization_header(scope)
         if not valid_headers:
             decision = self.authenticator.authenticate_header(None)
@@ -141,27 +219,48 @@ class BearerAuthMiddleware:
                 ),
             )
             return
-        length = _content_length(scope)
+        length, invalid_length = _content_length(scope)
+        if invalid_length:
+            self._record_denied(error_code="INVALID_CONTENT_LENGTH")
+            await _send_json(send, 400, _invalid_content_length())
+            return
         if length is not None and length > self.max_request_bytes:
             self._record_denied(error_code="REQUEST_TOO_LARGE")
             await _send_json(
                 send,
                 413,
-                {
-                    "error": {
-                        "code": "INVALID_ARGUMENT",
-                        "message": "request is too large",
-                        "retryable": False,
-                    }
-                },
+                _request_too_large(),
+                headers=(("connection", "close"),),
             )
             return
+        buffered, total = await _buffer_bounded_request(
+            receive, self.max_request_bytes
+        )
+        if buffered is None:
+            self._record_denied(error_code="REQUEST_TOO_LARGE")
+            await _send_json(
+                send,
+                413,
+                _request_too_large(),
+                headers=(("connection", "close"),),
+            )
+            return
+        replay_index = 0
+
+        async def replay_receive() -> dict[str, object]:
+            nonlocal replay_index
+            if replay_index < len(buffered):
+                message = buffered[replay_index]
+                replay_index += 1
+                return message
+            return await receive()
+
         state = scope.setdefault("state", {})
         if isinstance(state, dict):
             state["client_id"] = decision.client_id
         token = set_client_id(decision.client_id)
         try:
-            await self.app(scope, receive, send)
+            await self.app(scope, replay_receive, send)
         finally:
             reset_client_id(token)
 

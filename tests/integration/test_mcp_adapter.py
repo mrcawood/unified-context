@@ -7,6 +7,9 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import shutil
+import sqlite3
+import threading
 
 import pytest
 
@@ -30,7 +33,7 @@ from unified_context_core.storage.postgres import (
     PostgresIndexReader,
     generation_locator,
 )
-from unified_context_core.storage.sqlite import SQLiteIndexReader
+from unified_context_core.storage.sqlite import SQLiteIndexReader, _schema_version
 from unified_context_core.errors import ConfigError
 
 FIXED_NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
@@ -498,3 +501,154 @@ def test_unit_and_client_config_proposal_templates(repo_root: Path) -> None:
         for entry in token_template["tokens"]
     )
     assert "0.0.0.0" not in json.dumps(cursor)
+
+
+def test_sqlite_adapter_concurrent_calls_and_foreign_thread_holder(
+    tmp_path: Path, profile
+) -> None:
+    runtime = _sqlite_runtime(tmp_path, profile)
+    try:
+        server = build_adapter_server(runtime)
+        search = _tool(server, "search_context")
+
+        ready = threading.Event()
+        release = threading.Event()
+        holder: dict[str, object] = {}
+
+        def hold_connection() -> None:
+            reader = runtime.service.reader()
+            holder["build_id"] = reader.metadata().index_build_id
+            holder["thread"] = threading.get_ident()
+            ready.set()
+            try:
+                release.wait(5)
+            finally:
+                runtime.service.release_call_reader()
+
+        holder_thread = threading.Thread(target=hold_connection, daemon=True)
+        holder_thread.start()
+        assert ready.wait(5)
+
+        barrier = threading.Barrier(8)
+        results: list[object] = []
+        lock = threading.Lock()
+
+        def call_search() -> None:
+            barrier.wait()
+            result = search("retrieval", 5)
+            with lock:
+                results.append(result)
+
+        callers = [
+            threading.Thread(target=call_search, daemon=True)
+            for _ in range(8)
+        ]
+        for thread in callers:
+            thread.start()
+        for thread in callers:
+            thread.join(10)
+            assert not thread.is_alive()
+
+        release.set()
+        holder_thread.join(5)
+        assert holder["build_id"] == "golden-build"
+        assert len(results) == 8
+        assert all(
+            isinstance(result, str) and not result.startswith("Error:")
+            for result in results
+        )
+        structured = _tool(server, "context_search_v1")("retrieval", 5)
+        assert structured["ok"] is True
+        # Worker-thread readers are closed when each tool call returns.
+        assert runtime.service._sqlite_readers == set()
+    finally:
+        runtime.close()
+
+
+def test_sqlite_adapter_reader_refreshes_after_atomic_replacement(
+    tmp_path: Path, profile
+) -> None:
+    runtime = _sqlite_runtime(tmp_path, profile)
+    try:
+        server = build_adapter_server(runtime)
+        stats = _tool(server, "kb_index_stats")
+        assert json.loads(stats())["build_id"] == "golden-build"
+
+        cached = runtime.service.reader()
+        assert cached.metadata().index_build_id == "golden-build"
+        index_path = Path(runtime.service.config.index.path)
+        replacement = tmp_path / "replacement.sqlite"
+        shutil.copyfile(index_path, replacement)
+        connection = sqlite3.connect(str(replacement))
+        try:
+            row = connection.execute(
+                "SELECT value FROM index_meta WHERE key='metadata_json'"
+            ).fetchone()
+            metadata = json.loads(row[0])
+            metadata["index_build_id"] = "rebuilt-build-2"
+            connection.execute(
+                "UPDATE index_meta SET value=? WHERE key='metadata_json'",
+                (json.dumps(metadata),),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        os.replace(replacement, index_path)
+
+        # Existing reader detects the new inode and clears generation caches.
+        assert cached.metadata().index_build_id == "rebuilt-build-2"
+        assert json.loads(stats())["build_id"] == "rebuilt-build-2"
+        health = _tool(server, "context_health_v1")()
+        assert health["data"]["index"]["build_id"] == "rebuilt-build-2"
+        dossier = _tool(server, "search_context")("retrieval", 5)
+        assert isinstance(dossier, str) and not dossier.startswith("Error:")
+    finally:
+        runtime.close()
+
+
+def test_sqlite_schema_version_does_not_mask_programming_error() -> None:
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.execute(
+            "CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO index_meta VALUES ('schema_version', '3.1.0')"
+        )
+        outcome: dict[str, object] = {}
+
+        def foreign_thread() -> None:
+            try:
+                outcome["value"] = _schema_version(connection)
+            except BaseException as exc:  # noqa: BLE001 - asserted below
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=foreign_thread)
+        thread.start()
+        thread.join(5)
+        assert isinstance(outcome.get("error"), sqlite3.ProgrammingError)
+        assert "value" not in outcome
+    finally:
+        connection.close()
+
+
+def test_check_config_example_fails_closed_until_operator_token_exists(
+    repo_root: Path, capsys
+) -> None:
+    example = (
+        repo_root
+        / "examples"
+        / "homelab"
+        / "mcp_adapter"
+        / "adapter-config.example.json"
+    )
+    exit_code = main(["--config", str(example), "--check-config"])
+    assert exit_code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    error = json.loads(captured.err)
+    assert error["ok"] is False
+    assert error["error"]["reason"] == "TOKEN_FILE_UNAVAILABLE"
+    docs = (repo_root / "docs" / "MCP-ADAPTER.md").read_text(encoding="utf-8")
+    assert "TOKEN_FILE_UNAVAILABLE" in docs
+    assert "--config examples/homelab/mcp_adapter/adapter-config.example.json" not in docs

@@ -60,17 +60,28 @@ request even in loopback mode. Bind addresses are validated to `127.0.0.1` or
 non-loopback modes fail closed.
 
 Per-client tokens load from one operator-owned token file that must be a
-regular non-symlink file, owned by the current/trusted UID, mode `0600`, and
-bounded in size. Entries carry `client_id`, `token`, and optional RFC3339
-`expires_at` with timezone. The adapter hashes candidate and stored tokens to
-fixed-length digests and calls `hmac.compare_digest` against every entry
-without short-circuiting. Missing, malformed, wrong, and expired credentials
-return the same content-free 401 response; negative tests cover all four.
+regular non-symlink file, owned by the current/trusted UID, strictly mode
+`0600` (for example `0400` and `0700` are rejected), and bounded in size. The
+file is opened with `O_NOFOLLOW`, validated by `fstat` on the descriptor, and
+read from that same descriptor so a path swap cannot bypass validation.
+Entries carry `client_id`, `token`, and optional RFC3339 `expires_at` with
+timezone. The adapter hashes candidate and stored tokens to fixed-length
+digests and calls `hmac.compare_digest` against every entry without
+short-circuiting. Missing, malformed, wrong, and expired credentials return
+the same content-free 401 response; negative tests cover all four. Only the
+ASGI `lifespan` scope passes unauthenticated; HTTP requests require auth,
+`websocket` scopes are closed, and unknown ASGI scope types fail closed.
 Successful calls record only the authenticated client id and contract audit
 fields. Adapter requests are bounded by `limits.request_timeout_ms` and
-`limits.max_request_bytes`; raw exception text, queries, headers, paths, and
-tokens never enter errors or audit. Raw-content audit is rejected
-(`AUDIT_CONTENT_FORBIDDEN`).
+`limits.max_request_bytes`; the body limit is enforced over the actual ASGI
+receive stream so chunked or dishonest Content-Length bodies cannot bypass it,
+and conflicting or invalid Content-Length headers are rejected. Raw exception
+text, queries, headers, paths, and tokens never enter errors or audit.
+Timed-out tool calls return a bounded `TIMEOUT` from a fixed worker pool with
+capped in-flight calls; Python threads cannot be cancelled cooperatively, so a
+timed-out worker holds its slot until it returns and repeated timeouts shed
+capacity instead of accumulating unbounded threads. Raw-content audit is
+rejected (`AUDIT_CONTENT_FORBIDDEN`).
 
 ## Content-free audit schema
 

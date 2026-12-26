@@ -7,6 +7,8 @@ import io
 import json
 import os
 from pathlib import Path
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +27,11 @@ from unified_context_core.adapter.auth import (
     AUTH_REASON_OK,
     FileTokenAuthenticator,
 )
-from unified_context_core.adapter.dispatch import AdapterToolRunner
+from unified_context_core.adapter.dispatch import (
+    AdapterToolRunner,
+    BoundedToolExecutor,
+    ToolTimeout,
+)
 from unified_context_core.errors import ConfigError
 
 FIXED_NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
@@ -130,6 +136,87 @@ def test_token_file_rejects_unsafe_files_and_shapes(tmp_path: Path) -> None:
     assert excinfo.value.reason == "TOKEN_FILE_DUPLICATE_KEY"
 
 
+def test_token_file_rejects_non_0600_modes_and_untrusted_owner(
+    tmp_path: Path, monkeypatch
+) -> None:
+    for mode in (0o700, 0o400, 0o640, 0o440, 0o644, 0o660):
+        token_file = _write_token_file(
+            tmp_path / f"mode-{mode:o}.json", _entries(), mode=mode
+        )
+        with pytest.raises(ConfigError) as excinfo:
+            FileTokenAuthenticator.from_file(token_file)
+        assert excinfo.value.reason == "TOKEN_FILE_UNSAFE", oct(mode)
+        assert VALID_TOKEN not in str(excinfo.value)
+
+    strict = _write_token_file(tmp_path / "strict-0600.json", _entries(), mode=0o600)
+    assert FileTokenAuthenticator.from_file(strict).client_ids == (
+        "hermes",
+        "cursor",
+        "expired-client",
+    )
+
+    untrusted = _write_token_file(
+        tmp_path / "untrusted.json", _entries(), mode=0o600
+    )
+    real_fstat = auth_module.os.fstat
+
+    def fake_fstat(fd: int) -> SimpleNamespace:
+        info = real_fstat(fd)
+        return SimpleNamespace(
+            st_mode=info.st_mode,
+            st_uid=424242,
+            st_size=info.st_size,
+            st_nlink=info.st_nlink,
+        )
+
+    monkeypatch.setattr(auth_module.os, "fstat", fake_fstat)
+    with pytest.raises(ConfigError) as excinfo:
+        FileTokenAuthenticator.from_file(untrusted)
+    assert excinfo.value.reason == "TOKEN_FILE_UNSAFE"
+    assert "untrusted owner" in str(excinfo.value)
+    assert VALID_TOKEN not in str(excinfo.value)
+
+
+def test_token_file_uses_no_follow_and_reads_verified_descriptor(
+    tmp_path: Path, monkeypatch
+) -> None:
+    token_file = _write_token_file(tmp_path / "tokens.json", _entries(), mode=0o600)
+    attacker = _write_token_file(
+        tmp_path / "attacker.json",
+        [
+            {
+                "client_id": "attacker",
+                "token": "attacker-token-0123456789",
+                "expires_at": "2027-01-01T00:00:00+00:00",
+            }
+        ],
+        mode=0o600,
+    )
+    real_open = auth_module.os.open
+    observed_flags: list[int] = []
+
+    def swapping_open(path, flags, *args, **kwargs):
+        observed_flags.append(flags)
+        descriptor = real_open(path, flags, *args, **kwargs)
+        if os.fspath(path) == os.fspath(token_file):
+            # Swap the validated path for a symlink to the attacker file after
+            # the descriptor is opened but before fstat/read.
+            token_file.unlink()
+            token_file.symlink_to(attacker)
+        return descriptor
+
+    monkeypatch.setattr(auth_module.os, "open", swapping_open)
+    authenticator = FileTokenAuthenticator.from_file(
+        token_file, clock=lambda: FIXED_NOW
+    )
+    assert authenticator.client_ids == ("hermes", "cursor", "expired-client")
+    assert observed_flags and (observed_flags[0] & os.O_NOFOLLOW)
+    assert authenticator.authenticate_header(f"Bearer {VALID_TOKEN}").authenticated
+    assert not authenticator.authenticate_header(
+        "Bearer attacker-token-0123456789"
+    ).authenticated
+
+
 def test_missing_wrong_malformed_and_expired_tokens_are_rejected(
     tmp_path: Path,
 ) -> None:
@@ -221,11 +308,24 @@ class _FakeApp:
         )
 
 
-async def _invoke_asgi(app, headers=(), *, content_length: str | None = None):
+async def _invoke_asgi(
+    app,
+    headers=(),
+    *,
+    content_length: str | None = None,
+    body_chunks: list[tuple[bytes, bool]] | None = None,
+):
     sent: list[dict[str, object]] = []
+    chunks = list(body_chunks) if body_chunks is not None else [(b"", False)]
+    chunk_index = 0
 
     async def receive():
-        return {"type": "http.request", "body": b"", "more_body": False}
+        nonlocal chunk_index
+        if chunk_index < len(chunks):
+            body, more_body = chunks[chunk_index]
+            chunk_index += 1
+            return {"type": "http.request", "body": body, "more_body": more_body}
+        return {"type": "http.disconnect"}
 
     async def send(message):
         sent.append(message)
@@ -363,6 +463,242 @@ def test_asgi_middleware_rejects_negative_tokens_and_audits_content_free(
         assert EXPIRED_TOKEN not in json.dumps(record)
         assert record["outcome"] == "DENIED"
         assert record["client_id"] == "redacted"
+
+
+class _BodyReadingApp:
+    def __init__(self) -> None:
+        self.bodies: list[bytes] = []
+        self.scopes: list[object] = []
+
+    async def __call__(self, scope, receive, send) -> None:
+        self.scopes.append(scope.get("type"))
+        chunks: list[bytes] = []
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                break
+            chunks.append(message.get("body", b""))
+            if not message.get("more_body", False):
+                break
+        self.bodies.append(b"".join(chunks))
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-type", b"application/json")],
+            }
+        )
+        await send(
+            {"type": "http.response.body", "body": b'{"ok":true}', "more_body": False}
+        )
+
+
+def test_asgi_enforces_size_over_actual_receive_stream(tmp_path: Path) -> None:
+    import asyncio
+
+    authenticator = _authenticator(tmp_path)
+    stream = io.StringIO()
+    audit = StructuredAuditLog(stream=stream)
+    inner = _BodyReadingApp()
+    app = BearerAuthMiddleware(
+        inner,
+        authenticator,
+        audit,
+        max_request_bytes=32,
+        clock=lambda: FIXED_NOW,
+    )
+    auth = [("Authorization", f"Bearer {VALID_TOKEN}")]
+
+    chunked_too_large = asyncio.run(
+        _invoke_asgi(
+            app,
+            auth,
+            body_chunks=[(b"x" * 20, True), (b"y" * 20, False)],
+        )
+    )
+    assert chunked_too_large[0] == 413
+    assert len(chunked_too_large[1]) < 256
+    assert b"request is too large" in chunked_too_large[1]
+    assert inner.bodies == []
+
+    lying_length = asyncio.run(
+        _invoke_asgi(
+            app,
+            auth + [("Content-Length", "10")],
+            body_chunks=[(b"z" * 100, False)],
+        )
+    )
+    assert lying_length[0] == 413
+    assert inner.bodies == []
+
+    at_limit = asyncio.run(
+        _invoke_asgi(
+            app,
+            auth,
+            body_chunks=[(b"a" * 16, True), (b"b" * 16, False)],
+        )
+    )
+    assert at_limit[0] == 200
+    assert inner.bodies == [b"a" * 16 + b"b" * 16]
+
+    missing_header_too_large = asyncio.run(
+        _invoke_asgi(app, auth, body_chunks=[(b"q" * 33, False)])
+    )
+    assert missing_header_too_large[0] == 413
+
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [record["error_code"] for record in records] == [
+        "REQUEST_TOO_LARGE",
+        "REQUEST_TOO_LARGE",
+        "REQUEST_TOO_LARGE",
+    ]
+    assert all(record["outcome"] == "DENIED" for record in records)
+    assert all(record["client_id"] == "redacted" for record in records)
+
+
+def test_asgi_rejects_invalid_and_conflicting_content_length(tmp_path: Path) -> None:
+    import asyncio
+
+    authenticator = _authenticator(tmp_path)
+    stream = io.StringIO()
+    audit = StructuredAuditLog(stream=stream)
+    inner = _BodyReadingApp()
+    app = BearerAuthMiddleware(
+        inner,
+        authenticator,
+        audit,
+        max_request_bytes=32,
+        clock=lambda: FIXED_NOW,
+    )
+    auth = [("Authorization", f"Bearer {VALID_TOKEN}")]
+
+    invalid = asyncio.run(
+        _invoke_asgi(app, auth + [("Content-Length", "abc")])
+    )
+    assert invalid[0] == 400
+    assert len(invalid[1]) < 256
+    assert b"invalid content-length" in invalid[1]
+    assert inner.bodies == []
+
+    negative = asyncio.run(
+        _invoke_asgi(app, auth + [("Content-Length", "-1")])
+    )
+    assert negative[0] == 400
+
+    conflicting = asyncio.run(
+        _invoke_asgi(
+            app,
+            auth + [("Content-Length", "10"), ("Content-Length", "20")],
+        )
+    )
+    assert conflicting[0] == 400
+    assert inner.bodies == []
+
+    identical = asyncio.run(
+        _invoke_asgi(
+            app,
+            auth + [("Content-Length", "10"), ("Content-Length", "10")],
+            body_chunks=[(b"0123456789", False)],
+        )
+    )
+    assert identical[0] == 200
+    assert inner.bodies == [b"0123456789"]
+
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [record["error_code"] for record in records[:3]] == [
+        "INVALID_CONTENT_LENGTH",
+        "INVALID_CONTENT_LENGTH",
+        "INVALID_CONTENT_LENGTH",
+    ]
+
+
+def test_asgi_only_lifespan_passes_unauth_and_websocket_unknown_fail_closed(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    authenticator = _authenticator(tmp_path)
+    audit = StructuredAuditLog(stream=io.StringIO())
+    inner = _BodyReadingApp()
+    app = BearerAuthMiddleware(inner, authenticator, audit, clock=lambda: FIXED_NOW)
+
+    async def send_noop(_message):
+        return None
+
+    async def receive_noop():
+        return {"type": "lifespan.startup"}
+
+    asyncio.run(app({"type": "lifespan"}, receive_noop, send_noop))
+    assert inner.scopes == ["lifespan"]
+
+    websocket_sent: list[dict[str, object]] = []
+
+    async def send_record(message):
+        websocket_sent.append(message)
+
+    asyncio.run(
+        app(
+            {"type": "websocket", "path": "/mcp", "headers": []},
+            receive_noop,
+            send_record,
+        )
+    )
+    assert websocket_sent == [{"type": "websocket.close", "code": 1008}]
+    assert inner.scopes == ["lifespan"]
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            app({"type": "custom-scope"}, receive_noop, send_noop)
+        )
+    assert inner.scopes == ["lifespan"]
+
+
+def test_bounded_tool_executor_caps_inflight_and_workers() -> None:
+    executor = BoundedToolExecutor(max_workers=2, thread_name_prefix="uc-test-tool")
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking() -> str:
+        started.set()
+        release.wait(5)
+        return "done"
+
+    for _ in range(2):
+        with pytest.raises(ToolTimeout):
+            executor.submit(blocking, 0.02)
+    assert started.wait(1)
+    active = [
+        thread for thread in threading.enumerate()
+        if thread.name.startswith("uc-test-tool")
+    ]
+    assert len(active) == 2
+
+    begin = time.monotonic()
+    with pytest.raises(ToolTimeout):
+        executor.submit(lambda: "never", 0.02)
+    assert time.monotonic() - begin < 0.5
+    still_active = [
+        thread for thread in threading.enumerate()
+        if thread.name.startswith("uc-test-tool")
+    ]
+    assert len(still_active) == 2
+
+    release.set()
+    deadline = time.monotonic() + 2.0
+    while True:
+        try:
+            assert executor.submit(lambda: "ok", 0.5) == "ok"
+            break
+        except ToolTimeout:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+    assert len(
+        [
+            thread for thread in threading.enumerate()
+            if thread.name.startswith("uc-test-tool")
+        ]
+    ) == 2
 
 
 def test_tool_runner_timeout_and_bounded_errors_are_content_free() -> None:

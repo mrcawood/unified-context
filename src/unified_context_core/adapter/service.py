@@ -8,10 +8,12 @@ resulting reader, so the tool layer never silently falls back to SQLite.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import threading
-from typing import Any
+from threading import local as _thread_local_storage
+from typing import Any, Iterator
 
 from ..api import ContextService
 from ..config import ConfigLoadResult, load_config
@@ -23,6 +25,7 @@ from ..storage.registry import (
     BackendRegistry,
     load_backend_registry,
 )
+from ..storage.sqlite import SQLiteIndexReader
 
 
 def load_policy(config: CoreConfig) -> object:
@@ -123,25 +126,105 @@ class AdapterService:
         self._lease = lease
         self._closed = False
         self._lock = threading.RLock()
+        self._shared_lock = threading.RLock()
+        self._thread_local = _thread_local_storage()
+        self._sqlite_readers: set[object] = set()
+        self._uses_sqlite = isinstance(lease.reader, SQLiteIndexReader)
+        if self._uses_sqlite:
+            self._sqlite_path = getattr(lease.reader, "path", None) or getattr(
+                getattr(core.config, "index", None), "path", None
+            )
+            self._sqlite_silo = getattr(lease.reader, "silo", None) or getattr(
+                core.config, "silo", None
+            )
+            self._sqlite_tombstones = getattr(lease.reader, "tombstones", None)
 
     @property
     def config(self) -> CoreConfig:
         return self.core.config
 
+    def _new_sqlite_reader(self) -> SQLiteIndexReader:
+        reader = SQLiteIndexReader(
+            self._sqlite_path,
+            policy=self.policy,
+            lazy=True,
+            silo=self._sqlite_silo,
+            tombstones=self._sqlite_tombstones,
+        )
+        with self._lock:
+            if self._closed:
+                raise CoreError(
+                    ErrorCode.INDEX_UNAVAILABLE,
+                    "adapter service is closed",
+                    field_name="index",
+                    reason="SERVICE_CLOSED",
+                )
+            self._sqlite_readers.add(reader)
+        return reader
+
+    @contextmanager
+    def call_scope(self) -> Iterator[None]:
+        """Bound one adapter tool invocation.
+
+        SQLite tool executions use a per-thread fresh reader (closed on call
+        completion) so sqlite3 thread affinity never crosses worker threads.
+        Shared Postgres readers serialize through a lock while retaining
+        active-generation refresh.
+        """
+
+        if self._uses_sqlite:
+            yield
+            return
+        with self._shared_lock:
+            yield
+
+    def release_call_reader(self) -> None:
+        """Close the current thread's SQLite reader after one tool call."""
+
+        if not self._uses_sqlite:
+            return
+        reader = getattr(self._thread_local, "sqlite_reader", None)
+        if reader is None:
+            return
+        try:
+            delattr(self._thread_local, "sqlite_reader")
+        except AttributeError:
+            pass
+        with self._lock:
+            self._sqlite_readers.discard(reader)
+        close = getattr(reader, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+
     def reader(self) -> object:
+        with self._lock:
+            if self._closed:
+                raise CoreError(
+                    ErrorCode.INDEX_UNAVAILABLE,
+                    "adapter service is closed",
+                    field_name="index",
+                    reason="SERVICE_CLOSED",
+                )
+        if self._uses_sqlite:
+            # sqlite3 connections are thread-bound.  Each calling thread gets
+            # its own reader (rebuilt when the index file changes underneath
+            # it) and the tool runner closes it when the call returns.
+            reader = getattr(self._thread_local, "sqlite_reader", None)
+            if reader is None:
+                reader = self._new_sqlite_reader()
+                self._thread_local.sqlite_reader = reader
+            return reader
         reader = self._lease.reader
-        if self._closed:
-            raise CoreError(
-                ErrorCode.INDEX_UNAVAILABLE,
-                "adapter service is closed",
-                field_name="index",
-                reason="SERVICE_CLOSED",
-            )
         # Postgres readers pin/cache the active generation; refresh on every
         # MCP call so activation/rollback flips are visible without restart.
-        refresh = getattr(reader, "refresh_active_generation", None)
-        if callable(refresh):
-            refresh()
+        # Serialize refresh with tool calls using the shared reader.
+        with self._shared_lock:
+            refresh = getattr(reader, "refresh_active_generation", None)
+            if callable(refresh):
+                refresh()
         return reader
 
     def close(self) -> None:
@@ -149,7 +232,20 @@ class AdapterService:
             if self._closed:
                 return
             self._closed = True
-            self._lease.close()
+            readers = list(self._sqlite_readers)
+            self._sqlite_readers.clear()
+        for reader in readers:
+            close = getattr(reader, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+        try:
+            delattr(self._thread_local, "sqlite_reader")
+        except AttributeError:
+            pass
+        self._lease.close()
 
 
 def create_adapter_service(

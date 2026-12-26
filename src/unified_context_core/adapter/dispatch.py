@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import queue
 import re
 import threading
 import time
@@ -15,42 +16,123 @@ from ..mcp.schemas import (
 )
 
 _SAFE_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+DEFAULT_TOOL_WORKERS = 8
 
 
 class ToolTimeout(Exception):
     """Raised when a tool call exceeds the configured request budget."""
 
 
-def run_with_timeout(function: Callable[[], object], timeout_ms: int) -> object:
-    """Run a synchronous tool call in a daemon thread with a bounded wait."""
+class _ToolJob:
+    __slots__ = ("function", "done", "value", "error")
+
+    def __init__(self, function: Callable[[], object]) -> None:
+        self.function = function
+        self.done = threading.Event()
+        self.value: object = None
+        self.error: BaseException | None = None
+
+
+class BoundedToolExecutor:
+    """Fixed daemon worker pool with a bounded in-flight job cap.
+
+    Python threads cannot be cancelled cooperatively.  A timed-out tool call
+    still occupies its worker until it returns, but the fixed pool and
+    semaphore cap how many jobs can be outstanding: repeated timeouts shed
+    capacity instead of accumulating unbounded threads, and new calls return
+    a bounded TIMEOUT while no slot is available.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_workers: int = DEFAULT_TOOL_WORKERS,
+        thread_name_prefix: str = "uc-adapter-tool",
+    ) -> None:
+        if max_workers < 1:
+            raise ValueError("max_workers must be positive")
+        self.max_workers = int(max_workers)
+        self._slots = threading.BoundedSemaphore(self.max_workers)
+        self._queue: queue.Queue[_ToolJob | None] = queue.Queue(
+            maxsize=self.max_workers
+        )
+        self._start_lock = threading.Lock()
+        self._workers: list[threading.Thread] = []
+        self._thread_name_prefix = thread_name_prefix
+
+    def _ensure_workers(self) -> None:
+        if self._workers:
+            return
+        with self._start_lock:
+            if self._workers:
+                return
+            for index in range(self.max_workers):
+                worker = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"{self._thread_name_prefix}-{index}",
+                    daemon=True,
+                )
+                worker.start()
+                self._workers.append(worker)
+
+    def _worker_loop(self) -> None:
+        while True:
+            job = self._queue.get()
+            try:
+                if job is None:
+                    return
+                try:
+                    job.value = job.function()
+                except BaseException as exc:  # noqa: BLE001 - re-raised by caller
+                    job.error = exc
+                finally:
+                    job.done.set()
+                    self._slots.release()
+            finally:
+                self._queue.task_done()
+
+    def submit(self, function: Callable[[], object], timeout_s: float) -> object:
+        if timeout_s <= 0:
+            return function()
+        self._ensure_workers()
+        deadline = time.monotonic() + timeout_s
+        if not self._slots.acquire(timeout=timeout_s):
+            raise ToolTimeout()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            self._slots.release()
+            raise ToolTimeout()
+        job = _ToolJob(function)
+        try:
+            self._queue.put_nowait(job)
+        except queue.Full:
+            self._slots.release()
+            raise ToolTimeout() from None
+        if not job.done.wait(remaining):
+            raise ToolTimeout()
+        if job.error is not None:
+            error = job.error
+            if isinstance(error, Exception):
+                raise error
+            raise RuntimeError("tool execution aborted")
+        return job.value
+
+
+_DEFAULT_TOOL_EXECUTOR = BoundedToolExecutor(max_workers=DEFAULT_TOOL_WORKERS)
+
+
+def run_with_timeout(
+    function: Callable[[], object],
+    timeout_ms: int,
+    *,
+    executor: BoundedToolExecutor | None = None,
+) -> object:
+    """Run a synchronous tool call in a bounded fixed worker pool."""
 
     if timeout_ms <= 0:
         return function()
-    outcome: dict[str, object] = {}
-    done = threading.Event()
-
-    def target() -> None:
-        try:
-            outcome["value"] = function()
-        except BaseException as exc:  # noqa: BLE001 - re-raised in caller
-            outcome["error"] = exc
-        finally:
-            done.set()
-
-    worker = threading.Thread(
-        target=target,
-        name="uc-adapter-tool",
-        daemon=True,
-    )
-    worker.start()
-    if not done.wait(timeout_ms / 1000.0):
-        raise ToolTimeout()
-    if "error" in outcome:
-        error = outcome["error"]
-        if isinstance(error, Exception):
-            raise error
-        raise RuntimeError("tool execution aborted")
-    return outcome.get("value")
+    active = executor or _DEFAULT_TOOL_EXECUTOR
+    return active.submit(function, timeout_ms / 1000.0)
 
 
 def _legacy_exception(exc: BaseException) -> str:
@@ -112,10 +194,12 @@ class AdapterToolRunner:
         audit: object,
         *,
         timeout_ms: int = 10_000,
+        executor: BoundedToolExecutor | None = None,
     ) -> None:
         self.service = service
         self.audit = audit
         self.timeout_ms = int(timeout_ms)
+        self._executor = executor
         config = getattr(service, "config", None)
         self._source_instances = tuple(
             str(getattr(source, "id", ""))
@@ -161,8 +245,21 @@ class AdapterToolRunner:
         result: object
         error_code: str | None = None
         outcome = "OK"
+        call_scope = getattr(self.service, "call_scope", None)
+        release_reader = getattr(self.service, "release_call_reader", None)
+
+        def guarded() -> object:
+            try:
+                if callable(call_scope):
+                    with call_scope():
+                        return function()
+                return function()
+            finally:
+                if callable(release_reader):
+                    release_reader()
+
         try:
-            result = run_with_timeout(function, self.timeout_ms)
+            result = run_with_timeout(guarded, self.timeout_ms, executor=self._executor)
         except ToolTimeout:
             outcome = "TIMEOUT"
             error_code = str(ErrorCode.TIMEOUT)
@@ -202,6 +299,8 @@ class AdapterToolRunner:
 
 __all__ = [
     "AdapterToolRunner",
+    "BoundedToolExecutor",
+    "DEFAULT_TOOL_WORKERS",
     "ToolTimeout",
     "run_with_timeout",
 ]

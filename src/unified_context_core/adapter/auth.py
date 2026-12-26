@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import errno
 import hashlib
 import hmac
 import json
@@ -101,46 +102,93 @@ def _validate_token_value(value: object) -> str:
 
 
 def _read_secure_token_file(path: Path) -> bytes:
-    try:
-        info = path.lstat()
-    except OSError:
-        raise _token_error(
-            "token file is not accessible",
-            reason="TOKEN_FILE_UNAVAILABLE",
-        ) from None
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        raise _token_error(
-            "token file must be a regular non-symlink file",
-            reason="TOKEN_FILE_UNSAFE",
-        )
     if os.name != "posix":
         raise _token_error(
             "secure token file modes are unsupported on this platform",
             reason="UNSUPPORTED_PLATFORM",
         )
-    allowed_uids = {os.getuid(), 0}
-    if info.st_uid not in allowed_uids:
-        raise _token_error(
-            "token file has an untrusted owner",
-            reason="TOKEN_FILE_UNSAFE",
-        )
-    if info.st_mode & 0o077:
-        raise _token_error(
-            "token file must not be group or world accessible",
-            reason="TOKEN_FILE_UNSAFE",
-        )
-    if info.st_size > TOKEN_FILE_MAX_BYTES:
-        raise _token_error(
-            "token file exceeds its size limit",
-            reason="TOKEN_FILE_TOO_LARGE",
-        )
+    # Open with O_NOFOLLOW so a symlink swap cannot race the validation, then
+    # validate and read the verified descriptor itself (never re-open by path).
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
-        return path.read_bytes()
-    except OSError:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
         raise _token_error(
-            "token file could not be read",
+            "token file is not accessible",
             reason="TOKEN_FILE_UNAVAILABLE",
         ) from None
+    except OSError as exc:
+        if getattr(exc, "errno", None) in {errno.ELOOP, errno.EMLINK}:
+            raise _token_error(
+                "token file must be a regular non-symlink file",
+                reason="TOKEN_FILE_UNSAFE",
+            ) from None
+        raise _token_error(
+            "token file is not accessible",
+            reason="TOKEN_FILE_UNAVAILABLE",
+        ) from None
+    try:
+        try:
+            info = os.fstat(descriptor)
+        except OSError:
+            raise _token_error(
+                "token file is not accessible",
+                reason="TOKEN_FILE_UNAVAILABLE",
+            ) from None
+        if not stat.S_ISREG(info.st_mode):
+            raise _token_error(
+                "token file must be a regular non-symlink file",
+                reason="TOKEN_FILE_UNSAFE",
+            )
+        allowed_uids = {os.getuid(), 0}
+        if info.st_uid not in allowed_uids:
+            raise _token_error(
+                "token file has an untrusted owner",
+                reason="TOKEN_FILE_UNSAFE",
+            )
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise _token_error(
+                "token file must have mode 0600",
+                reason="TOKEN_FILE_UNSAFE",
+            )
+        if info.st_size > TOKEN_FILE_MAX_BYTES:
+            raise _token_error(
+                "token file exceeds its size limit",
+                reason="TOKEN_FILE_TOO_LARGE",
+            )
+        chunks: list[bytes] = []
+        total = 0
+        try:
+            while total <= TOKEN_FILE_MAX_BYTES:
+                chunk = os.read(
+                    descriptor,
+                    min(65536, TOKEN_FILE_MAX_BYTES + 1 - total),
+                )
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+        except OSError:
+            raise _token_error(
+                "token file could not be read",
+                reason="TOKEN_FILE_UNAVAILABLE",
+            ) from None
+        if total > TOKEN_FILE_MAX_BYTES:
+            raise _token_error(
+                "token file exceeds its size limit",
+                reason="TOKEN_FILE_TOO_LARGE",
+            )
+        return b"".join(chunks)
+    finally:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
 
 
 @dataclass(frozen=True)

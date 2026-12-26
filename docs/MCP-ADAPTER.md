@@ -15,18 +15,22 @@ python -m unified_context_core.adapter --config <adapter-config.json>
 ```
 
 `--check-config` validates the adapter config and token file, prints a
-content-safe JSON surface report, and does not open a listener:
+content-safe JSON surface report, and does not open a listener.
+
+The committed example config points at `../config.example.json` and a
+non-existent placeholder token path, so running `--check-config` directly
+against it is expected to fail closed on first run with
+`TOKEN_FILE_UNAVAILABLE` (exit 2). After copying the example config and
+creating an operator-owned token file with mode `0600` outside the repository:
 
 ```bash
 python -m unified_context_core.adapter \
-  --config examples/homelab/mcp_adapter/adapter-config.example.json \
+  --config "$ADAPTER_CONFIG" \
   --check-config
 ```
 
-The example config points at `../config.example.json` and a non-existent
-placeholder token path; an operator copies it and creates the real token file
-with mode `0600`. The adapter config is strict JSON and rejects unknown keys,
-non-loopback binds, wildcard modes, raw-content audit, and missing auth.
+The adapter config is strict JSON and rejects unknown keys, non-loopback
+binds, wildcard modes, raw-content audit, and missing auth.
 
 ## Tool surface and disposition
 
@@ -66,21 +70,35 @@ Adapter startup loads the configured core config and backend registry and
 resolves the configured `index.backend` (`sqlite` or `postgres`) through the
 explicit `builtin:sqlite` / `builtin:postgres` registry. The resolved reader
 is injected through `AdapterService.reader()`, so the core tool layer never
-silently falls back to `SQLiteIndexReader`. SQLite and Postgres dispatch are
-covered by tests; Postgres readers refresh the active generation on each tool
-call so activation/rollback flips are visible without restarting the adapter.
-The service closes the reader lease on shutdown.
+silently falls back to a different backend.
+
+SQLite readers are thread-safe by construction at the adapter boundary: each
+tool call runs with a per-thread `SQLiteIndexReader` that is closed when the
+call returns, so sqlite3's thread affinity never crosses `run_with_timeout`
+worker threads. The reader also detects atomic index replacement (device,
+inode, mtime, or size change) and drops its connection and generation-derived
+caches before reopening, so rebuilt generations become visible without an
+adapter restart. Postgres keeps one shared reader with serialized refresh of
+the active generation on each tool call so activation/rollback flips are
+visible without restarting the adapter. The service closes all readers and
+the backend lease on shutdown.
 
 ## Loopback auth, audit, and bounded requests
 
 - Bind is restricted to `127.0.0.1` or `::1`; `0.0.0.0`, `::`, LAN addresses,
   and non-loopback modes fail validation before listener construction.
+- Only the ASGI `lifespan` scope passes unauthenticated. HTTP requests require
+  auth; `websocket` scopes are closed without reaching the inner app and
+  unknown ASGI scope types fail closed.
 - The adapter verifies `Authorization: Bearer <token>` on every HTTP request
   because core transport authn/authz only activates for non-loopback modes.
 - Per-client tokens load from one operator-owned token file (regular
-  non-symlink, owned by the current/trusted UID, mode `0600`, bounded size).
-  The file is JSON with a `tokens` array; entries require `client_id` and
-  `token` and may carry `expires_at` as an RFC3339 timestamp with timezone.
+  non-symlink, owned by the current/trusted UID, strictly mode `0600` — modes
+  such as `0400` or `0700` are rejected — and bounded size). The file is
+  opened with `O_NOFOLLOW`, validated with `fstat` on the descriptor, and
+  read from that same descriptor to avoid path-swap TOCTOU races. The file is
+  JSON with a `tokens` array; entries require `client_id` and `token` and may
+  carry `expires_at` as an RFC3339 timestamp with timezone.
 - Token comparison hashes credentials to a fixed-length digest and calls
   `hmac.compare_digest` for every configured entry without short-circuiting.
   Missing, malformed, wrong, and expired tokens share one content-free 401
@@ -89,9 +107,17 @@ The service closes the reader lease on shutdown.
   `tool`, `source_instances`, optional `silo`, `outcome`, `error_code`,
   `latency_ms`, optional `index_build_id`). Queries, bodies, paths, headers,
   and token values are dropped and never written.
-- Tool calls run under `limits.request_timeout_ms` with stable bounded
-  `TIMEOUT`/`INTERNAL` errors; raw exception text is never returned. Request
-  bodies over `limits.max_request_bytes` are rejected with a bounded 413.
+- Tool calls run under `limits.request_timeout_ms` in a fixed bounded worker
+  pool with a capped number of in-flight calls; stable bounded
+  `TIMEOUT`/`INTERNAL` errors are returned and raw exception text is never
+  returned. Because Python worker threads cannot be cancelled cooperatively,
+  a timed-out call keeps its worker slot until it returns; repeated timeouts
+  shed capacity instead of accumulating unbounded threads, and new calls
+  return bounded `TIMEOUT` while all slots are occupied. Request bodies over
+  `limits.max_request_bytes` are rejected with a bounded 413 enforced over
+  the actual ASGI receive stream (chunked bodies, missing Content-Length, or a
+  smaller/lying Content-Length cannot bypass it); conflicting or invalid
+  Content-Length headers are rejected with a bounded 400.
 
 ## Unit and client config proposal
 
@@ -171,10 +197,19 @@ Passed in repository tests:
 
 - Adapter config rejects non-loopback/wildcard binds and missing auth.
 - Missing, wrong, malformed, and expired bearer tokens are rejected; token
-  comparison covers every entry with constant-time digest comparisons.
+  comparison covers every entry with constant-time digest comparisons; token
+  file loading rejects symlinks, non-regular files, untrusted owners, non-0600
+  modes, and oversized files without path-swap TOCTOU races.
 - Content-free audit drops queries, bodies, headers, and tokens.
-- Tool timeout and unexpected exceptions return bounded stable errors.
-- SQLite and Postgres backend reader dispatch is injected and tested.
+- Tool timeout and unexpected exceptions return bounded stable errors from a
+  bounded worker pool; repeated timeouts do not accumulate unbounded threads.
+- SQLite and Postgres backend reader dispatch is injected and tested; SQLite
+  concurrent MCP calls, foreign-thread holders, and rebuild freshness are
+  covered, and unused generations are not cached across atomic replacement.
+- Request body limits are enforced over the actual ASGI receive stream
+  (chunked, missing, and dishonest Content-Length cases) and invalid or
+  conflicting Content-Length headers are rejected; non-lifespan non-HTTP ASGI
+  scopes fail closed.
 - All nine core tools and served compatibility aliases are listed; retired
   and moved incumbent tools are absent; session tools return typed disabled
   errors while sessions are disabled.
