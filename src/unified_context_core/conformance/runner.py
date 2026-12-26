@@ -36,6 +36,7 @@ from ..connectors.base import (
     plan_build,
     publication_gate,
 )
+from ..connectors.conversation_archive import ConversationArchiveConnector
 from ..connectors.git import GitConnector
 from ..connectors.markdown_kb import MarkdownKBConnector
 from ..connectors.registry import builtin_connector_registry, collect_source
@@ -1286,6 +1287,7 @@ def _check_network_guard() -> bool:
         MarkdownKBConnector().describe(),
         GitConnector().describe(),
         WorkstreamConnector().describe(),
+        ConversationArchiveConnector().describe(),
     ]
     if any(descriptor.network_access for descriptor in descriptors):
         return False

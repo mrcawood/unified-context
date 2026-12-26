@@ -45,6 +45,9 @@ minor onwards.
 Within a major contract version:
 
 - new response fields are optional and have documented defaults;
+- `ucturn:v1` accepts an optional canonical `id=<encoded turn_id>` form in
+  addition to the numeric positional index; existing numeric URIs remain
+  valid and unchanged;
 - existing field meaning, error codes, ranking stage order, and normal
   legacy text do not change silently;
 - capabilities are advertised before use;

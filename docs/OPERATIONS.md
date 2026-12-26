@@ -104,6 +104,15 @@ The adapter wheel must not be added to the handover to satisfy a sub-check.
 - Snapshot v2 is a retrieval projection, not a canonical archive.
   Canonical archives are a local prerequisite with independent fidelity,
   retention, backup, and deletion design.
+- The `builtin.conversation-archive` source kind `session` reads only a
+  `conversation-archive-v1` manifest and its `canonical/` JSONL shards;
+  raw export directories are refused and `DELTA` mode is rejected. WP-C
+  rehearses on synthetic fixtures only, with `sessions.enabled=false` and
+  no production archive projection. D7 citations use manifest path plus
+  shard sha256 plus record identifier; canonical `ucturn:v1` turn URIs use
+  the `id=<encoded turn_id>` form. Manifest/record counts and content hashes
+  are reconciled, attachment refs map to turn artifacts, and tombstone-store
+  load errors abort collection fail-closed.
 
 ## Migration rehearsal and parallel adoption (WP-11)
 
@@ -178,6 +187,18 @@ production-cutover claim is produced. The private path is exercised only
 with synthetic gold in scratch, never with real private gold. The optional
 production read-only gate remains `NOT_AUTHORIZED / UNVERIFIED` unless
 separately approved.
+
+## Golden evaluation (WP-D)
+
+Golden-set validation, wall-clock harness, incumbent parity scoring, tool
+parity, and the production-to-production runbook are documented in
+`docs/GOLDEN-HARNESS-RUNBOOK.md`. The committed seed is
+`examples/homelab/golden/homelab-golden-v1.json` (50 comparable plus 10
+new-capability queries); it claims no production results. `golden run`
+reads the configured active index read-only through the backend factory and
+writes no source or index state. `golden tool-parity` evaluates the committed
+disposition table and reports `PENDING_OPERATOR_ACCEPTANCE` until WP-E
+accepts every row.
 
 ## Publication boundary
 

@@ -440,6 +440,7 @@ def _turn_from_mapping(value: Mapping[str, object]) -> Turn:
         identifiers=tuple(identifiers),
         legacy_aliases=value.get("legacy_aliases", ()),  # type: ignore[arg-type]
         content_sha256=value.get("content_sha256", ""),  # type: ignore[arg-type]
+        turn_id=value.get("turn_id"),  # type: ignore[arg-type]
     )
 
 
