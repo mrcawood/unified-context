@@ -167,6 +167,48 @@ class ArchiveCitation:
             result["turn_id"] = self.turn_id
         return result
 
+    @classmethod
+    def parse(cls, text: str) -> "ArchiveCitation":
+        """Parse the canonical D7 citation form emitted by this connector.
+
+        All path/identifier fields reject the citation separators (``;``,
+        ``=``, ``#``) and control characters, so the form is unambiguous.
+        """
+
+        if not isinstance(text, str) or not text:
+            raise ValueError("archive citation is invalid")
+        parts = text.split(";")
+        if len(parts) not in {3, 4}:
+            raise ValueError("archive citation has invalid field count")
+
+        def _split_hash(segment: str, prefix: str) -> tuple[str, str]:
+            marker = "#sha256="
+            if not segment.startswith(prefix) or marker not in segment:
+                raise ValueError("archive citation path is invalid")
+            path_value, digest = segment.split(marker, 1)
+            if not path_value or _HEX64_RE.fullmatch(digest) is None:
+                raise ValueError("archive citation path is invalid")
+            return path_value, digest
+
+        manifest_path, manifest_sha256 = _split_hash(parts[0], "")
+        shard_path, shard_sha256 = _split_hash(parts[1], "")
+        if not parts[2].startswith("record="):
+            raise ValueError("archive citation record is invalid")
+        record_id = parts[2][len("record=") :]
+        turn_id = None
+        if len(parts) == 4:
+            if not parts[3].startswith("turn="):
+                raise ValueError("archive citation turn is invalid")
+            turn_id = parts[3][len("turn=") :]
+        return cls(
+            manifest_path=manifest_path,
+            manifest_sha256=manifest_sha256,
+            shard_path=shard_path,
+            shard_sha256=shard_sha256,
+            record_id=record_id,
+            turn_id=turn_id,
+        )
+
 
 def _error(
     reason: str,
