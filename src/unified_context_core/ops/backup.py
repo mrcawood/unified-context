@@ -1,10 +1,10 @@
-"""Dedicated ``unified_context`` dump, verification, REDACTED staging, and tags.
+"""Dedicated ``unified_context`` dump, verification, staging, and tags.
 
 This module builds commands with argv lists (no shell), never embeds
 passwords or repository credentials, and writes a content-safe dump manifest
 with the real artifact sha256.  The portable core default restic tag is
-``unified-context``; the homelab REDACTED wrapper supplies the configured REDACTED
-tag (see ``examples/homelab/ops/ops-config.json``).
+``unified-context``; deployment configuration supplies environment-specific
+tags and reserved database names.
 """
 
 from __future__ import annotations
@@ -22,6 +22,9 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 DEFAULT_DATABASE = "unified_context"
 DEFAULT_RESTIC_TAG = "unified-context"
+DEFAULT_RESERVED_DATABASES: frozenset[str] = frozenset(
+    {"postgres", "template0", "template1"}
+)
 REQUIRED_DUMP_TABLES: tuple[str, ...] = (
     "uc_generation",
     "uc_document",
@@ -32,7 +35,6 @@ _DB_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _SNAPSHOT_RE = re.compile(r"^[0-9a-f]{8,64}$")
-_LEGACY_DATABASES = frozenset({"rag", "rag_homelab", "rag_personal", "postgres"})
 CommandRunner = Callable[..., object]
 
 
@@ -46,10 +48,25 @@ class BackupError(Exception):
         return {"error": self.reason, "message": self.message}
 
 
-def validate_database_name(database: str) -> str:
+def validate_database_name(
+    database: str,
+    *,
+    reserved_databases: Iterable[str] = (),
+) -> str:
+    """Validate a dedicated database name.
+
+    Only generic PostgreSQL system databases are reserved in core; deployment
+    configuration may add legacy/application names via ``reserved_databases``.
+    """
+
     if not isinstance(database, str) or _DB_RE.fullmatch(database) is None:
         raise BackupError("DATABASE_INVALID")
-    if database in _LEGACY_DATABASES:
+    reserved = set(DEFAULT_RESERVED_DATABASES)
+    for item in reserved_databases:
+        if not isinstance(item, str) or _DB_RE.fullmatch(item) is None:
+            raise BackupError("RESERVED_DATABASE_INVALID")
+        reserved.add(item)
+    if database in reserved:
         raise BackupError("DATABASE_NOT_DEDICATED")
     return database
 
@@ -99,10 +116,13 @@ def build_pg_dump_command(
     db_user: str | None = None,
     db_host: str | None = None,
     db_port: int | None = None,
+    reserved_databases: Iterable[str] = (),
 ) -> list[str]:
     """Build a custom-format ``pg_dump`` argv with no credential arguments."""
 
-    validated = validate_database_name(database)
+    validated = validate_database_name(
+        database, reserved_databases=reserved_databases
+    )
     target = str(Path(output_path))
     argv = [pg_dump, "--format=custom", "--file", target]
     if db_user:
@@ -184,12 +204,13 @@ def run_dump(
     db_user: str | None = None,
     db_host: str | None = None,
     db_port: int | None = None,
+    reserved_databases: Iterable[str] = (),
     runner: CommandRunner = _default_runner,
     now: str | datetime | None = None,
 ) -> DumpManifest:
     """Dump the dedicated database atomically and verify the archive TOC."""
 
-    validate_database_name(database)
+    validate_database_name(database, reserved_databases=reserved_databases)
     target = Path(output_path)
     if target.is_symlink():
         raise BackupError("DUMP_TARGET_UNSAFE")
@@ -204,6 +225,7 @@ def run_dump(
         db_user=db_user,
         db_host=db_host,
         db_port=db_port,
+        reserved_databases=reserved_databases,
     )
     code, _stdout, _stderr = _run(runner, argv, timeout=3600.0)
     if code != 0:
@@ -336,9 +358,14 @@ def stage_for_restic(
     tags: Sequence[str] = (DEFAULT_RESTIC_TAG,),
     restic: str = "restic",
     repository: str | None = None,
+    run_backup: bool = True,
     runner: CommandRunner = _default_runner,
 ) -> StageResult:
-    """Stage the dump plus manifest and hand it to restic with the REDACTED tag."""
+    """Stage the dump plus manifest and optionally run the portable restic backup.
+
+    ``run_backup=False`` performs staging only (for an external REDACTED
+    sync/restic script).  An existing staging directory is never chmodded.
+    """
 
     source = Path(dump_path)
     if not source.is_file() or source.is_symlink():
@@ -348,8 +375,12 @@ def stage_for_restic(
     staging = Path(staging_dir)
     if staging.is_symlink():
         raise BackupError("STAGING_DIR_UNSAFE")
+    created = not staging.exists()
     staging.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(staging, 0o700)
+    if not staging.is_dir():
+        raise BackupError("STAGING_DIR_UNSAFE")
+    if created:
+        os.chmod(staging, 0o700)
     staged = staging / source.name
     temp = staging / f".{source.name}.{os.getpid()}.tmp"
     shutil.copyfile(source, temp)
@@ -381,23 +412,24 @@ def stage_for_restic(
     manifest_path = write_dump_manifest(
         manifest, staging / f"{source.name}.manifest.json"
     )
-    argv = build_restic_backup_command(
-        staged, tags=tags, restic=restic, repository=repository
-    )
-    code, stdout, _stderr = _run(runner, argv, timeout=3600.0)
-    if code != 0:
-        raise BackupError("RESTIC_BACKUP_FAILED")
     snapshot_id = None
-    for line in reversed(stdout.splitlines()):
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, Mapping):
-            candidate = payload.get("snapshot_id") or payload.get("short_id")
-            if isinstance(candidate, str) and _SNAPSHOT_RE.fullmatch(candidate):
-                snapshot_id = candidate
-                break
+    if run_backup:
+        argv = build_restic_backup_command(
+            staged, tags=tags, restic=restic, repository=repository
+        )
+        code, stdout, _stderr = _run(runner, argv, timeout=3600.0)
+        if code != 0:
+            raise BackupError("RESTIC_BACKUP_FAILED")
+        for line in reversed(stdout.splitlines()):
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(payload, Mapping):
+                candidate = payload.get("snapshot_id") or payload.get("short_id")
+                if isinstance(candidate, str) and _SNAPSHOT_RE.fullmatch(candidate):
+                    snapshot_id = candidate
+                    break
     return StageResult(
         dump_sha256=artifact_sha,
         staged_dump=str(staged),
@@ -436,6 +468,7 @@ __all__ = [
     "BackupError",
     "DEFAULT_DATABASE",
     "DEFAULT_RESTIC_TAG",
+    "DEFAULT_RESERVED_DATABASES",
     "DumpManifest",
     "REQUIRED_DUMP_TABLES",
     "StageResult",

@@ -432,7 +432,7 @@ def build_reduction_plan(
     return ReductionPlan(
         enabled=enabled,
         dry_run=dry_run,
-        operator_gate_required=enabled and not dry_run,
+        operator_gate_required=not enforced,
         enforced=enforced,
         policy_fingerprint=decisions[0].policy_fingerprint if decisions else None,
         total_records=len(decisions),

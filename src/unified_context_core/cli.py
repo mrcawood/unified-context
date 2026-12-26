@@ -173,6 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--config", required=True, help="path to config JSON")
     search.add_argument("--query", required=True, help="bounded search query")
     search.add_argument("--limit", type=int, default=10, help="result limit")
+    search.add_argument("--metrics-state", help="record content-free search metrics state")
     search.add_argument("--json", action="store_true", help="emit JSON")
 
     health = subparsers.add_parser(
@@ -244,6 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     golden_run.add_argument("--include-new-capability", action="store_true")
     golden_run.add_argument("--dual-run-log")
     golden_run.add_argument("--output")
+    golden_run.add_argument("--metrics-state")
     golden_run.add_argument("--json", action="store_true")
 
     golden_score = golden_sub.add_parser(
@@ -258,6 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--scale", choices=("synthetic", "derived", "production"), default="production"
     )
     golden_score.add_argument("--production-chunks", type=int)
+    golden_score.add_argument("--metrics-state")
     golden_score.add_argument("--json", action="store_true")
 
     golden_compare = golden_sub.add_parser(
@@ -1368,6 +1371,7 @@ def _index_prune(args: argparse.Namespace) -> int:
             plan,
             receipt_path=args.restore_receipt,
             restore_receipts_dir=config.restore_receipts_dir,
+            restore_receipt_key_file=config.restore_receipt_key_file,
             authorize_first_prune=bool(args.authorize_first_prune),
             now=clock.now().isoformat(),
             source_complete=_source_complete(metadata),
@@ -1635,14 +1639,35 @@ def _mcp_service(args: argparse.Namespace):
 
 def _search_command(args: argparse.Namespace) -> int:
     from .mcp.tools import context_search_v1, legacy_search_context
+    import time as _time
 
+    started = _time.perf_counter()
+    payload: dict[str, object] | None = None
+    failed = False
     try:
         service = _mcp_service(args)
         if args.json:
             payload = context_search_v1(service, args.query, args.limit)
+            if args.metrics_state:
+                _record_search_metrics(
+                    args,
+                    service=service,
+                    payload=payload,
+                    latency_ms=(_time.perf_counter() - started) * 1000.0,
+                    failed=not payload.get("ok", False),
+                )
             _emit(payload)
             return 0 if payload.get("ok") else 2
         text = legacy_search_context(service, args.query, args.limit)
+        failed = text.startswith("Error:")
+        if args.metrics_state:
+            _record_search_metrics(
+                args,
+                service=None,
+                payload={"ok": not failed},
+                latency_ms=(_time.perf_counter() - started) * 1000.0,
+                failed=failed,
+            )
         sys.stdout.write(text + "\n")
         return 0 if not text.startswith("Error:") else 2
     except CoreError as exc:
@@ -1659,6 +1684,42 @@ def _search_command(args: argparse.Namespace) -> int:
             }
         )
         return 2
+
+
+def _record_search_metrics(
+    args: argparse.Namespace,
+    *,
+    service: object | None,
+    payload: Mapping[str, object],
+    latency_ms: float,
+    failed: bool,
+) -> None:
+    from .ops.metrics import record_metrics
+
+    degraded = False
+    freshness = payload.get("freshness")
+    if isinstance(freshness, Mapping) and freshness.get("status") == "DEGRADED":
+        degraded = True
+    data = payload.get("data") if isinstance(payload.get("data"), Mapping) else {}
+    hits = data.get("hits") if isinstance(data, Mapping) else None
+    authority_tier = None
+    if isinstance(hits, list) and len(hits) == 1 and isinstance(hits[0], Mapping):
+        tier = hits[0].get("tier")
+        if isinstance(tier, int) and not isinstance(tier, bool):
+            authority_tier = tier
+    config = getattr(getattr(service, "core", service), "config", None) if service else None
+    silo = getattr(config, "silo", None) if config is not None else None
+    record_metrics(
+        state_path=args.metrics_state,
+        silo=silo,
+        search={
+            "latency_ms": round(max(0.0, latency_ms), 6),
+            "failed": bool(failed),
+            "vector_degraded": degraded,
+            "grep_fallback": False,
+            "authority_tier": authority_tier,
+        },
+    )
 
 
 def _health_command(args: argparse.Namespace) -> int:
@@ -1969,6 +2030,14 @@ def _golden_run_command(args: argparse.Namespace) -> int:
         _write_json(args.output, report)
     if args.dual_run_log:
         append_dual_run_record(args.dual_run_log, report)
+    if getattr(args, "metrics_state", None):
+        from .ops.metrics import record_metrics
+
+        record_metrics(
+            state_path=args.metrics_state,
+            silo=getattr(config, "silo", None),
+            golden=report,
+        )
     _emit(report)
     return 0 if report.get("gate", {}).get("status") != "FAIL" else 1
 
@@ -2011,6 +2080,10 @@ def _golden_score_command(args: argparse.Namespace) -> int:
             )
         )
         return 2
+    if getattr(args, "metrics_state", None):
+        from .ops.metrics import record_metrics
+
+        record_metrics(state_path=args.metrics_state, golden=report)
     _emit(report)
     return 0
 

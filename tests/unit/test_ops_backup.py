@@ -53,10 +53,16 @@ class _Runner:
 
 def test_dedicated_database_and_restic_tag_validation() -> None:
     assert validate_database_name("unified_context") == "unified_context"
-    for legacy in ("rag", "rag_homelab", "rag_personal", "postgres"):
+    homelab_reserved = ("rag", "rag_homelab", "rag_personal", "postgres")
+    for legacy in homelab_reserved:
         with pytest.raises(BackupError) as excinfo:
-            validate_database_name(legacy)
+            validate_database_name(legacy, reserved_databases=homelab_reserved)
         assert excinfo.value.reason == "DATABASE_NOT_DEDICATED"
+    # Core default reserves only generic PostgreSQL system databases; a
+    # deployment must configure its legacy names explicitly.
+    with pytest.raises(BackupError):
+        validate_database_name("postgres")
+    assert validate_database_name("rag") == "rag"
     with pytest.raises(BackupError):
         validate_database_name("bad name;drop")
     assert DEFAULT_DATABASE == "unified_context"
@@ -164,6 +170,40 @@ def test_d022_homelab_wrapper_and_config_record_expected_tag(repo_root: Path) ->
         repo_root / "examples" / "homelab" / "scripts" / "uc-dump.sh"
     ).read_text()
     assert "unified_context" in dump_script
+    assert "--reserved-database" in dump_script
+    tag_script = (
+        repo_root / "examples" / "homelab" / "scripts" / "uc-tag-snapshot.sh"
+    ).read_text()
+    assert "ops tag-snapshot" in tag_script
+    assert config["reserved_database_names"] == [
+        "rag",
+        "rag_homelab",
+        "rag_personal",
+        "postgres",
+    ]
+
+
+def test_stage_only_and_existing_staging_dir_mode_preserved(tmp_path: Path) -> None:
+    dump = tmp_path / "source" / "uc.dump"
+    dump.parent.mkdir()
+    dump.write_bytes(DUMP_BYTES)
+    staging = tmp_path / "shared-staging"
+    staging.mkdir(mode=0o750)
+    staging.chmod(0o750)
+    runner = _Runner()
+    result = stage_for_restic(
+        dump,
+        staging_dir=staging,
+        tags=("uc-postgres-REDACTED",),
+        runner=runner,
+        run_backup=False,
+    )
+    assert result.snapshot_id is None
+    assert staging.stat().st_mode & 0o777 == 0o750
+    assert not any(cmd[0] == "restic" for cmd in runner.commands)
+    assert Path(result.staged_dump).read_bytes() == DUMP_BYTES
+    manifest = json.loads(Path(result.manifest_path).read_text())
+    assert manifest["artifact_sha256"] == sha256_file(dump)
 
 
 def test_restic_commands_and_tag_update(tmp_path: Path) -> None:

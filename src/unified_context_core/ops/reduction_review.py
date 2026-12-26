@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -96,21 +97,93 @@ def run_reduction_dry_run(
     payload = plan.to_dict()
     assert_content_safe_plan(payload)
     descriptor = policy.describe()
+    plan_payload = dict(payload)
+    plan_payload.pop("enabled", None)
+    plan_payload["configured_enabled"] = False
+    plan_payload["plan_enabled"] = True
+    plan_payload["operator_gate_required"] = True
     return {
         "schema_version": SCHEMA_VERSION,
         "kind": REVIEW_KIND,
         "policy_id": descriptor.policy_id,
         "policy_version": descriptor.version,
         "policy_fingerprint": descriptor.fingerprint,
-        "enabled": True,
+        "configured_enabled": False,
+        "plan_enabled": True,
         "dry_run": True,
         "enforced": False,
         "operator_gate_required": True,
         "operator_review": operator_review,
         "enable_allowed": operator_review == REVIEWED,
         "content_safe": True,
-        "plan": payload,
+        "plan": plan_payload,
     }
+
+
+def record_reduction_review(
+    report: Mapping[str, object],
+    output_path: str | Path,
+    *,
+    operator: str,
+    operator_review: str,
+    note: str = "",
+    timestamp: str | None = None,
+) -> dict[str, object]:
+    """Persist a content-safe operator review decision for a dry-run report.
+
+    Recording a review is metadata only; it never enables reduction or mutates
+    a live config/index.
+    """
+
+    if report.get("kind") != REVIEW_KIND:
+        raise ValueError("report is not a reduction dry-run review")
+    if operator_review not in {PENDING_OPERATOR_REVIEW, REVIEWED}:
+        raise ValueError("operator_review must be PENDING_OPERATOR_REVIEW or REVIEWED")
+    if not isinstance(operator, str) or not operator.strip():
+        raise ValueError("operator is required")
+    if not isinstance(note, str) or len(note) > 512:
+        raise ValueError("note must be a bounded string")
+    if operator_review == REVIEWED and not report.get("content_safe"):
+        raise ValueError("reviewed report must be content-safe")
+    plan = report.get("plan")
+    counts: dict[str, object] = {}
+    if isinstance(plan, Mapping):
+        counts = {
+            "total_records": plan.get("total_records"),
+            "eligible_records": plan.get("eligible_records"),
+            "excluded_records": plan.get("excluded_records"),
+            "reason_counts": plan.get("reason_counts"),
+        }
+    assert_content_safe_plan(
+        {key: value for key, value in counts.items() if value is not None}
+    )
+    artifact: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "reduction-review-record",
+        "policy_id": report.get("policy_id"),
+        "policy_version": report.get("policy_version"),
+        "policy_fingerprint": report.get("policy_fingerprint"),
+        "operator": operator.strip(),
+        "operator_review": operator_review,
+        "note": note,
+        "recorded_at": timestamp or __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).replace(microsecond=0).isoformat(),
+        "counts": counts,
+        "synthetic_only": True,
+    }
+    target = Path(output_path)
+    if target.is_symlink():
+        raise ValueError("review output must not be a symlink")
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    with open(temp, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(artifact, sort_keys=True, indent=2) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(temp, 0o600)
+    os.replace(temp, target)
+    return artifact
 
 
 def rule_pack_metadata(path: str | Path) -> dict[str, object]:
@@ -138,6 +211,7 @@ __all__ = [
     "REVIEW_KIND",
     "SCHEMA_VERSION",
     "load_reduction_rule_pack",
+    "record_reduction_review",
     "rule_pack_metadata",
     "run_reduction_dry_run",
 ]

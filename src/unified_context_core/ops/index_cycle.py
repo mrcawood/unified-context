@@ -36,6 +36,59 @@ def _invoke(argv: Sequence[str]) -> tuple[int, object]:
     return code, payload
 
 
+def _selected_restore_receipt(
+    *,
+    config_path: str | Path,
+    restore_receipt: str | Path | None,
+    build_payload: Mapping[str, object],
+) -> tuple[str | None, dict[str, object] | None]:
+    if restore_receipt is not None:
+        return str(restore_receipt), None
+    try:
+        from ..config import load_config
+
+        config = load_config(config_path).config
+    except Exception:
+        return None, None
+    if (
+        getattr(config, "restore_receipt_selection", "explicit") != "latest_valid"
+        or getattr(config, "restore_receipts_dir", None) is None
+    ):
+        return None, None
+    build_id = build_payload.get("build_id")
+    plan = build_payload.get("prune_plan")
+    if not isinstance(build_id, str) or not isinstance(plan, Mapping):
+        return None, None
+    removals = int(plan.get("absence_candidates") or 0) + int(
+        plan.get("explicit_deletions") or 0
+    )
+    if removals <= 0:
+        return None, None
+    stores = tuple(str(item) for item in plan.get("required_store_ids", ()) or ())
+    realms = tuple(str(item) for item in plan.get("required_realm_ids", ()) or ())
+    try:
+        from ..storage.receipts import (
+            load_receipt_signing_key,
+            select_latest_valid_receipt,
+        )
+
+        key_file = getattr(config, "restore_receipt_key_file", None)
+        signing_key = load_receipt_signing_key(key_file) if key_file else None
+        selected = select_latest_valid_receipt(
+            restore_receipts_dir=config.restore_receipts_dir,
+            required_store_ids=stores,
+            required_realm_ids=realms,
+            source_build_id=build_id,
+            now=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+            signing_key=signing_key,
+        )
+    except Exception:
+        return None, None
+    if selected is None:
+        return None, None
+    return str(selected["path"]), selected
+
+
 def run_index_cycle(
     *,
     config_path: str | Path,
@@ -46,6 +99,8 @@ def run_index_cycle(
     trigger: str | None = None,
     registry: str = "builtin:sqlite",
     backend: str = "sqlite",
+    metrics_state: str | Path | None = None,
+    metrics_silo: str | None = None,
 ) -> dict[str, object]:
     """Build a new generation and optionally activate it; return a safe report."""
 
@@ -117,8 +172,15 @@ def run_index_cycle(
         build_id,
         "--json",
     ]
-    if restore_receipt is not None:
-        argv.extend(["--restore-receipt", str(restore_receipt)])
+    resolved_receipt, receipt_selection = _selected_restore_receipt(
+        config_path=config_path,
+        restore_receipt=restore_receipt,
+        build_payload=build_payload,
+    )
+    if receipt_selection is not None:
+        report["selected_restore_receipt"] = receipt_selection
+    if resolved_receipt is not None:
+        argv.extend(["--restore-receipt", str(resolved_receipt)])
     if authorize_first_prune:
         argv.append("--authorize-first-prune")
     act_code, act_payload = _invoke(argv)
@@ -134,6 +196,17 @@ def run_index_cycle(
             report["reason"] = reason
     else:
         report["status"] = "ACTIVATION_FAILED"
+    if metrics_state is not None:
+        try:
+            from .metrics import record_metrics
+
+            report["metrics"] = record_metrics(
+                config_path=config_path,
+                state_path=metrics_state,
+                silo=metrics_silo,
+            )
+        except Exception as exc:
+            report["metrics_error"] = getattr(exc, "reason", None) or "METRICS_RECORD_FAILED"
     report["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     return report
 

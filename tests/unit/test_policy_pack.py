@@ -170,3 +170,110 @@ def test_config_scope_path_resolves_homelab_policy_pack(repo_root: Path) -> None
     assert policy.lexical_profile().text_search_config == "english"
     assert loaded.config.reduction.enabled is False
     assert loaded.config.sessions.enabled is False
+    assert loaded.config.restore_receipt_selection == "latest_valid"
+    assert loaded.config.policy_scopes["default"].authority_enabled is True
+
+
+def test_policy_pack_schema_rejects_missing_required_and_invalid_nested(
+    repo_root: Path,
+) -> None:
+    raw = json.loads(_pack_path(repo_root).read_text())
+    mutations = []
+    missing_text_config = copy.deepcopy(raw)
+    del missing_text_config["lexical"]["text_search_config"]
+    mutations.append(missing_text_config)
+    missing_redaction_mode = copy.deepcopy(raw)
+    del missing_redaction_mode["redaction"]["mode"]
+    mutations.append(missing_redaction_mode)
+    missing_presentation = copy.deepcopy(raw)
+    del missing_presentation["presentation"]
+    mutations.append(missing_presentation)
+    missing_tier_session = copy.deepcopy(raw)
+    del missing_tier_session["authority_tiers"][0]["session"]
+    mutations.append(missing_tier_session)
+    invalid_connector = copy.deepcopy(raw)
+    invalid_connector["connector_options"]["kb"]["recursive"] = {"nested": True}
+    mutations.append(invalid_connector)
+    invalid_connector_key = copy.deepcopy(raw)
+    invalid_connector_key["connector_options"]["bad key!"] = {"x": True}
+    mutations.append(invalid_connector_key)
+    invalid_sensitivity = copy.deepcopy(raw)
+    invalid_sensitivity["sensitivity"] = 7
+    mutations.append(invalid_sensitivity)
+    invalid_description = copy.deepcopy(raw)
+    invalid_description["description"] = 7
+    mutations.append(invalid_description)
+    for mutated in mutations:
+        with pytest.raises(CoreError) as excinfo:
+            load_policy_pack(mutated)
+        assert excinfo.value.reason == "POLICY_PACK_INVALID"
+
+
+def test_authority_policy_applies_pack_weights_and_session_demotion_in_search(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from unified_context_core.api import ContextService
+    from unified_context_core.models import Document
+    from unified_context_core.identity import document_uri
+    from unified_context_core.retrieval.pipeline import InMemoryRepository
+
+    pack = load_policy_pack(_pack_path(repo_root))
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "decisions.md").write_text("# Decisions\n\nThe decision record.\n")
+    (corpus / "notes.md").write_text("# Notes\n\nThe decision note.\n")
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "config_version": "1.0.0",
+                "silo": "homelab",
+                "index": {"path": str(tmp_path / "index" / "context_index.db")},
+                "sources": [
+                    {"id": "kb-main", "kind": "kb", "root": str(corpus)}
+                ],
+                "policy_scopes": {
+                    "default": {
+                        "builtin": None,
+                        "path": str(_pack_path(repo_root)),
+                        "fail_closed": True,
+                        "authority_enabled": True,
+                    }
+                },
+                "default_policy_ref": "default",
+            }
+        )
+    )
+    service = ContextService.from_config(config_path)
+
+    def _doc(source_kind: str, source_instance: str, native_id: str, display_path: str, body: str) -> Document:
+        return Document(
+            schema_version="1.0.0",
+            uri=document_uri("homelab", source_kind, source_instance, native_id),
+            silo="homelab",
+            source_kind=source_kind,
+            source_instance=source_instance,
+            native_id=native_id,
+            title=native_id,
+            body=body,
+            temporal="living",
+            status="active",
+            updated_at=None,
+            observed_at="2026-01-02T00:00:00+00:00",
+            display_path=display_path,
+            content_sha256=__import__("hashlib").sha256(body.encode()).hexdigest(),
+        )
+
+    decisions = _doc("kb", "kb-main", "decisions.md", "decisions.md", "decision record")
+    notes = _doc("kb", "kb-main", "notes.md", "notes.md", "decision note")
+    session = _doc("session", "session-main", "session-1", "sessions/session-1", "decision session history")
+    repository = InMemoryRepository((decisions, notes, session), pack)
+    response = service.search("decision", 10, reader=repository, policy=pack)
+    by_uri = {result.uri: result for result in response.results}
+    decision_hit = next(r for r in response.results if r.document.native_id == "decisions.md")
+    notes_hit = next(r for r in response.results if r.document.native_id == "notes.md")
+    session_hit = next(r for r in response.results if r.document.native_id == "session-1")
+    assert decision_hit.authority_weight == pytest.approx(1.4)
+    assert notes_hit.authority_weight == pytest.approx(1.05)
+    assert session_hit.authority_weight == pytest.approx(0.5)
+    assert decision_hit.score > notes_hit.score

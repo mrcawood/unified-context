@@ -121,10 +121,20 @@ class ContextService:
         read-only storage reader and policy pack.
         """
 
+        authority_policy = None
+        authority_enabled = False
+        scope = self.config.policy_scopes.get(self.config.default_policy_ref)
+        if getattr(scope, "authority_enabled", False):
+            factory = getattr(policy, "authority_policy", None)
+            if callable(factory):
+                authority_policy = factory()
+                authority_enabled = True
         pipeline = RetrievalPipeline(
             policy=policy,  # type: ignore[arg-type]
             repository=reader,  # type: ignore[arg-type]
             limits=self.config.limits,
+            authority_policy=authority_policy,
+            authority_enabled=authority_enabled,
         )
         return pipeline.search(query, limit)
 

@@ -73,6 +73,23 @@ def test_cli_parser_registers_ops_group_and_restore_receipt_subcommands() -> Non
         ]
     )
     assert args.trigger == "main"
+    args = parser.parse_args(["ops", "metrics-record", "--state", "state.json"])
+    assert args.ops_command == "metrics-record"
+    args = parser.parse_args(
+        [
+            "ops",
+            "tag-snapshot",
+            "--snapshot-id",
+            "abcdef123456",
+            "--add",
+            "uc-postgres-REDACTED",
+            "--remove",
+            "rag-postgres-REDACTED",
+        ]
+    )
+    assert args.ops_command == "tag-snapshot"
+    assert args.add == ["uc-postgres-REDACTED"]
+    assert args.remove == ["rag-postgres-REDACTED"]
 
 
 def test_index_cycle_builds_and_activates_generation(tmp_path: Path) -> None:

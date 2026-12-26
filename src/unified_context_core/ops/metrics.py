@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -110,6 +111,7 @@ class MetricsStore:
     golden_precision: float | None = None
     golden_ndcg: float | None = None
     mcp_up: int = 0
+    vector_degraded_active: bool = False
 
     def __post_init__(self) -> None:
         self.silo = _label(self.silo, "silo")
@@ -172,19 +174,50 @@ class MetricsStore:
     def record_golden(
         self,
         *,
-        recall: float,
-        precision: float,
-        ndcg: float,
+        recall: float | None,
+        precision: float | None,
+        ndcg: float | None,
         now: str | datetime | None = None,
     ) -> None:
         for name, value in (("recall", recall), ("precision", precision), ("ndcg", ndcg)):
+            if value is None:
+                continue
             number = _number(value, f"golden_{name}", non_negative=False)
             if not 0.0 <= number <= 1.0:
                 raise ValueError(f"golden_{name} must be in [0, 1]")
-        self.golden_recall = float(recall)
-        self.golden_precision = float(precision)
-        self.golden_ndcg = float(ndcg)
+        if recall is not None:
+            self.golden_recall = float(recall)
+        if precision is not None:
+            self.golden_precision = float(precision)
+        if ndcg is not None:
+            self.golden_ndcg = float(ndcg)
         self._touch(now)
+
+    def record_golden_report(
+        self,
+        report: Mapping[str, object],
+        *,
+        precision: float | None = None,
+        now: str | datetime | None = None,
+    ) -> bool:
+        summary = report.get("summary")
+        if not isinstance(summary, Mapping):
+            return False
+        comparable = summary.get("comparable")
+        if not isinstance(comparable, Mapping):
+            return False
+        recall = comparable.get("recall_at_10")
+        ndcg = comparable.get("ndcg_at_10")
+        if recall is None and ndcg is None:
+            return False
+        precision_value = comparable.get("precision_at_10", precision)
+        self.record_golden(
+            recall=recall,  # type: ignore[arg-type]
+            precision=precision_value,  # type: ignore[arg-type]
+            ndcg=ndcg,  # type: ignore[arg-type]
+            now=now,
+        )
+        return True
 
     def set_mcp_up(self, up: bool, *, now: str | datetime | None = None) -> None:
         if not isinstance(up, bool):
@@ -215,6 +248,7 @@ class MetricsStore:
                 "ndcg": self.golden_ndcg,
             },
             "mcp_up": self.mcp_up,
+            "vector_degraded_active": self.vector_degraded_active,
             "grep_fallback_total": self.grep_fallback_total,
         }
 
@@ -222,26 +256,56 @@ class MetricsStore:
     def from_dict(cls, payload: object) -> "MetricsStore":
         if not isinstance(payload, Mapping):
             raise ValueError("metrics state must be an object")
+        allowed_top = {
+            "schema_version",
+            "silo",
+            "updated_at",
+            "index",
+            "search",
+            "golden",
+            "mcp_up",
+            "vector_degraded_active",
+            "grep_fallback_total",
+        }
+        unknown = set(payload) - allowed_top
+        if unknown:
+            raise ValueError("metrics state contains unknown fields")
         if payload.get("schema_version") != SCHEMA_VERSION:
             raise ValueError("unsupported metrics state schema")
-        store = cls(silo=str(payload.get("silo", DEFAULT_SILO)))
+        raw_silo = payload.get("silo", DEFAULT_SILO)
+        if not isinstance(raw_silo, str):
+            raise ValueError("metrics silo must be a string")
+        store = cls(silo=raw_silo)
         index = payload.get("index", {})
         if not isinstance(index, Mapping):
             raise ValueError("metrics index must be an object")
         for source, values in index.items():
+            if not isinstance(source, str):
+                raise ValueError("metrics index source must be a string")
             if not isinstance(values, Mapping):
                 raise ValueError("metrics index entry must be an object")
+            expected_keys = {"lag_seconds", "source_generation", "documents", "chunks"}
+            if set(values) != expected_keys:
+                raise ValueError("metrics index entry fields are invalid")
             store.set_index_state(
-                str(source),
-                lag_seconds=values.get("lag_seconds", 0),
-                source_generation=values.get("source_generation", 0),
-                documents=values.get("documents", 0),
-                chunks=values.get("chunks", 0),
+                source,
+                lag_seconds=values["lag_seconds"],
+                source_generation=values["source_generation"],
+                documents=values["documents"],
+                chunks=values["chunks"],
                 now=str(payload.get("updated_at", "")) or None,
             )
         search = payload.get("search", {})
         if not isinstance(search, Mapping):
             raise ValueError("metrics search must be an object")
+        allowed_search = {
+            "latencies_ms",
+            "failures_total",
+            "vector_degraded_total",
+            "authority_tier_hits_total",
+        }
+        if set(search) - allowed_search:
+            raise ValueError("metrics search contains unknown fields")
         latencies = search.get("latencies_ms", [])
         if not isinstance(latencies, list):
             raise ValueError("metrics latency samples must be an array")
@@ -258,31 +322,57 @@ class MetricsStore:
         if not isinstance(tiers, Mapping):
             raise ValueError("metrics authority tiers must be an object")
         for key, value in tiers.items():
+            if not isinstance(key, str):
+                raise ValueError("metrics authority tier label must be a string")
             store.authority_tier_hits_total[_label(key, "authority_tier")] = _count(
                 value, "authority_tier_hits_total"
             )
         golden = payload.get("golden", {})
         if not isinstance(golden, Mapping):
             raise ValueError("metrics golden must be an object")
-        if any(golden.get(name) is not None for name in ("recall", "precision", "ndcg")):
+        if set(golden) - {"recall", "precision", "ndcg"}:
+            raise ValueError("metrics golden contains unknown fields")
+        golden_values = [golden.get(name) for name in ("recall", "precision", "ndcg")]
+        if any(value is not None for value in golden_values):
+            if any(value is None for value in golden_values):
+                raise ValueError("metrics golden values must be all present or all null")
             store.record_golden(
-                recall=golden.get("recall", 0),
-                precision=golden.get("precision", 0),
-                ndcg=golden.get("ndcg", 0),
+                recall=golden.get("recall"),
+                precision=golden.get("precision"),
+                ndcg=golden.get("ndcg"),
                 now=str(payload.get("updated_at", "")) or None,
             )
-        store.mcp_up = 1 if bool(payload.get("mcp_up", False)) else 0
+        raw_mcp = payload.get("mcp_up", False)
+        if isinstance(raw_mcp, bool):
+            store.mcp_up = 1 if raw_mcp else 0
+        elif isinstance(raw_mcp, int) and raw_mcp in {0, 1}:
+            store.mcp_up = raw_mcp
+        else:
+            raise ValueError("mcp_up must be boolean or integer 0/1")
+        raw_degraded = payload.get("vector_degraded_active", False)
+        if not isinstance(raw_degraded, bool):
+            raise ValueError("vector_degraded_active must be boolean")
+        store.vector_degraded_active = raw_degraded
         store.grep_fallback_total = _count(
             payload.get("grep_fallback_total", 0), "grep_fallback_total"
         )
-        store.updated_at = _now(payload.get("updated_at"))
+        updated = payload.get("updated_at")
+        if updated is not None and not isinstance(updated, str):
+            raise ValueError("metrics updated_at must be a string")
+        store.updated_at = _now(updated)
         return store
 
     def save(self, path: str | Path) -> Path:
         target = Path(path)
         if target.is_symlink():
             raise ValueError("metrics state path must not be a symlink")
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        parent = target.parent
+        if parent.is_symlink():
+            raise ValueError("metrics state directory must not be a symlink")
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not parent.is_dir():
+            raise ValueError("metrics state directory is unavailable")
+        os.chmod(parent, 0o700)
         temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
         data = json.dumps(self.to_dict(), sort_keys=True, indent=2) + "\n"
         with open(temp, "w", encoding="utf-8") as handle:
@@ -488,17 +578,29 @@ def export_metrics(
     *,
     silo: str | None = None,
 ) -> dict[str, object]:
-    """Read state, render Prometheus text, and optionally write atomically."""
+    """Read state, render Prometheus text, and optionally write atomically.
 
-    store = MetricsStore.load(state_path)
-    if silo is not None:
-        store.silo = _label(silo, "silo")
+    A missing state file exports a typed empty exposition so the timer succeeds
+    before any producer has run; it never invents non-zero live values.
+    """
+
+    path = Path(state_path)
+    state_status = "LOADED"
+    if not path.exists() and not path.is_symlink():
+        store = MetricsStore(silo=silo or DEFAULT_SILO)
+        state_status = "MISSING_DEFAULTED_EMPTY"
+    else:
+        store = MetricsStore.load(path)
+        if silo is not None:
+            store.silo = _label(silo, "silo")
     text = render_prometheus(store)
     output = None
     if output_path is not None:
         target = Path(output_path)
         if target.is_symlink():
             raise ValueError("metrics output must not be a symlink")
+        if target.parent.is_symlink():
+            raise ValueError("metrics output directory must not be a symlink")
         target.parent.mkdir(parents=True, exist_ok=True)
         temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
         with open(temp, "w", encoding="utf-8") as handle:
@@ -510,11 +612,32 @@ def export_metrics(
         output = str(target)
     return {
         "status": "PASS",
+        "state": str(path),
+        "state_status": state_status,
         "metrics": list(REQUIRED_METRICS),
         "silo": store.silo,
         "output": output,
         "exposition_bytes": len(text.encode("utf-8")),
     }
+
+
+def _source_generation_value(source: Mapping[str, object]) -> int:
+    direct = source.get("source_generation")
+    if isinstance(direct, int) and not isinstance(direct, bool) and direct >= 0:
+        return direct
+    for key in ("resolved_revision", "checkpoint_fingerprint"):
+        value = source.get(key)
+        if isinstance(value, Mapping):
+            value = value.get("commit")
+        if isinstance(value, str) and len(value) >= 8:
+            token = value[:8]
+            try:
+                number = int(token, 16)
+            except ValueError:
+                continue
+            if number >= 0:
+                return number
+    return 0
 
 
 def record_from_health(
@@ -526,31 +649,55 @@ def record_from_health(
     lag_seconds: Mapping[str, float] | None = None,
     chunks: Mapping[str, int] | None = None,
 ) -> MetricsStore:
-    """Update document/chunk counts and vector state from a health envelope."""
+    """Update document/chunk counts and vector state from a health envelope.
+
+    Lag is derived from each source entry's ``age_seconds`` when not supplied,
+    and ``source_generation`` from the health source generation/commit when not
+    supplied.  ``vector_degraded_total`` increments only on a transition into a
+    degraded vector status, so repeated polling during sustained degradation
+    does not inflate the counter.
+    """
 
     data = health.get("data") if isinstance(health.get("data"), Mapping) else health
     if not isinstance(data, Mapping):
         raise ValueError("health payload must be an object")
-    index = data.get("index") if isinstance(data.get("index"), Mapping) else {}
-    document_count = index.get("document_count") if isinstance(index, Mapping) else None
-    if isinstance(document_count, int) and not isinstance(document_count, bool):
-        for source in data.get("sources", ()) or ():
-            if not isinstance(source, Mapping):
-                continue
-            source_id = str(source.get("source_instance") or DEFAULT_SOURCE)
-            docs = source.get("record_count")
-            chunk_count = (chunks or {}).get(source_id, 0)
-            store.set_index_state(
-                source_id,
-                lag_seconds=float((lag_seconds or {}).get(source_id, 0.0)),
-                source_generation=int(
-                    (source_generations or {}).get(source_id, 0)
-                ),
-                documents=int(docs) if isinstance(docs, int) and docs >= 0 else 0,
-                chunks=chunk_count,
-                now=now,
-            )
+    sources = data.get("sources", ()) or ()
+    if not isinstance(sources, (list, tuple)):
+        raise ValueError("health sources must be an array")
+    for source in sources:
+        if not isinstance(source, Mapping):
+            continue
+        source_id = source.get("source_instance") or DEFAULT_SOURCE
+        if not isinstance(source_id, str):
+            source_id = DEFAULT_SOURCE
+        docs = source.get("record_count")
+        chunk_count = (chunks or {}).get(source_id)
+        if chunk_count is None:
+            chunk_count = source.get("chunk_count", 0)
+        if isinstance(docs, bool) or not isinstance(docs, int) or docs < 0:
+            docs = 0
+        if isinstance(chunk_count, bool) or not isinstance(chunk_count, int) or chunk_count < 0:
+            chunk_count = 0
+        lag_value = (lag_seconds or {}).get(source_id)
+        if lag_value is None:
+            lag_value = source.get("age_seconds", 0)
+        if isinstance(lag_value, bool) or not isinstance(lag_value, (int, float)):
+            lag_value = 0.0
+        generation = (source_generations or {}).get(source_id)
+        if generation is None:
+            generation = _source_generation_value(source)
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+            generation = 0
+        store.set_index_state(
+            source_id,
+            lag_seconds=float(lag_value),
+            source_generation=generation,
+            documents=docs,
+            chunks=chunk_count,
+            now=now,
+        )
     retrieval = data.get("retrieval_legs")
+    degraded = False
     if isinstance(retrieval, Mapping):
         vector = retrieval.get("vector")
         if isinstance(vector, Mapping) and vector.get("status") in {
@@ -558,9 +705,91 @@ def record_from_health(
             "UNAVAILABLE",
             "MISMATCH",
         }:
-            store.vector_degraded_total += 1
-            store._touch(now)
+            degraded = True
+    if degraded and not store.vector_degraded_active:
+        store.vector_degraded_total += 1
+        store.vector_degraded_active = True
+        store._touch(now)
+    elif not degraded and store.vector_degraded_active:
+        store.vector_degraded_active = False
+        store._touch(now)
     return store
+
+
+def record_metrics(
+    *,
+    state_path: str | Path,
+    config_path: str | Path | None = None,
+    silo: str | None = None,
+    health: Mapping[str, object] | None = None,
+    search: Mapping[str, object] | None = None,
+    golden: Mapping[str, object] | None = None,
+    golden_precision: float | None = None,
+    mcp_up: bool | None = None,
+    mcp_probe: object = None,
+    chunks: Mapping[str, int] | None = None,
+    now: str | datetime | None = None,
+) -> dict[str, object]:
+    """Real producer path: update and atomically save content-free metrics state.
+
+    Wired from ``ops metrics-record`` and index-cycle; health is derived from
+    the configured index when ``health`` is not supplied.  Search/golden/MCP
+    probe observations can be folded into the same state document.
+    """
+
+    target = Path(state_path)
+    if target.exists() or target.is_symlink():
+        store = MetricsStore.load(target)
+    else:
+        store = MetricsStore(silo=DEFAULT_SILO)
+    if silo is not None:
+        store.silo = _label(silo, "silo")
+    health_envelope = health
+    if health_envelope is None and config_path is not None:
+        from ..api import ContextService
+        from ..mcp.tools import build_health
+
+        service = ContextService.from_config(config_path)
+        health_envelope = build_health(service, now=now)
+    if health_envelope is not None:
+        record_from_health(store, health_envelope, now=now, chunks=chunks)
+    if search is not None:
+        allowed = {
+            "latency_ms",
+            "failed",
+            "vector_degraded",
+            "grep_fallback",
+            "authority_tier",
+        }
+        unknown = set(search) - allowed
+        if unknown:
+            raise ValueError("search metrics contain unknown fields")
+        if "latency_ms" not in search:
+            raise ValueError("search metrics require latency_ms")
+        store.record_search(now=now, **dict(search))  # type: ignore[arg-type]
+    if golden is not None:
+        recorded = store.record_golden_report(
+            golden, precision=golden_precision, now=now
+        )
+        if not recorded:
+            recall = golden.get("recall")
+            precision = golden.get("precision", golden_precision)
+            ndcg = golden.get("ndcg")
+            store.record_golden(
+                recall=recall, precision=precision, ndcg=ndcg, now=now  # type: ignore[arg-type]
+            )
+    if callable(mcp_probe):
+        store.set_mcp_up(bool(mcp_probe()), now=now)
+    elif mcp_up is not None:
+        store.set_mcp_up(bool(mcp_up), now=now)
+    store.save(target)
+    return {
+        "status": "RECORDED",
+        "state": str(target),
+        "silo": store.silo,
+        "state_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+        "metrics": list(REQUIRED_METRICS),
+    }
 
 
 __all__ = [
@@ -572,5 +801,6 @@ __all__ = [
     "SCHEMA_VERSION",
     "export_metrics",
     "record_from_health",
+    "record_metrics",
     "render_prometheus",
 ]

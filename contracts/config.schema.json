@@ -124,6 +124,9 @@
       "additionalProperties": {
         "additionalProperties": false,
         "properties": {
+          "authority_enabled": {
+            "type": "boolean"
+          },
           "authority_profile": {
             "anyOf": [
               {
@@ -249,6 +252,24 @@
       },
       "required": [],
       "type": "object"
+    },
+    "restore_receipt_key_file": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "restore_receipt_selection": {
+      "enum": [
+        "explicit",
+        "latest_valid"
+      ],
+      "type": "string"
     },
     "restore_receipts_dir": {
       "anyOf": [

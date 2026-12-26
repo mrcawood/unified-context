@@ -24,6 +24,8 @@ def add_ops_parser(subparsers) -> None:
     cycle.add_argument("--restore-receipt")
     cycle.add_argument("--authorize-first-prune", action="store_true")
     cycle.add_argument("--no-activate", action="store_true")
+    cycle.add_argument("--metrics-state")
+    cycle.add_argument("--metrics-silo")
     cycle.add_argument(
         "--backend-registry", default="builtin:sqlite", metavar="MODULE:FACTORY"
     )
@@ -34,6 +36,26 @@ def add_ops_parser(subparsers) -> None:
     metrics.add_argument("--output")
     metrics.add_argument("--silo")
     metrics.add_argument("--json", action="store_true")
+
+    record = ops_sub.add_parser(
+        "metrics-record", help="record content-free metrics state from real observations"
+    )
+    record.add_argument("--state", required=True)
+    record.add_argument("--config")
+    record.add_argument("--silo")
+    record.add_argument("--health-file")
+    record.add_argument("--search-latency-ms", type=float)
+    record.add_argument("--search-failed", action="store_true")
+    record.add_argument("--search-vector-degraded", action="store_true")
+    record.add_argument("--search-grep-fallback", action="store_true")
+    record.add_argument("--authority-tier")
+    record.add_argument("--golden-report")
+    record.add_argument("--golden-recall", type=float)
+    record.add_argument("--golden-precision", type=float)
+    record.add_argument("--golden-ndcg", type=float)
+    record.add_argument("--probe-mcp", action="store_true")
+    record.add_argument("--mcp-up", choices=("true", "false"))
+    record.add_argument("--json", action="store_true")
 
     receipt = ops_sub.add_parser("restore-receipt", help="restore receipt producer/validator")
     receipt_sub = receipt.add_subparsers(dest="receipt_command", required=True)
@@ -51,6 +73,10 @@ def add_ops_parser(subparsers) -> None:
     produce.add_argument("--signature-ref")
     produce.add_argument("--expected-sha256")
     produce.add_argument("--text-search-config", default="english")
+    produce.add_argument("--key-file")
+    produce.add_argument("--per-store-counts")
+    produce.add_argument("--min-documents", type=int, default=1)
+    produce.add_argument("--min-chunks", type=int, default=1)
     produce.add_argument("--json", action="store_true")
     validate = receipt_sub.add_parser("validate", help="validate a receipt")
     validate.add_argument("--receipt", required=True)
@@ -59,6 +85,7 @@ def add_ops_parser(subparsers) -> None:
     validate.add_argument("--realm-id", action="append", required=True)
     validate.add_argument("--source-build-id", required=True)
     validate.add_argument("--now", required=True)
+    validate.add_argument("--key-file")
     validate.add_argument("--json", action="store_true")
     renew = receipt_sub.add_parser("renew", help="re-verify and renew a receipt")
     renew.add_argument("--receipt", required=True)
@@ -67,12 +94,16 @@ def add_ops_parser(subparsers) -> None:
     renew.add_argument("--ttl-seconds", type=int, default=86400)
     renew.add_argument("--new-receipt-id")
     renew.add_argument("--now")
+    renew.add_argument("--key-file")
+    renew.add_argument("--min-documents", type=int, default=1)
+    renew.add_argument("--min-chunks", type=int, default=1)
     renew.add_argument("--json", action="store_true")
 
     drill = ops_sub.add_parser("restore-drill", help="non-destructive restore drill")
     drill.add_argument("--dump", required=True)
     drill.add_argument("--production-database", default="unified_context")
     drill.add_argument("--restore-target")
+    drill.add_argument("--reserved-database", action="append")
     drill.add_argument("--json", action="store_true")
 
     reduction = ops_sub.add_parser(
@@ -83,6 +114,18 @@ def add_ops_parser(subparsers) -> None:
     reduction.add_argument("--max-reason-samples", type=int, default=0)
     reduction.add_argument("--json", action="store_true")
 
+    review = ops_sub.add_parser(
+        "reduction-review-record", help="record a content-safe operator dry-run review"
+    )
+    review.add_argument("--report", required=True)
+    review.add_argument("--output", required=True)
+    review.add_argument("--operator", required=True)
+    review.add_argument(
+        "--operator-review", choices=("PENDING_OPERATOR_REVIEW", "REVIEWED"), required=True
+    )
+    review.add_argument("--note", default="")
+    review.add_argument("--json", action="store_true")
+
     dump = ops_sub.add_parser("dump", help="dump the dedicated unified_context database")
     dump.add_argument("--output", required=True)
     dump.add_argument("--database", default="unified_context")
@@ -90,6 +133,7 @@ def add_ops_parser(subparsers) -> None:
     dump.add_argument("--db-user")
     dump.add_argument("--db-host")
     dump.add_argument("--db-port", type=int)
+    dump.add_argument("--reserved-database", action="append")
     dump.add_argument("--json", action="store_true")
 
     stage = ops_sub.add_parser("stage-dump", help="stage a dump and tag the restic backup")
@@ -98,16 +142,24 @@ def add_ops_parser(subparsers) -> None:
     stage.add_argument("--manifest")
     stage.add_argument("--tag", action="append")
     stage.add_argument("--repository")
+    stage.add_argument("--stage-only", action="store_true")
     stage.add_argument("--json", action="store_true")
 
+    tag = ops_sub.add_parser("tag-snapshot", help="add/remove restic snapshot tags")
+    tag.add_argument("--snapshot-id", required=True)
+    tag.add_argument("--add", action="append")
+    tag.add_argument("--remove", action="append")
+    tag.add_argument("--repository")
+    tag.add_argument("--json", action="store_true")
+
     webhook = ops_sub.add_parser("webhook", help="run the HMAC webhook receiver")
-    webhook.add_argument("--repo", required=True)
-    webhook.add_argument("--secret-file", required=True)
-    webhook.add_argument("--branch", default="main")
-    webhook.add_argument("--remote", default="origin")
+    webhook.add_argument("--repo")
+    webhook.add_argument("--secret-file")
+    webhook.add_argument("--branch")
+    webhook.add_argument("--remote")
     webhook.add_argument("--allowed-repo")
-    webhook.add_argument("--bind", default="127.0.0.1")
-    webhook.add_argument("--port", type=int, default=8788)
+    webhook.add_argument("--bind")
+    webhook.add_argument("--port", type=int)
     webhook.add_argument("--indexer-unit")
 
 
@@ -128,6 +180,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             authorize_first_prune=bool(args.authorize_first_prune),
             trigger=args.trigger,
             registry=args.backend_registry,
+            metrics_state=args.metrics_state,
+            metrics_silo=args.metrics_silo,
         )
         _emit(report)
         return 0 if report["status"] in {"ACTIVATED", "BUILD_ONLY"} else 1
@@ -135,6 +189,74 @@ def _dispatch(args: argparse.Namespace) -> int:
         from .metrics import export_metrics
 
         result = export_metrics(args.state, args.output, silo=args.silo)
+        _emit(result)
+        return 0
+    if command == "metrics-record":
+        from .metrics import record_metrics
+
+        health = None
+        if args.health_file:
+            raw_health = json.loads(Path(args.health_file).read_text(encoding="utf-8"))
+            if not isinstance(raw_health, Mapping):
+                raise ValueError("health file must be a JSON object")
+            health = raw_health
+        search = None
+        if args.search_latency_ms is not None:
+            search = {
+                "latency_ms": args.search_latency_ms,
+                "failed": bool(args.search_failed),
+                "vector_degraded": bool(args.search_vector_degraded),
+                "grep_fallback": bool(args.search_grep_fallback),
+                "authority_tier": args.authority_tier,
+            }
+        elif any(
+            (
+                args.search_failed,
+                args.search_vector_degraded,
+                args.search_grep_fallback,
+                args.authority_tier is not None,
+            )
+        ):
+            raise ValueError("search metric flags require --search-latency-ms")
+        golden = None
+        if args.golden_report:
+            raw_report = json.loads(Path(args.golden_report).read_text(encoding="utf-8"))
+            if not isinstance(raw_report, Mapping):
+                raise ValueError("golden report must be a JSON object")
+            golden = raw_report
+        elif any(
+            value is not None
+            for value in (args.golden_recall, args.golden_precision, args.golden_ndcg)
+        ):
+            golden = {
+                "recall": args.golden_recall,
+                "precision": args.golden_precision,
+                "ndcg": args.golden_ndcg,
+            }
+        mcp_up = None
+        if args.mcp_up is not None:
+            mcp_up = args.mcp_up == "true"
+        probe = None
+        if args.probe_mcp:
+            def probe() -> bool:
+                if args.config:
+                    from ..api import ContextService
+                    from ..mcp.tools import build_health
+
+                    payload = build_health(ContextService.from_config(args.config))
+                    return bool(payload.get("ok", False))
+                return False
+        result = record_metrics(
+            state_path=args.state,
+            config_path=args.config,
+            silo=args.silo,
+            health=health,
+            search=search,
+            golden=golden,
+            golden_precision=args.golden_precision,
+            mcp_up=mcp_up,
+            mcp_probe=probe,
+        )
         _emit(result)
         return 0
     if command == "restore-receipt":
@@ -146,6 +268,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             args.dump,
             production_database=args.production_database,
             restore_target=args.restore_target,
+            reserved_databases=tuple(args.reserved_database or ()),
         )
         _emit(result.to_dict())
         return 0 if result.status == "PASS" else 1
@@ -162,15 +285,32 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
         _emit(result)
         return 0
+    if command == "reduction-review-record":
+        from .reduction_review import record_reduction_review
+
+        report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+        if not isinstance(report, Mapping):
+            raise ValueError("report file must be a JSON object")
+        result = record_reduction_review(
+            report,
+            args.output,
+            operator=args.operator,
+            operator_review=args.operator_review,
+            note=args.note,
+        )
+        _emit(result)
+        return 0
     if command == "dump":
         from .backup import run_dump, write_dump_manifest
 
+        reserved = tuple(args.reserved_database or ())
         manifest = run_dump(
             args.output,
             database=args.database,
             db_user=args.db_user,
             db_host=args.db_host,
             db_port=args.db_port,
+            reserved_databases=reserved,
         )
         if args.manifest:
             write_dump_manifest(manifest, args.manifest)
@@ -201,24 +341,26 @@ def _dispatch(args: argparse.Namespace) -> int:
             manifest=manifest,
             tags=tags,
             repository=args.repository,
+            run_backup=not bool(args.stage_only),
         )
         _emit(result.to_dict())
         return 0
-    if command == "webhook":
-        from .webhook import WebhookConfig, load_secret_file, serve
+    if command == "tag-snapshot":
+        from .backup import DEFAULT_RESTIC_TAG, tag_snapshot
 
-        secret = load_secret_file(args.secret_file)
-        unit = args.indexer_unit or f"uc-indexer@{args.branch.replace('/', '-')}.service"
-        config = WebhookConfig(
-            secret=secret,
-            repo_path=Path(args.repo),
-            branch=args.branch,
-            remote=args.remote,
-            allowed_repo=args.allowed_repo,
-            bind_host=args.bind,
-            bind_port=args.port,
-            indexer_unit=unit,
+        adds = tuple(args.add) if args.add else (DEFAULT_RESTIC_TAG,)
+        result = tag_snapshot(
+            args.snapshot_id,
+            add=adds,
+            remove=tuple(args.remove or ()),
+            repository=args.repository,
         )
+        _emit(result)
+        return 0
+    if command == "webhook":
+        from .webhook import config_from_args_and_env, serve
+
+        config = config_from_args_and_env(args)
         _emit({"status": "LISTENING", "bind": config.bind_host, "port": config.bind_port})
         serve(config)
         return 0
@@ -233,6 +375,14 @@ def _dispatch_receipt(args: argparse.Namespace) -> int:
     )
 
     if args.receipt_command == "produce":
+        per_store_counts = None
+        if args.per_store_counts:
+            raw_counts = json.loads(
+                Path(args.per_store_counts).read_text(encoding="utf-8")
+            )
+            if not isinstance(raw_counts, Mapping):
+                raise ValueError("per-store counts must be a JSON object")
+            per_store_counts = raw_counts
         produced = produce_restore_receipt(
             dump_path=args.dump,
             source_build_id=args.source_build_id,
@@ -247,6 +397,10 @@ def _dispatch_receipt(args: argparse.Namespace) -> int:
             receipt_id=args.receipt_id,
             signature_ref=args.signature_ref,
             expected_dump_sha256=args.expected_sha256,
+            per_store_counts=per_store_counts,
+            min_documents=args.min_documents,
+            min_chunks=args.min_chunks,
+            key_file=args.key_file,
         )
         _emit(produced.to_dict())
         return 0
@@ -258,6 +412,7 @@ def _dispatch_receipt(args: argparse.Namespace) -> int:
             required_realm_ids=args.realm_id,
             source_build_id=args.source_build_id,
             now=args.now,
+            key_file=args.key_file,
         )
         _emit(result)
         return 0 if result.get("status") == "READY" else 1
@@ -269,6 +424,9 @@ def _dispatch_receipt(args: argparse.Namespace) -> int:
             ttl_seconds=args.ttl_seconds,
             now=args.now,
             new_receipt_id=args.new_receipt_id,
+            min_documents=args.min_documents,
+            min_chunks=args.min_chunks,
+            key_file=args.key_file,
         )
         _emit(produced.to_dict())
         return 0

@@ -31,8 +31,10 @@ from ..models import RestoreReceipt, RestoreStoreCheck
 from ..policy.base import validate_text_search_config
 from ..storage.receipts import (
     RestoreReceiptValidator,
-    load_restore_receipt,
+    compute_receipt_signature,
+    load_receipt_signing_key,
     parse_restore_receipt,
+    verify_receipt_signature,
 )
 from .backup import (
     DEFAULT_DATABASE,
@@ -129,6 +131,8 @@ class RestoreCheckResult:
     read_query_check: str
     document_count: int
     chunk_count: int
+    active_build_id: str | None = None
+    activation_present: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -136,6 +140,8 @@ class RestoreCheckResult:
             "read_query_check": self.read_query_check,
             "document_count": self.document_count,
             "chunk_count": self.chunk_count,
+            "active_build_id": self.active_build_id,
+            "activation_present": self.activation_present,
         }
 
 
@@ -153,9 +159,22 @@ class PostgresRestoreChecks:
     pg_restore: str = "pg_restore"
     psql: str = "psql"
     text_search_config: str = "english"
+    min_documents: int = 1
+    min_chunks: int = 1
+    read_query_term: str = "decision"
 
     def __post_init__(self) -> None:
         validate_text_search_config(self.text_search_config)
+        for name in ("min_documents", "min_chunks"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise RestoreError("CHECK_THRESHOLD_INVALID", f"{name} is invalid")
+        term = self.read_query_term
+        if (
+            not isinstance(term, str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", term) is None
+        ):
+            raise RestoreError("READ_QUERY_TERM_INVALID", "read_query_term is invalid")
 
     def list_dump(self, dump_path: Path) -> str:
         stdout, _present = verify_dump_list(
@@ -193,37 +212,54 @@ class PostgresRestoreChecks:
             "ON d.generation_id = c.generation_id "
             "AND d.uri = c.document_uri "
             "WHERE d.uri IS NULL), "
-            "(SELECT count(*) FROM public.uc_activation);"
+            "(SELECT count(*) FROM public.uc_activation), "
+            "COALESCE((SELECT active_build_id FROM public.uc_activation WHERE id = 1), '');"
         )
         read_sql = (
             "SELECT count(*) FROM (SELECT 1 FROM public.uc_document "
             f"WHERE tsv @@ websearch_to_tsquery('{self.text_search_config}'::regconfig, "
-            "'decision') LIMIT 1) AS q;"
+            f"'{self.read_query_term}') LIMIT 1) AS q;"
         )
         code, stdout = self._psql(restore_target, integrity_sql)
         integrity = "FAIL"
         documents = 0
         chunks = 0
+        active_build_id: str | None = None
+        activation_present = False
         if code == 0:
             row = next(
-                (line for line in stdout.splitlines() if line.count("|") >= 4),
+                (line for line in stdout.splitlines() if line.count("|") >= 5),
                 "",
             )
             parts = [part.strip() for part in row.split("|")]
-            if len(parts) >= 5 and all(part.isdigit() for part in parts[:5]):
+            if len(parts) >= 6 and all(part.isdigit() for part in parts[:5]):
                 generations, documents, chunks, orphans, activations = (
                     int(part) for part in parts[:5]
                 )
-                if generations >= 1 and orphans == 0 and documents >= 0 and chunks >= 0:
+                active_build_id = parts[5] or None
+                activation_present = activations >= 1
+                if (
+                    generations >= 1
+                    and orphans == 0
+                    and documents >= self.min_documents
+                    and chunks >= self.min_chunks
+                    and activation_present
+                ):
                     integrity = "PASS"
         read_code, read_out = self._psql(restore_target, read_sql)
         read_value = read_out.splitlines()[0].strip() if read_out else ""
-        read_query = "PASS" if read_code == 0 and read_value.isdigit() else "FAIL"
+        read_query = (
+            "PASS"
+            if read_code == 0 and read_value.isdigit() and int(read_value) > 0
+            else "FAIL"
+        )
         return RestoreCheckResult(
             integrity_check=integrity,
             read_query_check=read_query,
             document_count=documents if isinstance(documents, int) else 0,
             chunk_count=chunks if isinstance(chunks, int) else 0,
+            active_build_id=active_build_id,
+            activation_present=activation_present,
         )
 
 
@@ -284,6 +320,8 @@ def _check_result(result: object) -> RestoreCheckResult:
     read_query = getattr(result, "read_query_check", None)
     documents = getattr(result, "document_count", None)
     chunks = getattr(result, "chunk_count", None)
+    active_build_id = getattr(result, "active_build_id", None)
+    activation_present = getattr(result, "activation_present", False)
     for name, value in (
         ("integrity_check", integrity),
         ("read_query_check", read_query),
@@ -293,11 +331,17 @@ def _check_result(result: object) -> RestoreCheckResult:
     for name, value in (("document_count", documents), ("chunk_count", chunks)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise RestoreError("CHECK_RESULT_INVALID", f"{name} is invalid")
+    if active_build_id is not None:
+        active_build_id = _field(active_build_id, "active_build_id", _ID_RE)
+    if not isinstance(activation_present, bool):
+        raise RestoreError("CHECK_RESULT_INVALID", "activation_present is invalid")
     return RestoreCheckResult(
         integrity_check=str(integrity),
         read_query_check=str(read_query),
         document_count=int(documents),
         chunk_count=int(chunks),
+        active_build_id=active_build_id,
+        activation_present=activation_present,
     )
 
 
@@ -359,6 +403,29 @@ def _build_store_checks(
     return tuple(checks), total_documents, total_chunks
 
 
+def _validate_minimum(name: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise RestoreError("CHECK_THRESHOLD_INVALID", f"{name} is invalid")
+    return value
+
+
+def _resolve_signing_key(
+    signing_key: bytes | None, key_file: str | Path | None
+) -> bytes | None:
+    if signing_key is not None and key_file is not None:
+        raise RestoreError("SIGNING_KEY_INVALID", "provide signing_key or key_file, not both")
+    if key_file is not None:
+        try:
+            return load_receipt_signing_key(key_file)
+        except CoreError as exc:
+            raise RestoreError(exc.reason or "RECEIPT_KEY_UNAVAILABLE") from exc
+    if signing_key is not None:
+        if not isinstance(signing_key, (bytes, bytearray)) or not bytes(signing_key):
+            raise RestoreError("SIGNING_KEY_INVALID", "signing key must be non-empty bytes")
+        return bytes(signing_key)
+    return None
+
+
 def produce_restore_receipt(
     *,
     dump_path: str | Path,
@@ -379,6 +446,10 @@ def produce_restore_receipt(
     signature_ref: str | None = None,
     expected_dump_sha256: str | None = None,
     per_store_counts: Mapping[str, object] | None = None,
+    min_documents: int = 1,
+    min_chunks: int = 1,
+    signing_key: bytes | None = None,
+    key_file: str | Path | None = None,
     write: bool = True,
     overwrite: bool = False,
 ) -> ProducedReceipt:
@@ -392,6 +463,9 @@ def produce_restore_receipt(
     owner_value = _field(owner, "owner", _OWNER_RE)
     stores = _string_list(covered_store_ids, "covered_store_ids")
     realms = _string_list(covered_realm_ids, "covered_realm_ids")
+    min_docs = _validate_minimum("min_documents", min_documents)
+    min_chunks_value = _validate_minimum("min_chunks", min_chunks)
+    signing = _resolve_signing_key(signing_key, key_file)
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int):
         raise RestoreError("TTL_INVALID")
     if not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
@@ -402,11 +476,15 @@ def produce_restore_receipt(
         raise RestoreError("TTL_INVALID")
     verified_iso = _iso(verified_dt)
     expires_iso = _iso(expires_dt)
+    signature_label: str | None = None
     if signature_ref is not None:
-        if not isinstance(signature_ref, str) or not signature_ref or len(signature_ref) > 256:
+        if not isinstance(signature_ref, str) or not signature_ref or len(signature_ref) > 192:
             raise RestoreError("SIGNATURE_REF_INVALID")
         if any(ord(char) < 32 or ord(char) == 127 for char in signature_ref):
             raise RestoreError("SIGNATURE_REF_INVALID")
+        if "|" in signature_ref:
+            raise RestoreError("SIGNATURE_REF_INVALID")
+        signature_label = signature_ref
     if receipt_id is None:
         receipt_id = (
             f"rcpt-{verified_dt.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
@@ -428,6 +506,8 @@ def produce_restore_receipt(
         pg_restore=pg_restore,
         psql=psql,
         text_search_config=text_search_config,
+        min_documents=min_docs,
+        min_chunks=min_chunks_value,
     )
     list_dump = getattr(check_adapter, "list_dump", None)
     check_method = getattr(check_adapter, "check", None)
@@ -453,6 +533,12 @@ def produce_restore_receipt(
         raise RestoreError("RESTORE_INTEGRITY_CHECK_FAILED")
     if result.read_query_check != "PASS":
         raise RestoreError("RESTORE_READ_QUERY_CHECK_FAILED")
+    if result.document_count < min_docs or result.chunk_count < min_chunks_value:
+        raise RestoreError("RESTORE_STORE_EMPTY")
+    if not result.activation_present:
+        raise RestoreError("RESTORE_ACTIVATION_MISSING")
+    if result.active_build_id != build_id:
+        raise RestoreError("RESTORE_ACTIVE_BUILD_MISMATCH")
     store_checks, document_count, chunk_count = _build_store_checks(
         stores=stores,
         realms=realms,
@@ -474,15 +560,23 @@ def produce_restore_receipt(
         "integrity_check_result": result.integrity_check,
         "read_query_check_result": result.read_query_check,
         "owner": owner_value,
-        "signature_ref": signature_ref,
+        "signature_ref": None,
         "store_checks": [check.to_dict() for check in store_checks],
     }
+    token = compute_receipt_signature(payload, signing_key=signing)
+    payload["signature_ref"] = (
+        f"{signature_label}|{token}" if signature_label is not None else token
+    )
     if tuple(payload) != _RECEIPT_FIELDS:
         raise RestoreError("RECEIPT_FIELDS_INVALID")
     try:
         receipt = parse_restore_receipt(payload)
     except (TypeError, ValueError) as exc:
         raise RestoreError("RECEIPT_SCHEMA_INVALID") from exc
+    if not verify_receipt_signature(
+        receipt.to_dict(), receipt.signature_ref, signing_key=signing
+    ):
+        raise RestoreError("RECEIPT_SIGNATURE_INVALID")
     path: Path | None = None
     if write:
         path = _write_receipt_atomic(
@@ -514,16 +608,26 @@ def renew_restore_receipt(
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
     now: str | datetime | None = None,
     new_receipt_id: str | None = None,
+    min_documents: int = 1,
+    min_chunks: int = 1,
+    signing_key: bytes | None = None,
+    key_file: str | Path | None = None,
     write: bool = True,
 ) -> ProducedReceipt:
     """Re-verify and renew an existing receipt without modifying the original."""
 
+    signing = _resolve_signing_key(signing_key, key_file)
+    validator = RestoreReceiptValidator(
+        restore_receipts_dir=receipts_dir, signing_key=signing
+    )
     try:
-        existing = load_restore_receipt(
-            receipt_path, restore_receipts_dir=receipts_dir
-        )
+        existing = validator.load(receipt_path)
     except (CoreError, OSError, ValueError, TypeError) as exc:
         raise RestoreError("RECEIPT_INVALID") from exc
+    if not verify_receipt_signature(
+        existing.to_dict(), existing.signature_ref, signing_key=signing
+    ):
+        raise RestoreError("RECEIPT_SIGNATURE_INVALID")
     per_store_counts: dict[str, dict[str, int]] | None = None
     unique_stores = tuple(dict.fromkeys(c.store_id for c in existing.store_checks))
     if len(unique_stores) > 1:
@@ -551,9 +655,12 @@ def renew_restore_receipt(
         verified_at=verified_dt,
         ttl_seconds=ttl_seconds,
         receipt_id=new_receipt_id,
-        signature_ref=existing.signature_ref,
+        signature_ref=None,
         expected_dump_sha256=existing.dump_artifact_sha256,
         per_store_counts=per_store_counts,
+        min_documents=min_documents,
+        min_chunks=min_chunks,
+        signing_key=signing,
         write=write,
     )
 
@@ -566,10 +673,15 @@ def validate_receipt_document(
     required_realm_ids: Sequence[str],
     source_build_id: str,
     now: str | datetime,
+    signing_key: bytes | None = None,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Load and validate a receipt against prune-gate coverage and freshness."""
 
-    validator = RestoreReceiptValidator(restore_receipts_dir=receipts_dir)
+    signing = _resolve_signing_key(signing_key, key_file)
+    validator = RestoreReceiptValidator(
+        restore_receipts_dir=receipts_dir, signing_key=signing
+    )
     try:
         receipt = validator.load(receipt_path)
     except CoreError as exc:
@@ -602,6 +714,8 @@ class RestoreDrillResult:
     production_touched: bool
     status: str
     reasons: tuple[str, ...]
+    production_data_mutated: bool = False
+    shared_cluster_target: bool = True
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -617,6 +731,13 @@ class RestoreDrillResult:
             "chunk_count": self.chunk_count,
             "cleaned_up": self.cleaned_up,
             "production_touched": self.production_touched,
+            "production_data_mutated": self.production_data_mutated,
+            "shared_cluster_target": self.shared_cluster_target,
+            "production_touched_semantics": (
+                "False means the production database itself was never targeted or "
+                "modified; the temporary drill database is created and dropped in "
+                "the same PostgreSQL cluster (shared_cluster_target=true)."
+            ),
             "status": self.status,
             "reasons": list(self.reasons),
         }
@@ -633,12 +754,15 @@ def run_restore_drill(
     dropdb: str = "dropdb",
     psql: str = "psql",
     text_search_config: str = "english",
+    reserved_databases: Sequence[str] = (),
     runner: CommandRunner = _default_runner,
 ) -> RestoreDrillResult:
     """Restore into a temporary database, run checks, and always drop it."""
 
     try:
-        production = validate_database_name(production_database)
+        production = validate_database_name(
+            production_database, reserved_databases=reserved_databases
+        )
     except BackupError as exc:
         raise RestoreError(exc.reason) from exc
     drill_id = uuid.uuid4().hex[:12]
@@ -734,6 +858,8 @@ def run_restore_drill(
         chunk_count=result.chunk_count,
         cleaned_up=cleaned_up,
         production_touched=False,
+        production_data_mutated=False,
+        shared_cluster_target=True,
         status=status,
         reasons=tuple(dict.fromkeys(reasons)),
     )

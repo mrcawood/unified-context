@@ -23,8 +23,11 @@
     "kind": {"const": "policy-pack", "type": "string"},
     "policy_id": {"pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "type": "string"},
     "version": {"minLength": 1, "type": "string"},
-    "description": {"type": "string"},
-    "sensitivity": {"type": "string"},
+    "description": {"minLength": 1, "maxLength": 512, "type": "string"},
+    "sensitivity": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+      "type": "string"
+    },
     "lexical": {
       "additionalProperties": false,
       "type": "object",
@@ -115,14 +118,15 @@
         "properties": {
           "match": {
             "additionalProperties": false,
+            "minProperties": 1,
             "type": "object",
             "properties": {
-              "source_kind": {"type": "string"},
-              "source_instance": {"type": "string"},
-              "display_path_prefix": {"type": "string"},
-              "native_id_prefix": {"type": "string"},
-              "uri_prefix": {"type": "string"},
-              "status": {"type": "string"}
+              "source_kind": {"minLength": 1, "type": "string"},
+              "source_instance": {"minLength": 1, "type": "string"},
+              "display_path_prefix": {"minLength": 1, "type": "string"},
+              "native_id_prefix": {"minLength": 1, "type": "string"},
+              "uri_prefix": {"minLength": 1, "type": "string"},
+              "status": {"minLength": 1, "type": "string"}
             }
           },
           "tier_id": {"pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "type": "string"}
@@ -142,8 +146,21 @@
         "truncation_marker": {"minLength": 1, "type": "string"}
       }
     },
-    "collection_keys": {"type": "object"},
-    "retrieval_keys": {"items": {"type": "string"}, "type": "array"},
-    "connector_options": {"type": "object"}
+    "collection_keys": {
+      "additionalProperties": {"items": {"minLength": 1, "type": "string"}, "type": "array"},
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"},
+      "type": "object"
+    },
+    "retrieval_keys": {"items": {"minLength": 1, "type": "string"}, "type": "array"},
+    "connector_options": {
+      "propertyNames": {"pattern": "^[a-z][a-z0-9._-]{0,63}$"},
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": ["boolean", "integer", "number", "string"]
+        },
+        "type": "object"
+      },
+      "type": "object"
+    }
   }
 }

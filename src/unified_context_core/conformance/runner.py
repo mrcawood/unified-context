@@ -3593,7 +3593,6 @@ def _wp07_restore_gate_probe() -> bool:
             return False
         receipts.mkdir(mode=0o700)
         os.chmod(receipts, 0o700)
-        receipt = receipts / "receipt.json"
         payload = {
             "receipt_id": "receipt-synthetic",
             "covered_store_ids": ["context-index"],
@@ -3621,6 +3620,10 @@ def _wp07_restore_gate_probe() -> bool:
                 }
             ],
         }
+        from ..storage.receipts import compute_receipt_signature
+
+        payload["signature_ref"] = compute_receipt_signature(payload)
+        receipt = receipts / "receipt-synthetic.json"
         receipt.write_text(json.dumps(payload, sort_keys=True) + "\n")
         os.chmod(receipt, 0o600)
         ready = evaluate_prune_gate(

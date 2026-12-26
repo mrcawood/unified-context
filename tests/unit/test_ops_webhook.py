@@ -303,3 +303,67 @@ def test_webhook_config_rejects_wildcard_and_loads_env(
     assert config.bind_host == "127.0.0.1"
     assert config.branch == "main"
     assert "@main.service" in config.indexer_unit
+    # Explicit LAN bind is accepted (documented authenticated ingress path);
+    # hostnames/wildcards are refused.
+    lan = WebhookConfig(secret=SECRET, repo_path=repo, bind_host="198.51.100.10")
+    assert lan.bind_host == "198.51.100.10"
+    with pytest.raises(ValueError):
+        WebhookConfig(secret=SECRET, repo_path=repo, bind_host="localhost")
+    with pytest.raises(ValueError):
+        WebhookConfig(secret=SECRET, repo_path=repo, read_timeout_seconds=0)
+
+
+def test_cli_webhook_config_honors_env_and_flags_override(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+    from unified_context_core.ops.webhook import config_from_args_and_env
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    secret_file = tmp_path / "secret"
+    secret_file.write_bytes(b"secret")
+    secret_file.chmod(0o600)
+    monkeypatch.setenv("UC_WEBHOOK_SECRET_FILE", str(secret_file))
+    monkeypatch.setenv("UC_WEBHOOK_REPO", str(repo))
+    monkeypatch.setenv("UC_WEBHOOK_BIND", "198.51.100.10")
+    monkeypatch.setenv("UC_WEBHOOK_PORT", "8799")
+    monkeypatch.setenv("UC_WEBHOOK_BRANCH", "main")
+    args = SimpleNamespace(
+        secret_file=None,
+        repo=None,
+        branch=None,
+        remote=None,
+        allowed_repo=None,
+        bind=None,
+        port=None,
+        indexer_unit=None,
+    )
+    config = config_from_args_and_env(args)
+    assert config.bind_host == "198.51.100.10"
+    assert config.bind_port == 8799
+    args.bind = "127.0.0.1"
+    assert config_from_args_and_env(args).bind_host == "127.0.0.1"
+
+
+def test_content_length_validation_and_timeout() -> None:
+    from unified_context_core.ops.webhook import parse_content_length
+
+    assert parse_content_length({"Content-Length": "10"}, max_body_bytes=100) == (10, None)
+    assert parse_content_length({}, max_body_bytes=100) == (None, "CONTENT_LENGTH_MISSING")
+    assert parse_content_length({"Content-Length": "-1"}, max_body_bytes=100) == (
+        None,
+        "CONTENT_LENGTH_INVALID",
+    )
+    assert parse_content_length({"Content-Length": "abc"}, max_body_bytes=100) == (
+        None,
+        "CONTENT_LENGTH_INVALID",
+    )
+    assert parse_content_length({"Content-Length": "0"}, max_body_bytes=100) == (
+        None,
+        "CONTENT_LENGTH_INVALID",
+    )
+    assert parse_content_length({"Content-Length": "101"}, max_body_bytes=100) == (
+        None,
+        "BODY_TOO_LARGE",
+    )

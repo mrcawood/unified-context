@@ -93,13 +93,21 @@ def test_dry_run_review_is_content_safe_and_gated(repo_root: Path) -> None:
     )
     assert report["operator_review"] == PENDING_OPERATOR_REVIEW
     assert report["enable_allowed"] is False
+    assert report["configured_enabled"] is False
+    assert report["plan_enabled"] is True
     assert report["enforced"] is False
     assert report["dry_run"] is True
+    assert report["operator_gate_required"] is True
     assert report["content_safe"] is True
-    assert report["plan"]["enabled"] is True
+    assert "enabled" not in report
+    assert report["plan"]["configured_enabled"] is False
+    assert report["plan"]["plan_enabled"] is True
+    assert report["plan"]["operator_gate_required"] is True
     assert report["plan"]["excluded_records"] == 1
+    assert report["plan"]["class_counts"]["content_class"]["content.bulk"] == 1
     rendered = json.dumps(report, sort_keys=True)
-    assert "newsletter" not in rendered or "reason.bulk_marketing" in rendered
+    assert "authored_chars" not in rendered
+    assert "input_record" not in rendered
     assert "record" not in report["plan"]
     reviewed = run_reduction_dry_run(
         _gmail(repo_root), records, operator_review=REVIEWED
@@ -150,3 +158,39 @@ def test_invalid_reduction_pack_fails_closed(repo_root: Path, tmp_path: Path) ->
     metadata = rule_pack_metadata(_gmail(repo_root))
     assert metadata["rule_count"] == 4
     assert len(metadata["fingerprint"]) == 64
+
+
+def test_record_reduction_review_persists_content_safe_decision(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from unified_context_core.ops.reduction_review import record_reduction_review
+
+    records = [
+        {"source_kind": "gmail", "authored_chars": 10, "content_class": "newsletter"}
+    ]
+    report = run_reduction_dry_run(_gmail(repo_root), records, max_reason_samples=16)
+    output = tmp_path / "review" / "gmail-review.json"
+    artifact = record_reduction_review(
+        report,
+        output,
+        operator="synthetic-operator",
+        operator_review=REVIEWED,
+        note="synthetic dry-run review record",
+        timestamp="2026-01-02T00:00:00+00:00",
+    )
+    persisted = json.loads(output.read_text())
+    assert persisted == artifact
+    assert artifact["kind"] == "reduction-review-record"
+    assert artifact["policy_fingerprint"] == report["policy_fingerprint"]
+    assert artifact["operator_review"] == REVIEWED
+    assert artifact["counts"]["total_records"] == 1
+    assert "newsletter" not in json.dumps(artifact)
+    assert output.stat().st_mode & 0o077 == 0
+    with pytest.raises(ValueError):
+        record_reduction_review(
+            report, output, operator="", operator_review=REVIEWED
+        )
+    with pytest.raises(ValueError):
+        record_reduction_review(
+            report, output, operator="op", operator_review="NOT_REAL"
+        )

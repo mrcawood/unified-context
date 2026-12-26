@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ MAX_BODY_BYTES = 1_048_576
 DEFAULT_BRANCH = "main"
 DEFAULT_BIND = "127.0.0.1"
 DEFAULT_PORT = 8788
+DEFAULT_READ_TIMEOUT_SECONDS = 15.0
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _UNIT_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -58,6 +60,7 @@ class WebhookConfig:
     bind_port: int = DEFAULT_PORT
     indexer_unit: str = "uc-indexer" + "@" + "main.service"
     max_body_bytes: int = MAX_BODY_BYTES
+    read_timeout_seconds: float = DEFAULT_READ_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         if not isinstance(self.secret, (bytes, bytearray)) or not bytes(self.secret):
@@ -68,7 +71,15 @@ class WebhookConfig:
             raise ValueError("webhook branch is invalid")
         if not _REMOTE_RE.fullmatch(self.remote) or self.remote.startswith("-"):
             raise ValueError("webhook remote is invalid")
+        if not isinstance(self.bind_host, str) or not self.bind_host:
+            raise ValueError("webhook bind address is invalid")
         if self.bind_host in {"0.0.0.0", "::", "*"}:
+            raise ValueError("webhook receiver refuses wildcard bind")
+        try:
+            address = ipaddress.ip_address(self.bind_host)
+        except ValueError as exc:
+            raise ValueError("webhook bind must be an explicit IP address") from exc
+        if address.is_unspecified:
             raise ValueError("webhook receiver refuses wildcard bind")
         if (
             isinstance(self.bind_port, bool)
@@ -80,6 +91,12 @@ class WebhookConfig:
             raise ValueError("indexer unit name is invalid")
         if not 1 <= self.max_body_bytes <= MAX_BODY_BYTES:
             raise ValueError("webhook body limit is invalid")
+        if (
+            isinstance(self.read_timeout_seconds, bool)
+            or not isinstance(self.read_timeout_seconds, (int, float))
+            or not 0.1 <= float(self.read_timeout_seconds) <= 120.0
+        ):
+            raise ValueError("webhook read timeout is invalid")
 
 
 def load_secret_file(path: str | Path) -> bytes:
@@ -391,35 +408,91 @@ def handle_request(
     )
 
 
-def config_from_env(environ: Mapping[str, str] | None = None) -> WebhookConfig:
-    env = dict(os.environ if environ is None else environ)
-    secret_file = env.get("UC_WEBHOOK_SECRET_FILE")
-    repo_path = env.get("UC_WEBHOOK_REPO")
+def _build_webhook_config(env: Mapping[str, str], overrides: Mapping[str, object] | None = None) -> WebhookConfig:
+    values = dict(overrides or {})
+    secret_file = values.get("secret_file") or env.get("UC_WEBHOOK_SECRET_FILE")
+    repo_path = values.get("repo") or env.get("UC_WEBHOOK_REPO")
     if not secret_file or not repo_path:
         raise WebhookError("CONFIG_MISSING")
-    port_value = env.get("UC_WEBHOOK_PORT", str(DEFAULT_PORT))
+    port_value = values.get("port")
+    if port_value is None:
+        port_value = env.get("UC_WEBHOOK_PORT", str(DEFAULT_PORT))
     try:
+        if isinstance(port_value, bool):
+            raise ValueError
         port = int(port_value)
+    except (TypeError, ValueError) as exc:
+        raise WebhookError("CONFIG_INVALID") from exc
+    branch = values.get("branch") or env.get("UC_WEBHOOK_BRANCH", DEFAULT_BRANCH)
+    remote = values.get("remote") or env.get("UC_WEBHOOK_REMOTE", "origin")
+    unit = values.get("indexer_unit") or env.get(
+        "UC_INDEXER_UNIT", f"uc-indexer@{str(branch).replace('/', '-')}.service"
+    )
+    allowed_repo = values.get("allowed_repo")
+    if allowed_repo is None:
+        allowed_repo = env.get("UC_WEBHOOK_ALLOWED_REPO") or None
+    bind_host = values.get("bind") or env.get("UC_WEBHOOK_BIND", DEFAULT_BIND)
+    timeout_raw = env.get("UC_WEBHOOK_READ_TIMEOUT", str(DEFAULT_READ_TIMEOUT_SECONDS))
+    try:
+        timeout = float(timeout_raw)
     except ValueError as exc:
         raise WebhookError("CONFIG_INVALID") from exc
-    branch = env.get("UC_WEBHOOK_BRANCH", DEFAULT_BRANCH)
-    remote = env.get("UC_WEBHOOK_REMOTE", "origin")
-    unit = env.get(
-        "UC_INDEXER_UNIT", f"uc-indexer@{branch.replace('/', '-')}.service"
-    )
     try:
         return WebhookConfig(
-            secret=load_secret_file(secret_file),
-            repo_path=Path(repo_path),
-            branch=branch,
-            remote=remote,
-            allowed_repo=env.get("UC_WEBHOOK_ALLOWED_REPO") or None,
-            bind_host=env.get("UC_WEBHOOK_BIND", DEFAULT_BIND),
+            secret=load_secret_file(str(secret_file)),
+            repo_path=Path(str(repo_path)),
+            branch=str(branch),
+            remote=str(remote),
+            allowed_repo=str(allowed_repo) if allowed_repo else None,
+            bind_host=str(bind_host),
             bind_port=port,
-            indexer_unit=unit,
+            indexer_unit=str(unit),
+            read_timeout_seconds=timeout,
         )
     except ValueError as exc:
         raise WebhookError("CONFIG_INVALID") from exc
+
+
+def config_from_env(environ: Mapping[str, str] | None = None) -> WebhookConfig:
+    env = dict(os.environ if environ is None else environ)
+    return _build_webhook_config(env)
+
+
+def config_from_args_and_env(
+    args: object, environ: Mapping[str, str] | None = None
+) -> WebhookConfig:
+    """Build config from explicit CLI flags, then UC_WEBHOOK_* environment.
+
+    Flags override environment values so the systemd unit can run with no
+    arguments and honor the documented UC_WEBHOOK_* environment file.
+    """
+
+    env = dict(os.environ if environ is None else environ)
+    overrides: dict[str, object] = {}
+    for attr in ("secret_file", "repo", "branch", "remote", "allowed_repo", "bind", "port", "indexer_unit"):
+        value = getattr(args, attr, None)
+        if value is not None:
+            overrides[attr] = value
+    return _build_webhook_config(env, overrides)
+
+
+def parse_content_length(
+    headers: Mapping[str, str], *, max_body_bytes: int
+) -> tuple[int | None, str | None]:
+    """Validate Content-Length; return ``(length, None)`` or ``(None, reason)``."""
+
+    raw = _header(headers, "Content-Length")
+    if raw is None:
+        return None, "CONTENT_LENGTH_MISSING"
+    text = raw.strip()
+    if not text or not text.isdigit() or len(text) > 12:
+        return None, "CONTENT_LENGTH_INVALID"
+    length = int(text)
+    if length <= 0:
+        return None, "CONTENT_LENGTH_INVALID"
+    if length > max_body_bytes:
+        return None, "BODY_TOO_LARGE"
+    return length, None
 
 
 def serve(
@@ -432,15 +505,41 @@ def serve(
 
     class _Handler(BaseHTTPRequestHandler):
         server_version = "uc-webhook/1"
+        timeout = float(config.read_timeout_seconds)
+
+        def _reject(self, status: int, reason: str) -> None:
+            payload = json.dumps({"status": "rejected", "reason": reason}, sort_keys=True).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
         def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0") or "0")
-            if length > config.max_body_bytes:
-                self.send_response(413)
-                self.end_headers()
-                return
-            body = self.rfile.read(length)
             headers = {key: value for key, value in self.headers.items()}
+            length, error = parse_content_length(
+                headers, max_body_bytes=config.max_body_bytes
+            )
+            if error is not None:
+                status = (
+                    413
+                    if error == "BODY_TOO_LARGE"
+                    else 411
+                    if error == "CONTENT_LENGTH_MISSING"
+                    else 400
+                )
+                self._reject(status, error)
+                return
+            assert length is not None
+            try:
+                self.connection.settimeout(float(config.read_timeout_seconds))
+                body = self.rfile.read(length)
+            except (TimeoutError, OSError):
+                self._reject(408, "BODY_READ_TIMEOUT")
+                return
+            if len(body) != length:
+                self._reject(400, "BODY_INCOMPLETE")
+                return
             response = handle_request(
                 "POST", headers, body, config, pull=pull, trigger=trigger
             )
@@ -455,6 +554,7 @@ def serve(
             sys.stderr.write("uc-webhook request handled\n")
 
     server = ThreadingHTTPServer((config.bind_host, config.bind_port), _Handler)
+    server.daemon_threads = True
     try:
         server.serve_forever()
     finally:
@@ -472,9 +572,11 @@ __all__ = [
     "WebhookError",
     "WebhookResponse",
     "config_from_env",
+    "config_from_args_and_env",
     "evaluate_push",
     "ff_only_pull",
     "handle_request",
+    "parse_content_length",
     "load_secret_file",
     "serve",
     "trigger_indexer",

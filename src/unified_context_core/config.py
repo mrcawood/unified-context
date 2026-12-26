@@ -80,6 +80,8 @@ _TOP_LEVEL_FIELDS = frozenset(
         "runtime",
         "reduction",
         "restore_receipts_dir",
+        "restore_receipt_selection",
+        "restore_receipt_key_file",
     }
 )
 _INDEX_FIELDS = frozenset(
@@ -114,6 +116,7 @@ _POLICY_FIELDS = frozenset(
         "builtin",
         "fail_closed",
         "authority_profile",
+        "authority_enabled",
         "reduction_profile",
         "retrieval_legs",
     }
@@ -484,6 +487,10 @@ def _parse_policy(
         builtin=data.get("builtin", "generic-v1"),
         fail_closed=data.get("fail_closed", True),
         authority_profile=data.get("authority_profile"),
+        authority_enabled=_boolean(
+            data.get("authority_enabled", False),
+            f"{field_name}.authority_enabled",
+        ),
         reduction_profile=data.get("reduction_profile"),
         retrieval_legs=legs,
     )
@@ -1024,6 +1031,41 @@ def load_config(
                 restore_receipts_dir, source_roots=roots
             )
 
+    restore_receipt_selection = _string(
+        root.get("restore_receipt_selection", "explicit"),
+        "restore_receipt_selection",
+    )
+    if restore_receipt_selection not in {"explicit", "latest_valid"}:
+        _fail(
+            "restore_receipt_selection must be explicit or latest_valid",
+            field_name="restore_receipt_selection",
+            reason="CONFIG_VALUE",
+        )
+    restore_receipt_key_file = None
+    if root.get("restore_receipt_key_file") is not None:
+        restore_receipt_key_file = _resolve_input_path(
+            root["restore_receipt_key_file"],
+            resolved.parent,
+            "restore_receipt_key_file",
+        )
+        _secure_regular_file(
+            restore_receipt_key_file,
+            field_name="restore_receipt_key_file",
+            max_bytes=4096,
+        )
+        if os.name == "posix" and restore_receipt_key_file.stat().st_mode & 0o077:
+            _fail(
+                "restore_receipt_key_file permissions must be 0600/0400",
+                field_name="restore_receipt_key_file",
+                reason="RESTORE_RECEIPT_KEY_UNSAFE",
+            )
+        if restore_receipts_dir is None:
+            _fail(
+                "restore_receipt_key_file requires restore_receipts_dir",
+                field_name="restore_receipt_key_file",
+                reason="CONFIG_VALUE",
+            )
+
     config = CoreConfig(
         config_version=config_version,
         silo=silo,
@@ -1036,6 +1078,8 @@ def load_config(
         runtime=runtime,
         reduction=reduction,
         restore_receipts_dir=restore_receipts_dir,
+        restore_receipt_selection=restore_receipt_selection,
+        restore_receipt_key_file=restore_receipt_key_file,
     )
 
     registry = backend_registry or load_backend_registry(registry_spec)
@@ -1221,6 +1265,7 @@ def config_json_schema() -> dict[str, Any]:
             "builtin": {"anyOf": [token_schema, {"type": "null"}]},
             "fail_closed": {"type": "boolean"},
             "authority_profile": {"anyOf": [token_schema, {"type": "null"}]},
+            "authority_enabled": {"type": "boolean"},
             "reduction_profile": {"anyOf": [token_schema, {"type": "null"}]},
             "retrieval_legs": retrieval_legs,
         },
@@ -1410,6 +1455,13 @@ def config_json_schema() -> dict[str, Any]:
             "runtime": runtime,
             "reduction": reduction,
             "restore_receipts_dir": {
+                "anyOf": [path_schema, {"type": "null"}]
+            },
+            "restore_receipt_selection": {
+                "type": "string",
+                "enum": ["explicit", "latest_valid"],
+            },
+            "restore_receipt_key_file": {
                 "anyOf": [path_schema, {"type": "null"}]
             },
         },

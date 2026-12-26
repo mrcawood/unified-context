@@ -218,12 +218,19 @@ dump/restore, and dry-run review are operator-gated.
 ### Units and timers (`examples/homelab/systemd/`)
 
 - `uc-webhook.service` — HMAC-SHA256 webhook receiver, main-branch filter, and
-  ff-only pull; loopback bind `127.0.0.1:8788`; starts `uc-indexer@<branch>`.
+  ff-only pull; `[Install] WantedBy=default.target` so it is enabled and
+  reboot-persistent; reads its configuration from `UC_WEBHOOK_*` in
+  `uc-ops.env`; starts `uc-indexer@<branch>`.
 - `uc-indexer@.service` — systemd user template; runs one `ops index-cycle`
   with `%i` as the trigger label. Generation build is side-by-side; activation
-  remains gated by validation and the restore-receipt prune gate.
+  remains gated by validation and the restore-receipt prune gate. With
+  `restore_receipt_selection: "latest_valid"` in config (the homelab config),
+  the cycle selects the newest valid receipt for its build from
+  `restore_receipts_dir`; no receipt argument is needed in the unit.
 - `uc-index-metrics.service` + `uc-index-metrics.timer` — every five minutes,
-  exports Prometheus text from the content-free metrics state file.
+  runs `ops metrics-record` (deriving health/lag/source generation from the
+  configured index and probing MCP) then `ops metrics-export` to write
+  Prometheus text from the content-free metrics state file.
 - `uc-reconcile.service` + `uc-reconcile.timer` — nightly reconcile cycle at
   03:15 with `Persistent=true`.
 
@@ -231,13 +238,14 @@ Operator apply (on the index host, in a shell with the repo and
 `unified-context-core` on `PATH`):
 
 ```bash
-mkdir -p "$HOME/.config/systemd/user"
+mkdir -p "$HOME/.config/systemd/user" "$HOME/.config/unified-context"
 cp examples/homelab/systemd/uc-*.service examples/homelab/systemd/uc-*.timer \
   "$HOME/.config/systemd/user/"
 chmod 600 "$HOME/.config/unified-context/uc-webhook.secret"
+# uc-ops.env holds UC_WEBHOOK_* configuration (see below), never the secret.
 systemctl --user daemon-reload
 systemctl --user enable --now uc-index-metrics.timer uc-reconcile.timer
-systemctl --user start uc-webhook.service
+systemctl --user enable --now uc-webhook.service
 ```
 
 `uc-webhook.secret` holds the HMAC secret; `uc-ops.env` may hold non-secret
@@ -247,6 +255,7 @@ Operator rollback:
 
 ```bash
 systemctl --user disable --now uc-index-metrics.timer uc-reconcile.timer
+systemctl --user disable --now uc-webhook.service
 systemctl --user stop uc-webhook.service "uc-indexer@main" || true
 rm -f "$HOME/.config/systemd/user/uc-webhook.service" \
       "$HOME/.config/systemd/user/uc-indexer@.service" \
@@ -261,58 +270,101 @@ Rollback keeps the incumbent system and the active index generation intact;
 no live data is deleted.
 
 Webhook configuration uses `UC_WEBHOOK_SECRET_FILE`,
-`UC_WEBHOOK_REPO` (or `--repo/--secret-file`), optional `UC_WEBHOOK_BRANCH`
-(default `main`), `UC_WEBHOOK_REMOTE` (default `origin`),
-`UC_WEBHOOK_ALLOWED_REPO`, `UC_WEBHOOK_BIND` (default `127.0.0.1`), and
-`UC_WEBHOOK_PORT` (default `8788`). Signature verification happens before
-JSON parsing; dirty worktrees, detached HEAD, wrong branches, and
-non-fast-forward updates are refused; no force/reset/rebase command is used.
+`UC_WEBHOOK_REPO`, optional `UC_WEBHOOK_BRANCH` (default `main`),
+`UC_WEBHOOK_REMOTE` (default `origin`), `UC_WEBHOOK_ALLOWED_REPO`,
+`UC_WEBHOOK_BIND` (default `127.0.0.1`), `UC_WEBHOOK_PORT` (default `8788`),
+and `UC_WEBHOOK_READ_TIMEOUT` (default `15` seconds). The unit runs
+`ops webhook` with no flags, so the documented environment file is honored;
+CLI flags override the environment when supplied. Signature verification
+happens before JSON parsing; dirty worktrees, detached HEAD, wrong branches,
+and non-fast-forward updates are refused; no force/reset/rebase command is
+used.
 
-### Dedicated dump, REDACTED staging, and tag
+**Forgejo → receiver ingress.** Forgejo runs on REDACTED while the index host
+is REDACTED. Two supported paths:
 
-The dump source is the dedicated `unified_context` database (legacy `rag*`
-database names are refused). Passwords come from PostgreSQL environment or
-`PGPASSFILE`, never argv. The homelab REDACTED restic tag is `uc-postgres-REDACTED`
-(recorded in `examples/homelab/ops/ops-config.json` and passed by the wrapper);
-the portable core default tag is `unified-context`.
+1. *Authenticated LAN bind (incumbent pattern):* set
+   `UC_WEBHOOK_BIND` to the index host's LAN IP (for example
+   `198.51.100.10`) and point the Forgejo webhook URL at
+   `http://<index-host>:<port>/`. The receiver accepts explicit non-wildcard
+   IP binds only; every payload is HMAC-SHA256 authenticated with the shared
+   secret before JSON parsing, so a non-LAN-access-controlled network
+   segment should firewall the port to the Forgejo host only. Wildcard binds
+   are refused.
+2. *Loopback + SSH tunnel:* keep `UC_WEBHOOK_BIND=127.0.0.1` and forward
+   REDACTED loopback port to the index host loopback (for example
+   `ssh -N -R 127.0.0.1:8788:127.0.0.1:8788 <index-host>` run by an
+   operator-managed unit). Forgejo then posts to `http://127.0.0.1:8788`
+   on REDACTED and traffic is protected by the SSH channel plus HMAC.
+
+Choose one path explicitly; the default loopback bind is not reachable from
+REDACTED without the tunnel.
+
+### Dedicated dump, staging, and restic tag
+
+The dump source is the dedicated `unified_context` database. Core reserves
+only generic PostgreSQL system databases (`postgres`, `template0`,
+`template1`); deployment configuration supplies application/legacy names
+(homelab `ops-config.json` records `reserved_database_names` and the wrapper
+passes them via `--reserved-database`). Passwords come from PostgreSQL
+environment or `PGPASSFILE`, never argv. The homelab restic tag is
+`uc-postgres-REDACTED` (recorded in `examples/homelab/ops/ops-config.json` and
+passed by the wrapper); the portable core default tag is `unified-context`.
 
 ```bash
 unified-context-core ops dump \
-  --output "$UC_DUMP_OUTPUT" --manifest "$UC_DUMP_MANIFEST" --json
+  --output "$UC_DUMP_OUTPUT" --manifest "$UC_DUMP_MANIFEST" --json \
+  --reserved-database rag --reserved-database rag_homelab \
+  --reserved-database rag_personal --reserved-database postgres
 # Output manifest records the real artifact sha256, byte size, TOC table count,
 # and the required core tables verified with pg_restore --list.
 
+# Supported flow: portable direct-restic wrapper (stages into a private dir
+# and runs restic backup with --tag). Existing staging dirs are not chmodded.
 unified-context-core ops stage-dump \
   --dump "$UC_DUMP_OUTPUT" --staging-dir "$UC_STAGING_DIR" \
   --tag uc-postgres-REDACTED --json
 ```
 
-The REDACTED operator flow stays: dump on the Postgres host (REDACTED), stage the
-dump plus sidecar manifest through the existing REDACTED staging path, then run
-the REDACTED restic backup with `--tag uc-postgres-REDACTED` and update/verify the
-snapshot tag with `restic tag --add uc-postgres-REDACTED <snapshot>`. The
-wrapper scripts `examples/homelab/scripts/uc-dump.sh` and
-`examples/homelab/scripts/uc-stage-dump.sh` provide the same commands using
-environment variables. REDACTED remains a restic scope/tag update on the REDACTED
-side; no live restic snapshot is created in this repository.
+For the incumbent REDACTED REDACTED split, run the same command with
+`--stage-only` (the wrapper honors `UC_STAGE_ONLY=1`) to copy the dump plus
+sidecar manifest into the staging path without invoking restic; the existing
+REDACTED staging/sync script then runs the restic backup. In both flows the
+snapshot tag can be updated explicitly with:
+
+```bash
+unified-context-core ops tag-snapshot --snapshot-id <snapshot> \
+  --add uc-postgres-REDACTED --remove <old-tag> --json
+# or wrappers: uc-dump.sh, uc-stage-dump.sh, uc-tag-snapshot.sh
+```
+
+No live restic snapshot is created in this repository; the portable direct
+flow and the REDACTED staging/sync flow are both documented and tested with
+command doubles only.
 
 ### Restore drill
 
 `ops restore-drill` restores a dump into a freshly named
 `unified_context_drill_<id>` temporary database, runs `pg_restore --list`,
-counts/integrity SQL, and a read-query SQL check using the policy
-`text_search_config`, then always drops the temporary database in a `finally`
-block. Production database names and non-drill targets are refused before any
-command runs.
+counts/integrity SQL (including `uc_activation.active_build_id`), and a
+read-query SQL check using the policy `text_search_config`, then always drops
+the temporary database in a `finally` block. Production database names and
+non-drill targets are refused before any command runs. `production_touched`
+is `false` because the production database itself is never targeted or
+modified; the temporary drill database is created and dropped in the same
+PostgreSQL cluster (`shared_cluster_target: true`, documented in
+`production_touched_semantics`).
 
 ```bash
 unified-context-core ops restore-drill --dump "$UC_DUMP_OUTPUT" \
   --production-database unified_context --json
 ```
 
-A live dump/restore drill requires an operator-approved Postgres target and is
-blocked/unrun in this repository; tests use synthetic dumps and command
-doubles only.
+The drill drops its temporary database, so a receipt must be produced
+against a persistent restore target (for example a separately restored
+target database) rather than the dropped drill target. A live dump/restore
+drill requires an operator-approved Postgres target and is blocked/unrun in
+this repository; tests use synthetic dumps and command doubles only.
 
 ### Restore-receipt producer and validator
 
@@ -320,8 +372,25 @@ The producer writes every field required by
 `contracts/restore-receipt.schema.json` from the real dump bytes
 (`dump_artifact_sha256`), `pg_restore --list`, integrity/read-query checks,
 and restored counts. It fails closed without emitting a receipt when any check
-fails, the TOC lacks table data, the expected dump hash mismatches, or the
-receipt cannot be parsed by the core validator.
+fails, the restored store is empty (document/chunk counts below the
+configurable `--min-documents`/`--min-chunks`, default 1 each), the read-query
+returns zero hits, the restored `uc_activation` row is missing or its
+`active_build_id` does not equal the claimed `source_build_id`, the TOC lacks
+table data, the expected dump hash mismatches, or the receipt cannot be
+parsed by the core validator. The `signature_ref` field carries the receipt
+authentication token bound to every canonical field:
+`hmac-sha256:<hex>` when an operator key file is configured
+(`--key-file` / config `restore_receipt_key_file`), otherwise a deterministic
+`sha256:<hex>` canonical digest. Receipts are stored in the configured
+private `restore_receipts_dir` (mode `0700`, files `0600`); `receipt_id` must
+equal the filename stem and duplicate ids anywhere in the directory are
+rejected. Trust model: with an operator key, HMAC defeats coherent field
+tampering even by someone who can write to the directory; without a key the
+digest + private 0700 directory trust model detects field tampering and
+filename swaps but assumes the directory is operator-private. Unknown,
+renamed, duplicate, expired, wrong-build, uncovered, or tampered receipts are
+blocked; replay across builds/expiry is rejected. `--per-store-counts FILE`
+supports multi-store receipts from the CLI.
 
 ```bash
 unified-context-core ops restore-receipt produce \
@@ -346,13 +415,28 @@ unified-context-core ops restore-receipt renew \
   --new-receipt-id "$UC_NEW_RECEIPT_ID" --now "$UC_NOW" --json
 ```
 
-Renewal re-runs the dump-list and database checks and refuses a changed dump
-hash; the original receipt file is preserved. Receipts live in the configured
-private `restore_receipts_dir` (mode `0700`, files `0600`). The canary prune
-path is `plan -> receipt -> authorize -> prune -> activate`; an invalid,
-expired, uncovered, or tampered receipt blocks removal. The repository test
+Renewal re-runs the dump-list and database checks, re-verifies the existing
+receipt signature/filename binding, and refuses a changed dump hash; the
+original receipt file is preserved. Receipts live in the configured private
+`restore_receipts_dir`. The canary prune path is
+`plan -> receipt -> authorize -> prune -> activate`; an invalid, expired,
+uncovered, or tampered receipt blocks removal. The repository test
 `tests/integration/test_ops_canary_prune.py` proves the end-to-end prune with
 a produced receipt; live production prune acceptance remains operator-gated.
+
+**Scheduled canary prune procedure.** Set
+`restore_receipt_selection: "latest_valid"` in config (homelab config) and
+optionally `restore_receipt_key_file` for HMAC verification. The scheduled
+`ops index-cycle` (and webhook-triggered `uc-indexer@.service`) then selects
+the newest READY receipt in `restore_receipts_dir` matching the built
+`build_id`, required store/realm coverage, and freshness; if none matches the
+gate still blocks deletion. Operator procedure: run the canary prune stage
+with `ops index-cycle --config ... --work-dir ... --trigger canary
+--authorize-first-prune --restore-receipt <receipt>` (or produce the receipt
+for the canary build into `restore_receipts_dir`), verify the canary
+generation and deletion, then let the nightly reconcile/webhook cycle select
+the same verified receipt path automatically. First prune always requires
+explicit `--authorize-first-prune`.
 Managed backup erasure without an adapter is `UNSUPPORTED/UNVERIFIED`; an
 operator waiver is required and is not a passed gate.
 
@@ -363,9 +447,15 @@ lexical profile including one `text_search_config` (`english`), identifier
 patterns, additional redaction rules, authority tiers 1-7 (tier 7 session
 demotion and working/tier-6 warnings), and presentation. The core loader is
 data-driven and portable: `unified_context_core.policy.pack.load_policy_pack`
-(or a config `policy_scopes.<scope>.path` pointing at the pack). The
-`contracts/policy-pack.schema.json` schema documents the shape; policy
-fingerprints cover the pack data.
+(or a config `policy_scopes.<scope>.path` pointing at the pack). Every pack
+is validated against `contracts/policy-pack.schema.json` (required sections
+and nested `connector_options`/`sensitivity`/`description` types) and
+additional semantic checks (regex compilation, bounds, tier invariants);
+policy fingerprints cover the pack data. Authority tiers are applied in
+production retrieval only when the policy scope sets
+`"authority_enabled": true` (enabled in `config.homelab-v1.json`), in which
+case pack weights and tier-7 session demotion affect `search` scores; without
+the flag tiers are data-only and `authority_weight` remains `1.0`.
 
 Gmail and ChatGPT incumbent YAML policies are ported as data in
 `examples/homelab/reduction/gmail-default-v1.json` and
@@ -383,8 +473,21 @@ unified-context-core ops reduction-dry-run \
 
 Review the counts, class/reason tallies, and fingerprint, then apply the text
 fragment in `examples/homelab/config.reduction-enable.txt` on the live host.
+Dry-run output uses unambiguous fields: `configured_enabled: false`,
+`plan_enabled: true` (the plan evaluated the pack as if enabled),
+`dry_run: true`, `enforced: false`, and `operator_gate_required: true`.
+A review decision can be persisted content-safely with:
+
+```bash
+unified-context-core ops reduction-review-record \
+  --report "$UC_DRY_RUN_REPORT" --output "$UC_REVIEW_ARTIFACT" \
+  --operator "$UC_OPERATOR" --operator-review REVIEWED --json
+```
+
 The committed `dry-run-review.synthetic.json` is synthetic and
-`PENDING_OPERATOR_REVIEW`; it is not a production review. Rollback is restoring
+`PENDING_OPERATOR_REVIEW`; it is not a production review. Production dry-run
+review remains explicitly operator-blocked until an operator records a review
+over the real/approved sample. Rollback is restoring
 `"enabled": false, "dry_run": true`; no generation is rewritten by a config
 rollback.
 
@@ -418,11 +521,26 @@ text form:
 
 `unified_context_core.ops.metrics.MetricsStore` records content-free labels,
 counters, latency samples (nearest-rank p95), golden scores, tier hits, MCP
-probe state, and grep fallback; `ops metrics-export --state ... --output ...`
-writes the textfile atomically for the five-minute timer. No metric contains
-queries, bodies, prompts, paths, or credentials. Live metric values are not
-invented in this repository; an operator wires the indexer/MCP telemetry into
-the state file on the live host.
+probe state, and grep fallback. Real producers write the state atomically
+(mode `0600`, directory `0700`) and derive values from actual observations:
+
+- `ops metrics-record --state ... [--config ...] [--probe-mcp]
+  [--search-latency-ms ...] [--golden-report FILE|--golden-* ...]` records
+  health-derived lag (`age_seconds`) and source generation/revision tokens,
+  per-source counts, vector degradation transitions (incremented only when
+  entering a degraded state), search observations, golden metrics, and the
+  MCP probe state.
+- `ops index-cycle ... --metrics-state ...` records health metrics after a
+  cycle; `search --metrics-state ...` records latency/failure/degradation;
+  `golden run|score --metrics-state ...` records golden recall/precision/ndcg.
+- `ops metrics-export --state ... --output ...` writes the textfile
+  atomically for the five-minute timer. If the state file is absent it emits
+  a typed empty exposition (`state_status: MISSING_DEFAULTED_EMPTY`) so the
+  timer succeeds before the first producer run; it never invents live values.
+
+No metric contains queries, bodies, prompts, paths, or credentials. The
+`uc-index-metrics.service` unit runs `metrics-record` then `metrics-export`
+on every timer tick.
 
 ### Live gates (blocked/unrun)
 

@@ -39,6 +39,7 @@ from .base import (
     validate_text_search_config,
 )
 from .generic import GenericPolicy, TOKEN_PATTERN
+from .schema_validation import load_policy_pack_schema, validate_json_schema
 
 SCHEMA_VERSION = "1.0.0"
 POLICY_PACK_KIND = "policy-pack"
@@ -400,7 +401,7 @@ def _contains_residual(value: object, rules: tuple[RedactionRule, ...]) -> bool:
     if isinstance(value, str):
         for rule in rules:
             for match in rule.compiled.finditer(value):
-                if "[REDACTED_" not in match.group(0):
+                if match.group(0) != rule.replacement:
                     return True
         return False
     if isinstance(value, Mapping):
@@ -512,11 +513,14 @@ class DataPolicyPack:
         for rule_id in extra_rules:
             if rule_id not in applied:
                 applied.append(rule_id)
+        safe = bool(base_result.safe) and not _contains_residual(
+            transformed, self.redaction_rules
+        )
         return RedactionResult(
             record=transformed,  # type: ignore[arg-type]
             replacement_count=base_result.replacement_count + extra_count,
             applied_rule_ids=tuple(applied),
-            safe=base_result.safe,
+            safe=safe,
         )
 
     def scan(
@@ -636,6 +640,15 @@ def load_policy_pack(source: str | Path | Mapping[str, object]) -> DataPolicyPac
                 reason="POLICY_PACK_INVALID",
             ) from exc
     data = _mapping(raw, "policy_pack")
+    schema_errors = validate_json_schema(
+        data, load_policy_pack_schema(), root_schema=load_policy_pack_schema()
+    )
+    if schema_errors:
+        raise _policy_error(
+            f"policy pack fails schema validation: {schema_errors[0]}",
+            "policy_pack",
+            reason="POLICY_PACK_INVALID",
+        )
     _reject_unknown(data, _PACK_FIELDS, "policy_pack")
     if data.get("schema_version") != SCHEMA_VERSION:
         raise _policy_error("unsupported policy pack schema version", "schema_version")
@@ -648,7 +661,7 @@ def load_policy_pack(source: str | Path | Mapping[str, object]) -> DataPolicyPac
 
     lexical = _mapping(data.get("lexical"), "lexical")
     _reject_unknown(lexical, _LEXICAL_FIELDS, "lexical")
-    stopwords_raw = lexical.get("stopwords", ())
+    stopwords_raw = lexical.get("stopwords")
     if not isinstance(stopwords_raw, (list, tuple)) or not all(
         isinstance(item, str) and item for item in stopwords_raw
     ):
@@ -669,12 +682,12 @@ def load_policy_pack(source: str | Path | Mapping[str, object]) -> DataPolicyPac
             policy_id=policy_id,
             version=version,
             stopwords=tuple(stopwords_raw),
-            phrase_limit=int(lexical.get("phrase_limit", 3)),
-            scorer_id=str(lexical.get("scorer_id", "portable-bm25-v1")),
-            scorer_version=str(lexical.get("scorer_version", "1.0.0")),
-            tokenizer_id=str(lexical.get("tokenizer_id", "core-lexemes-v1")),
+            phrase_limit=lexical["phrase_limit"],
+            scorer_id=lexical["scorer_id"],
+            scorer_version=lexical["scorer_version"],
+            tokenizer_id=lexical["tokenizer_id"],
             text_search_config=validate_text_search_config(
-                lexical.get("text_search_config", "english")
+                lexical["text_search_config"]
             ),
             chunker_version=chunker_version,
             chunk_min_tokens=chunk_min,
@@ -714,11 +727,11 @@ def load_policy_pack(source: str | Path | Mapping[str, object]) -> DataPolicyPac
             )
         )
 
-    redaction_raw = _mapping(data.get("redaction", {}), "redaction")
+    redaction_raw = _mapping(data.get("redaction"), "redaction")
     _reject_unknown(redaction_raw, _REDACTION_FIELDS, "redaction")
-    if redaction_raw.get("mode", "extend_generic") != "extend_generic":
+    if redaction_raw.get("mode") != "extend_generic":
         raise _policy_error("redaction mode must be extend_generic", "redaction.mode")
-    rules_raw = redaction_raw.get("rules", ())
+    rules_raw = redaction_raw.get("rules")
     if not isinstance(rules_raw, (list, tuple)):
         raise _policy_error("redaction rules must be an array", "redaction.rules")
     redaction_rules: list[RedactionRule] = []
@@ -750,7 +763,7 @@ def load_policy_pack(source: str | Path | Mapping[str, object]) -> DataPolicyPac
                 tier=payload.get("tier"),  # type: ignore[arg-type]
                 tier_id=_token(payload.get("tier_id"), f"authority_tiers[{index}].tier_id"),
                 label=_string(payload.get("label"), f"authority_tiers[{index}].label"),
-                ranking_weight=payload.get("ranking_weight", 1.0),  # type: ignore[arg-type]
+                ranking_weight=payload["ranking_weight"],  # type: ignore[arg-type]
                 warning_code=(
                     _token(payload.get("warning_code"), f"authority_tiers[{index}].warning_code")
                     if payload.get("warning_code") is not None
@@ -772,7 +785,7 @@ def load_policy_pack(source: str | Path | Mapping[str, object]) -> DataPolicyPac
                     if payload.get("epistemic_status") is not None
                     else None
                 ),
-                session=payload.get("session", False),  # type: ignore[arg-type]
+                session=payload["session"],  # type: ignore[arg-type]
             )
         )
     authority_rules_raw = data.get("authority_rules", ())

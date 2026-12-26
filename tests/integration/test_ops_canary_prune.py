@@ -22,8 +22,15 @@ TOC = """1234; 0 16384 TABLE public uc_generation postgres
 
 
 class _CanaryAdapter:
-    def __init__(self, documents: int, chunks: int) -> None:
-        self.result = RestoreCheckResult("PASS", "PASS", documents, chunks)
+    def __init__(self, documents: int, chunks: int, active_build_id: str) -> None:
+        self.result = RestoreCheckResult(
+            "PASS",
+            "PASS",
+            documents,
+            chunks,
+            active_build_id=active_build_id,
+            activation_present=True,
+        )
 
     def list_dump(self, dump_path: Path) -> str:
         return TOC
@@ -32,7 +39,7 @@ class _CanaryAdapter:
         return self.result
 
 
-def _config(tmp_path: Path) -> Path:
+def _config(tmp_path: Path, *, selection: str | None = None) -> Path:
     corpus = tmp_path / "corpus"
     (corpus / "kb").mkdir(parents=True, exist_ok=True)
     (corpus / "git").mkdir(parents=True, exist_ok=True)
@@ -56,6 +63,8 @@ def _config(tmp_path: Path) -> Path:
         "default_policy_ref": "default",
         "restore_receipts_dir": str(receipts),
     }
+    if selection is not None:
+        config["restore_receipt_selection"] = selection
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))
     return path
@@ -126,6 +135,7 @@ def test_restore_receipt_canary_prune_end_to_end(tmp_path: Path, capsys) -> None
     adapter = _CanaryAdapter(
         documents=int(build_two["document_count"]),
         chunks=1,
+        active_build_id=build_two["build_id"],
     )
     produced = produce_restore_receipt(
         dump_path=dump,
@@ -188,7 +198,11 @@ def test_restore_receipt_canary_prune_end_to_end(tmp_path: Path, capsys) -> None
         ],
     )
     assert code == 2
-    assert blocked_tampered["prune_outcome"]["status"] == "BLOCKED_COVERAGE"
+    assert blocked_tampered["prune_outcome"]["status"] == "BLOCKED_RESTORE_FAILURE"
+    assert (
+        "RESTORE_RECEIPT_SIGNATURE_INVALID"
+        in blocked_tampered["prune_outcome"]["reason_codes"]
+    )
 
     # Produced receipt lets the canary prune proceed.
     code, pruned = _run_json(
@@ -244,3 +258,87 @@ def test_restore_receipt_canary_prune_end_to_end(tmp_path: Path, capsys) -> None
     assert any("Alpha Decision" in title for title in titles)
     assert all("Beta Canary" not in title for title in titles)
     assert all("beta" not in uri for uri in uris)
+
+
+def test_configured_index_cycle_selects_latest_valid_receipt_for_deletion(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    import unified_context_core.ops.index_cycle as index_cycle_module
+
+    config = _config(tmp_path, selection="latest_valid")
+    work = tmp_path / "index"
+    code, build_one = _run_json(
+        capsys,
+        ["index", "build", "--config", str(config), "--work-dir", str(work), "--json"],
+    )
+    assert code == 0, build_one
+    code, activated_one = _run_json(
+        capsys,
+        [
+            "index",
+            "activate",
+            "--config",
+            str(config),
+            "--work-dir",
+            str(work),
+            "--build-id",
+            build_one["build_id"],
+            "--json",
+        ],
+    )
+    assert code == 0, activated_one
+    (tmp_path / "corpus" / "kb" / "beta.md").unlink()
+    code, build_two = _run_json(
+        capsys,
+        ["index", "build", "--config", str(config), "--work-dir", str(work), "--json"],
+    )
+    assert code == 0, build_two
+    assert build_two["absence_candidates"] >= 1
+    dump = tmp_path / "unified-context.dump"
+    dump.write_bytes(b"PGDMP-synthetic-configured-cycle-dump")
+    adapter = _CanaryAdapter(
+        documents=int(build_two["document_count"]),
+        chunks=1,
+        active_build_id=build_two["build_id"],
+    )
+    produced = produce_restore_receipt(
+        dump_path=dump,
+        source_build_id=build_two["build_id"],
+        restore_target="synthetic-restore-cycle",
+        owner="synthetic-owner",
+        covered_store_ids=["context-index"],
+        covered_realm_ids=["silo-a"],
+        receipts_dir=tmp_path / "receipts",
+        adapter=adapter,
+        verified_at=datetime.now(timezone.utc).replace(microsecond=0),
+        ttl_seconds=3600,
+        receipt_id="receipt-cycle-1",
+    )
+    assert produced.path is not None
+    original_invoke = index_cycle_module._invoke
+
+    def fake_invoke(argv):
+        if list(argv)[-4:-1] == ["index", "build", "--json"] or (
+            "build" in argv and "activate" not in argv
+        ):
+            return 0, build_two
+        return original_invoke(argv)
+
+    monkeypatch.setattr(index_cycle_module, "_invoke", fake_invoke)
+    report = index_cycle_module.run_index_cycle(
+        config_path=config,
+        work_dir=work,
+        activate=True,
+        authorize_first_prune=True,
+    )
+    assert report["status"] == "ACTIVATED", report
+    assert report["selected_restore_receipt"]["receipt_id"] == "receipt-cycle-1"
+    assert report["selected_restore_receipt"]["path"] == str(produced.path)
+    policy = load_profile("generic-v1").policy
+    reader = SQLiteIndexReader(work / "context_index.db", policy=policy)
+    try:
+        titles = {document.title for document in reader.all_documents()}
+    finally:
+        reader.close()
+    assert any("Alpha Decision" in title for title in titles)
+    assert all("Beta Canary" not in title for title in titles)
