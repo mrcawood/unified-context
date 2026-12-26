@@ -301,6 +301,7 @@ def test_metrics_producer_end_to_end_index_health_record_export(
     assert state.parent.stat().st_mode & 0o777 == 0o700
     state_payload = json.loads(state.read_text())
     assert state_payload["index"]["kb-main"]["documents"] == 1
+    assert state_payload["index"]["kb-main"]["chunks"] >= 1
     assert state_payload["mcp_up"] == 1
     assert state_payload["golden"]["recall"] == 0.9
     assert state_payload["search"]["authority_tier_hits_total"]["1"] == 1
@@ -348,6 +349,7 @@ def test_metrics_producer_end_to_end_index_health_record_export(
     updated = json.loads(state.read_text())
     assert len(updated["search"]["latencies_ms"]) == 2
     assert updated["search"]["latencies_ms"][-1] >= 0.0
+    assert updated["grep_fallback_total"] == 0
 
 
 def test_record_metrics_accepts_golden_report_shape() -> None:
@@ -366,3 +368,173 @@ def test_record_metrics_accepts_golden_report_shape() -> None:
     assert store.record_golden_report(report) is True
     payload = store.to_dict()
     assert payload["golden"] == {"recall": 0.75, "precision": 0.6, "ndcg": 0.8}
+
+
+def test_record_metrics_accepts_real_harness_shape_without_precision(
+    tmp_path: Path,
+) -> None:
+    """The real harness summary has recall/mrr/ndcg and no precision_at_10."""
+    from unified_context_core.ops.metrics import record_metrics
+
+    report = {
+        "summary": {
+            "comparable": {
+                "recall_at_10": 0.75,
+                "mrr": 0.7,
+                "ndcg_at_10": 0.8,
+            }
+        }
+    }
+    state = tmp_path / "metrics" / "state.json"
+    recorded = record_metrics(state_path=state, golden=report)
+    assert recorded["status"] == "RECORDED"
+    first = json.loads(state.read_text())
+    assert first["golden"] == {"recall": 0.75, "precision": None, "ndcg": 0.8}
+    # Partial golden state must load, export, and accept the next record.
+    loaded = MetricsStore.load(state)
+    assert loaded.golden_recall == 0.75
+    assert loaded.golden_precision is None
+    assert loaded.golden_ndcg == 0.8
+    exported = export_metrics(state, tmp_path / "metrics" / "metrics.prom")
+    assert exported["state_status"] == "LOADED"
+    text = (tmp_path / "metrics" / "metrics.prom").read_text()
+    assert 'uc_golden_recall{silo="unknown"} 0.75' in text
+    assert 'uc_golden_precision{silo="unknown"} 0' in text
+    # A later complete golden record replaces the partial values.
+    second_report = {
+        "summary": {
+            "comparable": {
+                "recall_at_10": 0.9,
+                "precision_at_10": 0.6,
+                "ndcg_at_10": 0.95,
+            }
+        }
+    }
+    record_metrics(state_path=state, golden=second_report)
+    second = MetricsStore.load(state)
+    assert second.golden_precision == 0.6
+    # A subsequent partial report clears the stale precision field.
+    record_metrics(state_path=state, golden=report)
+    third = json.loads(state.read_text())
+    assert third["golden"] == {"recall": 0.75, "precision": None, "ndcg": 0.8}
+
+
+def test_metrics_reject_partial_golden_invalid_values(tmp_path: Path) -> None:
+    state = tmp_path / "metrics.json"
+    store = MetricsStore(silo="silo-a")
+    store.record_golden_report(
+        {
+            "summary": {
+                "comparable": {"recall_at_10": 0.5, "ndcg_at_10": None}
+            }
+        }
+    )
+    store.save(state)
+    payload = json.loads(state.read_text())
+    payload["golden"]["recall"] = 1.5
+    with pytest.raises(ValueError):
+        MetricsStore.from_dict(payload)
+
+
+def test_metrics_telemetry_records_chunks_pack_tier_and_grep_fallback(
+    repo_root: Path, tmp_path: Path, capsys
+) -> None:
+    from unified_context_core.cli import main
+    from unified_context_core.ops.index_cycle import run_index_cycle
+
+    corpus = tmp_path / "corpus" / "kb"
+    corpus.mkdir(parents=True)
+    (corpus / "decisions.md").write_text(
+        "# Decisions\n\nDecision record for the synthetic telemetry corpus.\n"
+    )
+    config = tmp_path / "config.json"
+    config.write_text(
+        json.dumps(
+            {
+                "config_version": "1.0.0",
+                "silo": "homelab",
+                "index": {"path": str(tmp_path / "index" / "context_index.db")},
+                "sources": [{"id": "kb-main", "kind": "kb", "root": str(corpus)}],
+                "policy_scopes": {
+                    "default": {
+                        "builtin": None,
+                        "path": str(
+                            repo_root
+                            / "examples"
+                            / "homelab"
+                            / "policy"
+                            / "homelab-v1.json"
+                        ),
+                        "fail_closed": True,
+                        "authority_enabled": True,
+                    }
+                },
+                "default_policy_ref": "default",
+            }
+        )
+    )
+    report = run_index_cycle(config_path=config, work_dir=tmp_path / "index", trigger="main")
+    assert report["status"] == "ACTIVATED", report
+    state = tmp_path / "ops" / "metrics.json"
+    code = main(
+        [
+            "ops",
+            "metrics-record",
+            "--state",
+            str(state),
+            "--config",
+            str(config),
+            "--silo",
+            "homelab",
+            "--probe-mcp",
+            "--json",
+        ]
+    )
+    assert code == 0
+    capsys.readouterr()
+    recorded = json.loads(state.read_text())
+    assert recorded["index"]["kb-main"]["documents"] == 1
+    assert recorded["index"]["kb-main"]["chunks"] >= 1
+    # Search metrics use the policy-pack authority tier label, not result tier.
+    code = main(
+        [
+            "search",
+            "--config",
+            str(config),
+            "--query",
+            "decision record",
+            "--limit",
+            "1",
+            "--metrics-state",
+            str(state),
+            "--grep-fallback",
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["data"]["hits"][0]["authority_tier"]
+    updated = json.loads(state.read_text())
+    assert (
+        updated["search"]["authority_tier_hits_total"].get("tier.normative") == 1
+    )
+    assert updated["grep_fallback_total"] == 1
+    code = main(
+        [
+            "search",
+            "--config",
+            str(config),
+            "--query",
+            "decision record",
+            "--limit",
+            "1",
+            "--metrics-state",
+            str(state),
+            "--json",
+        ]
+    )
+    assert code == 0
+    capsys.readouterr()
+    final = json.loads(state.read_text())
+    assert final["grep_fallback_total"] == 1
+    assert final["search"]["authority_tier_hits_total"]["tier.normative"] == 2

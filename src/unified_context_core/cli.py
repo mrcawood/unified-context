@@ -174,6 +174,11 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--query", required=True, help="bounded search query")
     search.add_argument("--limit", type=int, default=10, help="result limit")
     search.add_argument("--metrics-state", help="record content-free search metrics state")
+    search.add_argument(
+        "--grep-fallback",
+        action="store_true",
+        help="record that this search was answered by the documented grep fallback",
+    )
     search.add_argument("--json", action="store_true", help="emit JSON")
 
     health = subparsers.add_parser(
@@ -1704,9 +1709,14 @@ def _record_search_metrics(
     hits = data.get("hits") if isinstance(data, Mapping) else None
     authority_tier = None
     if isinstance(hits, list) and len(hits) == 1 and isinstance(hits[0], Mapping):
-        tier = hits[0].get("tier")
-        if isinstance(tier, int) and not isinstance(tier, bool):
+        tier = hits[0].get("authority_tier")
+        if isinstance(tier, str) and tier:
             authority_tier = tier
+        elif isinstance(tier, int) and not isinstance(tier, bool):
+            authority_tier = tier
+    grep_fallback = bool(getattr(args, "grep_fallback", False))
+    if isinstance(data, Mapping) and data.get("grep_fallback") is True:
+        grep_fallback = True
     config = getattr(getattr(service, "core", service), "config", None) if service else None
     silo = getattr(config, "silo", None) if config is not None else None
     record_metrics(
@@ -1716,7 +1726,7 @@ def _record_search_metrics(
             "latency_ms": round(max(0.0, latency_ms), 6),
             "failed": bool(failed),
             "vector_degraded": degraded,
-            "grep_fallback": False,
+            "grep_fallback": grep_fallback,
             "authority_tier": authority_tier,
         },
     )

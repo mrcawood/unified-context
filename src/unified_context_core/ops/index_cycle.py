@@ -41,29 +41,55 @@ def _selected_restore_receipt(
     config_path: str | Path,
     restore_receipt: str | Path | None,
     build_payload: Mapping[str, object],
-) -> tuple[str | None, dict[str, object] | None]:
+) -> tuple[str | None, dict[str, object] | None, dict[str, object]]:
+    """Resolve a restore receipt for activation and report a typed outcome."""
+
     if restore_receipt is not None:
-        return str(restore_receipt), None
+        return (
+            str(restore_receipt),
+            None,
+            {"status": "EXPLICIT", "reason": None},
+        )
     try:
         from ..config import load_config
 
         config = load_config(config_path).config
-    except Exception:
-        return None, None
-    if (
-        getattr(config, "restore_receipt_selection", "explicit") != "latest_valid"
-        or getattr(config, "restore_receipts_dir", None) is None
-    ):
-        return None, None
+    except Exception as exc:
+        reason = getattr(exc, "reason", None)
+        if not isinstance(reason, str) or not reason:
+            reason = "CONFIG_LOAD_FAILED"
+        return None, None, {"status": "CONFIG_INVALID", "reason": reason}
+    if getattr(config, "restore_receipt_selection", "explicit") != "latest_valid":
+        return None, None, {
+            "status": "SELECTION_DISABLED",
+            "reason": "SELECTION_NOT_LATEST_VALID",
+        }
+    if getattr(config, "restore_receipts_dir", None) is None:
+        return None, None, {
+            "status": "CONFIG_INCOMPLETE",
+            "reason": "RESTORE_RECEIPTS_DIR_UNSET",
+        }
     build_id = build_payload.get("build_id")
     plan = build_payload.get("prune_plan")
     if not isinstance(build_id, str) or not isinstance(plan, Mapping):
-        return None, None
-    removals = int(plan.get("absence_candidates") or 0) + int(
-        plan.get("explicit_deletions") or 0
-    )
+        return None, None, {
+            "status": "BUILD_INVALID",
+            "reason": "BUILD_ID_OR_PRUNE_PLAN_MISSING",
+        }
+    try:
+        removals = int(plan.get("absence_candidates") or 0) + int(
+            plan.get("explicit_deletions") or 0
+        )
+    except (TypeError, ValueError):
+        return None, None, {
+            "status": "BUILD_INVALID",
+            "reason": "PRUNE_PLAN_INVALID",
+        }
     if removals <= 0:
-        return None, None
+        return None, None, {
+            "status": "NOT_REQUIRED",
+            "reason": "NO_SOURCE_REMOVALS",
+        }
     stores = tuple(str(item) for item in plan.get("required_store_ids", ()) or ())
     realms = tuple(str(item) for item in plan.get("required_realm_ids", ()) or ())
     try:
@@ -82,11 +108,24 @@ def _selected_restore_receipt(
             now=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
             signing_key=signing_key,
         )
-    except Exception:
-        return None, None
+    except Exception as exc:
+        reason = getattr(exc, "reason", None)
+        if not isinstance(reason, str) or not reason:
+            reason = "RECEIPT_SELECTION_FAILED"
+        return None, None, {
+            "status": "SELECTION_ERROR",
+            "reason": reason,
+        }
     if selected is None:
-        return None, None
-    return str(selected["path"]), selected
+        return None, None, {
+            "status": "NO_VALID_RECEIPT",
+            "reason": "NO_MATCHING_READY_RECEIPT",
+        }
+    return (
+        str(selected["path"]),
+        selected,
+        {"status": "SELECTED", "reason": None},
+    )
 
 
 def run_index_cycle(
@@ -172,11 +211,12 @@ def run_index_cycle(
         build_id,
         "--json",
     ]
-    resolved_receipt, receipt_selection = _selected_restore_receipt(
+    resolved_receipt, receipt_selection, receipt_status = _selected_restore_receipt(
         config_path=config_path,
         restore_receipt=restore_receipt,
         build_payload=build_payload,
     )
+    report["restore_receipt_selection"] = receipt_status
     if receipt_selection is not None:
         report["selected_restore_receipt"] = receipt_selection
     if resolved_receipt is not None:

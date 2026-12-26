@@ -71,6 +71,7 @@ class SearchResult:
     temporal_multiplier: float
     status_multiplier: float
     matched_identifier: str | None = None
+    authority_tier: str | None = None
 
     @property
     def source(self) -> str:
@@ -98,6 +99,7 @@ class SearchResult:
             "pinned_tier1": self.pinned_tier1,
             "is_identifier_hit": self.is_identifier_hit,
             "tier": self.tier,
+            "authority_tier": self.authority_tier,
             "authority_weight": self.authority_weight,
             "temporal_multiplier": self.temporal_multiplier,
             "status_multiplier": self.status_multiplier,
@@ -478,6 +480,11 @@ class RetrievalPipeline:
                     pinned_tier1=pinned,
                     is_identifier_hit=is_identifier_hit,
                     tier=tier,
+                    authority_tier=(
+                        annotation.authority_tier
+                        if annotation is not None
+                        else None
+                    ),
                     authority_weight=weight,
                     temporal_multiplier=temporal_mult,
                     status_multiplier=status_mult,

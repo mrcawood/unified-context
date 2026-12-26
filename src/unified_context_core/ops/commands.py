@@ -112,6 +112,15 @@ def add_ops_parser(subparsers) -> None:
     reduction.add_argument("--policy", required=True)
     reduction.add_argument("--records", required=True)
     reduction.add_argument("--max-reason-samples", type=int, default=0)
+    reduction.add_argument(
+        "--synthetic-only",
+        action="store_true",
+        help="label the dry-run input as synthetic fixtures",
+    )
+    reduction.add_argument(
+        "--live-dry-run",
+        help="provenance label for a live/approved-sample dry run",
+    )
     reduction.add_argument("--json", action="store_true")
 
     review = ops_sub.add_parser(
@@ -124,6 +133,17 @@ def add_ops_parser(subparsers) -> None:
         "--operator-review", choices=("PENDING_OPERATOR_REVIEW", "REVIEWED"), required=True
     )
     review.add_argument("--note", default="")
+    review.add_argument(
+        "--input-provenance",
+        choices=("synthetic", "live"),
+        default=None,
+        help="override report provenance as synthetic or live input",
+    )
+    review.add_argument(
+        "--live-dry-run",
+        default=None,
+        help="override report live_dry_run provenance label",
+    )
     review.add_argument("--json", action="store_true")
 
     dump = ops_sub.add_parser("dump", help="dump the dedicated unified_context database")
@@ -282,6 +302,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             args.policy,
             records,
             max_reason_samples=args.max_reason_samples,
+            synthetic_only=bool(args.synthetic_only),
+            live_dry_run=args.live_dry_run,
         )
         _emit(result)
         return 0
@@ -297,6 +319,12 @@ def _dispatch(args: argparse.Namespace) -> int:
             operator=args.operator,
             operator_review=args.operator_review,
             note=args.note,
+            synthetic_only=(
+                None
+                if args.input_provenance is None
+                else args.input_provenance == "synthetic"
+            ),
+            live_dry_run=args.live_dry_run,
         )
         _emit(result)
         return 0

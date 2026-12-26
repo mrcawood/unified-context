@@ -217,6 +217,14 @@ class MetricsStore:
             ndcg=ndcg,  # type: ignore[arg-type]
             now=now,
         )
+        # A harness report describes one complete run.  Fields absent from the
+        # report (e.g. precision_at_10, which the real harness does not emit)
+        # clear any stale value rather than being retained from an older run.
+        self.golden_recall = float(recall) if recall is not None else None
+        self.golden_precision = (
+            float(precision_value) if precision_value is not None else None
+        )
+        self.golden_ndcg = float(ndcg) if ndcg is not None else None
         return True
 
     def set_mcp_up(self, up: bool, *, now: str | datetime | None = None) -> None:
@@ -333,9 +341,10 @@ class MetricsStore:
         if set(golden) - {"recall", "precision", "ndcg"}:
             raise ValueError("metrics golden contains unknown fields")
         golden_values = [golden.get(name) for name in ("recall", "precision", "ndcg")]
+        # Golden fields are independently nullable: harness summaries carry
+        # recall_at_10/mrr/ndcg_at_10 but no precision_at_10.  Any present
+        # value is still validated by record_golden (finite, in [0, 1]).
         if any(value is not None for value in golden_values):
-            if any(value is None for value in golden_values):
-                raise ValueError("metrics golden values must be all present or all null")
             store.record_golden(
                 recall=golden.get("recall"),
                 precision=golden.get("precision"),
@@ -664,16 +673,32 @@ def record_from_health(
     sources = data.get("sources", ()) or ()
     if not isinstance(sources, (list, tuple)):
         raise ValueError("health sources must be an array")
-    for source in sources:
-        if not isinstance(source, Mapping):
-            continue
+    source_entries = [source for source in sources if isinstance(source, Mapping)]
+    index_block = data.get("index")
+    global_chunks = (
+        index_block.get("chunk_count") if isinstance(index_block, Mapping) else None
+    )
+    if (
+        isinstance(global_chunks, bool)
+        or not isinstance(global_chunks, int)
+        or global_chunks < 0
+    ):
+        global_chunks = None
+    single_source = len(source_entries) == 1
+    for source in source_entries:
         source_id = source.get("source_instance") or DEFAULT_SOURCE
         if not isinstance(source_id, str):
             source_id = DEFAULT_SOURCE
         docs = source.get("record_count")
         chunk_count = (chunks or {}).get(source_id)
         if chunk_count is None:
-            chunk_count = source.get("chunk_count", 0)
+            chunk_count = source.get("chunk_count")
+        if chunk_count is None and single_source and global_chunks is not None:
+            # Health exposes an index-wide chunk total; attribute it only when
+            # there is one source so multi-source counts are not multiplied.
+            chunk_count = global_chunks
+        if chunk_count is None:
+            chunk_count = 0
         if isinstance(docs, bool) or not isinstance(docs, int) or docs < 0:
             docs = 0
         if isinstance(chunk_count, bool) or not isinstance(chunk_count, int) or chunk_count < 0:

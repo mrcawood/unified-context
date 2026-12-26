@@ -74,18 +74,33 @@ def load_reduction_rule_pack(path: str | Path) -> JsonRuleReductionPolicy:
     )
 
 
+def _validate_live_dry_run(value: str | None) -> str:
+    if not isinstance(value, str) or not value or len(value) > 64:
+        raise ValueError("live_dry_run must be a bounded non-empty string")
+    return value
+
+
 def run_reduction_dry_run(
     policy_path: str | Path,
     records: Sequence[Mapping[str, object]],
     *,
     max_reason_samples: int = 0,
     operator_review: str = PENDING_OPERATOR_REVIEW,
+    synthetic_only: bool = False,
+    live_dry_run: str | None = None,
 ) -> dict[str, object]:
     """Run a content-safe dry-run plan for a rule pack against records."""
 
     policy = load_reduction_rule_pack(policy_path)
     if operator_review not in {PENDING_OPERATOR_REVIEW, REVIEWED}:
         raise ValueError("operator_review must be PENDING_OPERATOR_REVIEW or REVIEWED")
+    if not isinstance(synthetic_only, bool):
+        raise ValueError("synthetic_only must be boolean")
+    resolved_live = (
+        _validate_live_dry_run(live_dry_run)
+        if live_dry_run is not None
+        else ("NOT_RUN" if synthetic_only else "RUN")
+    )
     _kept, plan = apply_reduction(
         tuple(records),
         policy,
@@ -115,6 +130,8 @@ def run_reduction_dry_run(
         "operator_gate_required": True,
         "operator_review": operator_review,
         "enable_allowed": operator_review == REVIEWED,
+        "synthetic_only": synthetic_only,
+        "live_dry_run": resolved_live,
         "content_safe": True,
         "plan": plan_payload,
     }
@@ -128,11 +145,15 @@ def record_reduction_review(
     operator_review: str,
     note: str = "",
     timestamp: str | None = None,
+    synthetic_only: bool | None = None,
+    live_dry_run: str | None = None,
 ) -> dict[str, object]:
     """Persist a content-safe operator review decision for a dry-run report.
 
     Recording a review is metadata only; it never enables reduction or mutates
-    a live config/index.
+    a live config/index.  Input provenance (synthetic vs live dry-run) is
+    carried from the report and can be overridden by an explicit flag; it is
+    never hardcoded to synthetic.
     """
 
     if report.get("kind") != REVIEW_KIND:
@@ -143,8 +164,26 @@ def record_reduction_review(
         raise ValueError("operator is required")
     if not isinstance(note, str) or len(note) > 512:
         raise ValueError("note must be a bounded string")
+    if synthetic_only is not None and not isinstance(synthetic_only, bool):
+        raise ValueError("synthetic_only must be boolean or null")
     if operator_review == REVIEWED and not report.get("content_safe"):
         raise ValueError("reviewed report must be content-safe")
+    report_synthetic = report.get("synthetic_only")
+    report_live = report.get("live_dry_run")
+    if synthetic_only is not None:
+        resolved_synthetic = synthetic_only
+    elif isinstance(report_synthetic, bool):
+        resolved_synthetic = report_synthetic
+    elif isinstance(report_live, str) and report_live:
+        resolved_synthetic = report_live == "NOT_RUN"
+    else:
+        resolved_synthetic = False
+    if live_dry_run is not None:
+        resolved_live = _validate_live_dry_run(live_dry_run)
+    elif isinstance(report_live, str) and report_live:
+        resolved_live = _validate_live_dry_run(report_live)
+    else:
+        resolved_live = "NOT_RUN" if resolved_synthetic else "RUN"
     plan = report.get("plan")
     counts: dict[str, object] = {}
     if isinstance(plan, Mapping):
@@ -170,7 +209,8 @@ def record_reduction_review(
             __import__("datetime").timezone.utc
         ).replace(microsecond=0).isoformat(),
         "counts": counts,
-        "synthetic_only": True,
+        "synthetic_only": resolved_synthetic,
+        "live_dry_run": resolved_live,
     }
     target = Path(output_path)
     if target.is_symlink():

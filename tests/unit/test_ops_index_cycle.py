@@ -92,6 +92,38 @@ def test_cli_parser_registers_ops_group_and_restore_receipt_subcommands() -> Non
     assert args.remove == ["rag-postgres-REDACTED"]
 
 
+def test_index_cycle_reports_typed_restore_receipt_selection_reason(
+    tmp_path: Path,
+) -> None:
+    config = _write_config(tmp_path)
+    payload = json.loads(config.read_text())
+    payload["restore_receipt_selection"] = "latest_valid"
+    config.write_text(json.dumps(payload))
+    report = run_index_cycle(
+        config_path=config,
+        work_dir=tmp_path / "index",
+        trigger="main",
+    )
+    assert report["status"] == "ACTIVATED", report
+    assert report["restore_receipt_selection"] == {
+        "status": "NOT_REQUIRED",
+        "reason": "NO_SOURCE_REMOVALS",
+    }
+    del payload["restore_receipts_dir"]
+    payload["index"]["path"] = str(tmp_path / "index-second" / "context_index.db")
+    config.write_text(json.dumps(payload))
+    second = run_index_cycle(
+        config_path=config,
+        work_dir=tmp_path / "index-second",
+        trigger="main",
+    )
+    assert second["status"] == "ACTIVATED", second
+    assert second["restore_receipt_selection"] == {
+        "status": "CONFIG_INCOMPLETE",
+        "reason": "RESTORE_RECEIPTS_DIR_UNSET",
+    }
+
+
 def test_index_cycle_builds_and_activates_generation(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
     report = run_index_cycle(

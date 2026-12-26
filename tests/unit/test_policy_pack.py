@@ -171,7 +171,52 @@ def test_config_scope_path_resolves_homelab_policy_pack(repo_root: Path) -> None
     assert loaded.config.reduction.enabled is False
     assert loaded.config.sessions.enabled is False
     assert loaded.config.restore_receipt_selection == "latest_valid"
+    assert loaded.config.restore_receipts_dir is not None
+    assert loaded.config.restore_receipts_dir.name == "restore-receipts"
     assert loaded.config.policy_scopes["default"].authority_enabled is True
+
+
+def test_homelab_example_receipt_dir_and_key_docs_are_consistent(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from unified_context_core.config import load_config
+
+    example_path = repo_root / "examples" / "homelab" / "config.homelab-v1.json"
+    raw = json.loads(example_path.read_text())
+    assert raw["restore_receipt_selection"] == "latest_valid"
+    assert raw["restore_receipts_dir"]
+    # A placeholder path need not exist, but once the operator creates the
+    # private directory the shipped config loads and reaches the receipt gate.
+    receipts = tmp_path / "restore-receipts"
+    receipts.mkdir(mode=0o700)
+    receipts.chmod(0o700)
+    copied = copy.deepcopy(raw)
+    copied["index"]["path"] = str(tmp_path / "index" / "context_index.db")
+    copied["restore_receipts_dir"] = str(receipts)
+    copied["policy_scopes"]["default"]["path"] = str(
+        repo_root / "examples" / "homelab" / "policy" / "homelab-v1.json"
+    )
+    copied["sources"][0]["root"] = str(
+        repo_root / "conformance" / "fixtures" / "kb"
+    )
+    config_path = tmp_path / "config.homelab-v1.json"
+    config_path.write_text(json.dumps(copied))
+    loaded = load_config(config_path)
+    assert loaded.config.restore_receipt_selection == "latest_valid"
+    assert loaded.config.restore_receipts_dir == receipts.resolve()
+    docs = (repo_root / "docs" / "OPERATIONS.md").read_text()
+    example_docs = (repo_root / "examples" / "homelab" / "README.md").read_text()
+    for text in (docs, example_docs):
+        assert "restore_receipts_dir" in text
+        assert "restore_receipt_key_file" in text
+        assert "0600" in text
+    assert "HMAC" in docs
+    assert "required for adversarial-write protection" in docs
+    assert "ssh -N -L 127.0.0.1:8788:127.0.0.1:8788" in docs
+    assert "ssh -N -R 127.0.0.1:8788:127.0.0.1:8788 REDACTED" in docs
+    assert (
+        "ssh -N -R 127.0.0.1:8788:127.0.0.1:8788 <index-host>" not in docs
+    )
 
 
 def test_policy_pack_schema_rejects_missing_required_and_invalid_nested(

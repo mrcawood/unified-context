@@ -1635,6 +1635,7 @@ def build_health(
             "built_at": metadata.get("built_at") if metadata else None,
             "backend": getattr(config.index, "backend", "sqlite"),
             "document_count": metadata.get("document_count") if metadata else None,
+            "chunk_count": metadata.get("chunk_count") if metadata else None,
             "session_turn_count": (
                 metadata.get("session_turn_count") if metadata else None
             ),

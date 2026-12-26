@@ -168,7 +168,14 @@ def test_record_reduction_review_persists_content_safe_decision(
     records = [
         {"source_kind": "gmail", "authored_chars": 10, "content_class": "newsletter"}
     ]
-    report = run_reduction_dry_run(_gmail(repo_root), records, max_reason_samples=16)
+    report = run_reduction_dry_run(
+        _gmail(repo_root),
+        records,
+        max_reason_samples=16,
+        synthetic_only=True,
+    )
+    assert report["synthetic_only"] is True
+    assert report["live_dry_run"] == "NOT_RUN"
     output = tmp_path / "review" / "gmail-review.json"
     artifact = record_reduction_review(
         report,
@@ -184,6 +191,8 @@ def test_record_reduction_review_persists_content_safe_decision(
     assert artifact["policy_fingerprint"] == report["policy_fingerprint"]
     assert artifact["operator_review"] == REVIEWED
     assert artifact["counts"]["total_records"] == 1
+    assert artifact["synthetic_only"] is True
+    assert artifact["live_dry_run"] == "NOT_RUN"
     assert "newsletter" not in json.dumps(artifact)
     assert output.stat().st_mode & 0o077 == 0
     with pytest.raises(ValueError):
@@ -194,3 +203,77 @@ def test_record_reduction_review_persists_content_safe_decision(
         record_reduction_review(
             report, output, operator="op", operator_review="NOT_REAL"
         )
+
+
+def test_record_reduction_review_records_non_synthetic_provenance(
+    repo_root: Path, tmp_path: Path, capsys
+) -> None:
+    from unified_context_core.cli import main
+    from unified_context_core.ops.reduction_review import record_reduction_review
+
+    records = [
+        {"source_kind": "gmail", "authored_chars": 10, "content_class": "newsletter"}
+    ]
+    report = run_reduction_dry_run(
+        _gmail(repo_root),
+        records,
+        max_reason_samples=16,
+        synthetic_only=False,
+        live_dry_run="RUN",
+    )
+    assert report["synthetic_only"] is False
+    assert report["live_dry_run"] == "RUN"
+    output = tmp_path / "review" / "live-review.json"
+    artifact = record_reduction_review(
+        report,
+        output,
+        operator="operator",
+        operator_review=REVIEWED,
+        note="approved-sample review",
+        timestamp="2026-01-02T00:00:00+00:00",
+    )
+    assert artifact["synthetic_only"] is False
+    assert artifact["live_dry_run"] == "RUN"
+    persisted = json.loads(output.read_text())
+    assert persisted["synthetic_only"] is False
+    assert persisted["live_dry_run"] == "RUN"
+    # Explicit flags override report provenance.
+    override_output = tmp_path / "review" / "override-review.json"
+    override = record_reduction_review(
+        report,
+        override_output,
+        operator="operator",
+        operator_review=REVIEWED,
+        synthetic_only=True,
+        live_dry_run="NOT_RUN",
+    )
+    assert override["synthetic_only"] is True
+    assert override["live_dry_run"] == "NOT_RUN"
+    # CLI path carries report provenance and supports explicit overrides.
+    report_path = tmp_path / "dry-run-report.json"
+    report_path.write_text(json.dumps(report))
+    cli_output = tmp_path / "review" / "cli-review.json"
+    code = main(
+        [
+            "ops",
+            "reduction-review-record",
+            "--report",
+            str(report_path),
+            "--output",
+            str(cli_output),
+            "--operator",
+            "cli-operator",
+            "--operator-review",
+            "REVIEWED",
+            "--input-provenance",
+            "live",
+            "--live-dry-run",
+            "COMPLETED",
+            "--json",
+        ]
+    )
+    assert code == 0
+    cli_artifact = json.loads(capsys.readouterr().out)
+    assert cli_artifact["synthetic_only"] is False
+    assert cli_artifact["live_dry_run"] == "COMPLETED"
+    assert json.loads(cli_output.read_text())["live_dry_run"] == "COMPLETED"

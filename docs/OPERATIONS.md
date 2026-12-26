@@ -239,6 +239,7 @@ Operator apply (on the index host, in a shell with the repo and
 
 ```bash
 mkdir -p "$HOME/.config/systemd/user" "$HOME/.config/unified-context"
+install -d -m 700 "$HOME/.local/share/unified-context/restore-receipts"
 cp examples/homelab/systemd/uc-*.service examples/homelab/systemd/uc-*.timer \
   "$HOME/.config/systemd/user/"
 chmod 600 "$HOME/.config/unified-context/uc-webhook.secret"
@@ -247,6 +248,20 @@ systemctl --user daemon-reload
 systemctl --user enable --now uc-index-metrics.timer uc-reconcile.timer
 systemctl --user enable --now uc-webhook.service
 ```
+
+Restore-receipt gate configuration: the shipped `config.homelab-v1.json` sets
+`restore_receipt_selection: "latest_valid"` and a placeholder
+`restore_receipts_dir` (`../restore-receipts`). Point `restore_receipts_dir`
+at the operator-owned private directory created above (or another path
+outside source roots, mode `0700`) so the scheduled cycle reaches the receipt
+gate once receipts are populated; with no directory configured, deletions
+stay blocked and the cycle reports `CONFIG_INCOMPLETE` /
+`RESTORE_RECEIPTS_DIR_UNSET`. Create a private key file (mode `0600`/`0400`,
+never in git) and set `restore_receipt_key_file` to its path. HMAC signing is
+required for adversarial-write protection; without a key, receipts fall back
+to a deterministic `sha256:` canonical digest that detects field tampering
+but assumes the receipts directory is operator-private. See
+`examples/homelab/README.md`.
 
 `uc-webhook.secret` holds the HMAC secret; `uc-ops.env` may hold non-secret
 paths and environment names only. Never put a token in a unit file or git.
@@ -291,11 +306,25 @@ is REDACTED. Two supported paths:
    secret before JSON parsing, so a non-LAN-access-controlled network
    segment should firewall the port to the Forgejo host only. Wildcard binds
    are refused.
-2. *Loopback + SSH tunnel:* keep `UC_WEBHOOK_BIND=127.0.0.1` and forward
-   REDACTED loopback port to the index host loopback (for example
-   `ssh -N -R 127.0.0.1:8788:127.0.0.1:8788 <index-host>` run by an
-   operator-managed unit). Forgejo then posts to `http://127.0.0.1:8788`
-   on REDACTED and traffic is protected by the SSH channel plus HMAC.
+2. *Loopback + SSH tunnel:* keep `UC_WEBHOOK_BIND=127.0.0.1` and make
+   REDACTED loopback port `8788` reach the index host loopback `8788`. Either
+   run on REDACTED in an operator-managed unit:
+
+   ```bash
+   ssh -N -L 127.0.0.1:8788:127.0.0.1:8788 <index-host>
+   ```
+
+   or run on the index host:
+
+   ```bash
+   ssh -N -R 127.0.0.1:8788:127.0.0.1:8788 REDACTED
+   ```
+
+   With `-L` on REDACTED, REDACTED listens on `127.0.0.1:8788` and forwards to
+   the index host receiver; with `-R` from the index host, REDACTED listens on
+   `127.0.0.1:8788` and forwards to the index host receiver. Forgejo then
+   posts to `http://127.0.0.1:8788` on REDACTED and traffic is protected by the
+   SSH channel plus HMAC.
 
 Choose one path explicitly; the default loopback bind is not reachable from
 REDACTED without the tunnel.
@@ -425,12 +454,18 @@ uncovered, or tampered receipt blocks removal. The repository test
 a produced receipt; live production prune acceptance remains operator-gated.
 
 **Scheduled canary prune procedure.** Set
-`restore_receipt_selection: "latest_valid"` in config (homelab config) and
-optionally `restore_receipt_key_file` for HMAC verification. The scheduled
-`ops index-cycle` (and webhook-triggered `uc-indexer@.service`) then selects
-the newest READY receipt in `restore_receipts_dir` matching the built
-`build_id`, required store/realm coverage, and freshness; if none matches the
-gate still blocks deletion. Operator procedure: run the canary prune stage
+`restore_receipt_selection: "latest_valid"` in config (homelab config; it
+ships with a placeholder `restore_receipts_dir: "../restore-receipts"`) and
+configure both `restore_receipts_dir` (operator-owned private directory,
+mode `0700`, outside source roots) and the recommended
+`restore_receipt_key_file` (mode `0600`, required for HMAC adversarial-write
+protection). The scheduled `ops index-cycle` (and webhook-triggered
+`uc-indexer@.service`) then selects the newest READY receipt in
+`restore_receipts_dir` matching the built `build_id`, required store/realm
+coverage, and freshness; if none matches the gate still blocks deletion. The
+cycle report includes a typed `restore_receipt_selection` status/reason
+(`CONFIG_INCOMPLETE`, `NO_VALID_RECEIPT`, `SELECTED`, etc.) instead of a
+silent skip. Operator procedure: run the canary prune stage
 with `ops index-cycle --config ... --work-dir ... --trigger canary
 --authorize-first-prune --restore-receipt <receipt>` (or produce the receipt
 for the canary build into `restore_receipts_dir`), verify the canary
@@ -476,6 +511,9 @@ fragment in `examples/homelab/config.reduction-enable.txt` on the live host.
 Dry-run output uses unambiguous fields: `configured_enabled: false`,
 `plan_enabled: true` (the plan evaluated the pack as if enabled),
 `dry_run: true`, `enforced: false`, and `operator_gate_required: true`.
+Provenance fields `synthetic_only` and `live_dry_run` are recorded from the
+dry run (`--synthetic-only` marks synthetic fixture input; an approved-sample
+run defaults to `synthetic_only: false`, `live_dry_run: "RUN"`).
 A review decision can be persisted content-safely with:
 
 ```bash
@@ -484,6 +522,9 @@ unified-context-core ops reduction-review-record \
   --operator "$UC_OPERATOR" --operator-review REVIEWED --json
 ```
 
+The recorded artifact carries the report's `synthetic_only`/`live_dry_run`
+provenance; `--input-provenance synthetic|live` and `--live-dry-run` override
+it explicitly when needed. Neither a record nor a review enables reduction.
 The committed `dry-run-review.synthetic.json` is synthetic and
 `PENDING_OPERATOR_REVIEW`; it is not a production review. Production dry-run
 review remains explicitly operator-blocked until an operator records a review
@@ -526,13 +567,20 @@ probe state, and grep fallback. Real producers write the state atomically
 
 - `ops metrics-record --state ... [--config ...] [--probe-mcp]
   [--search-latency-ms ...] [--golden-report FILE|--golden-* ...]` records
-  health-derived lag (`age_seconds`) and source generation/revision tokens,
-  per-source counts, vector degradation transitions (incremented only when
-  entering a degraded state), search observations, golden metrics, and the
-  MCP probe state.
+  health-derived lag (`age_seconds`), source generation/revision tokens,
+  per-source document counts and the health index chunk total (attributed to
+  a source when the index has a single source), vector degradation
+  transitions (incremented only when entering a degraded state), search
+  observations, golden metrics, and the MCP probe state.
 - `ops index-cycle ... --metrics-state ...` records health metrics after a
-  cycle; `search --metrics-state ...` records latency/failure/degradation;
-  `golden run|score --metrics-state ...` records golden recall/precision/ndcg.
+  cycle; `search --metrics-state ...` records latency/failure/degradation,
+  the policy-pack authority tier (`tier` label from the pack annotation when
+  exposed, not the result pin tier), and `--grep-fallback` when the documented
+  grep fallback answered the query.
+- `ops golden run|score --metrics-state ...` records golden
+  recall/precision/ndcg from the harness `summary.comparable` shape; fields
+  the harness does not emit (for example `precision_at_10`) are stored as
+  null and exported as `0`, and partial golden state round-trips cleanly.
 - `ops metrics-export --state ... --output ...` writes the textfile
   atomically for the five-minute timer. If the state file is absent it emits
   a typed empty exposition (`state_status: MISSING_DEFAULTED_EMPTY`) so the
