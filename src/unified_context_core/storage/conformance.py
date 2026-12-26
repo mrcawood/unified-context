@@ -64,7 +64,7 @@ from ..retrieval.vector import (
     vector_uri_order,
 )
 from .build_planner import StorageBuildPlanner, metadata_for_plan
-from .receipts import evaluate_prune_gate
+from .receipts import compute_receipt_signature, evaluate_prune_gate
 from .sqlite import (
     DB_FILENAME,
     MANIFEST_FILENAME,
@@ -234,7 +234,7 @@ def _receipt_payload(
     read_query: str = "PASS",
     source_build_id: str | None = None,
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "receipt_id": "receipt-synthetic",
         "covered_store_ids": [store],
         "covered_realm_ids": [realm],
@@ -261,13 +261,25 @@ def _receipt_payload(
             }
         ],
     }
+    payload["signature_ref"] = compute_receipt_signature(payload)
+    return payload
 
 
 def _write_receipt(directory: Path, payload: Mapping[str, object]) -> Path:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(directory, 0o700)
-    path = directory / "receipt.json"
-    path.write_text(json.dumps(payload, sort_keys=True) + "\n")
+    base_id = str(payload.get("receipt_id") or "receipt-synthetic")
+    existing = {path.stem for path in directory.glob("*.json")}
+    receipt_id = base_id
+    counter = 2
+    while receipt_id in existing:
+        receipt_id = f"{base_id}-{counter}"
+        counter += 1
+    data = dict(payload)
+    data["receipt_id"] = receipt_id
+    data["signature_ref"] = compute_receipt_signature(data)
+    path = directory / f"{receipt_id}.json"
+    path.write_text(json.dumps(data, sort_keys=True) + "\n")
     os.chmod(path, 0o600)
     return path
 

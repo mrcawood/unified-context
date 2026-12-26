@@ -255,6 +255,7 @@ class PolicyConfig:
     builtin: str | None = "generic-v1"
     fail_closed: bool = True
     authority_profile: str | None = None
+    authority_enabled: bool = False
     reduction_profile: str | None = None
     retrieval_legs: RetrievalLegPolicy = field(default_factory=RetrievalLegPolicy)
 
@@ -284,6 +285,7 @@ class PolicyConfig:
             "requires path or builtin",
         )
         _boolean(self.fail_closed, "policy.fail_closed")
+        _boolean(self.authority_enabled, "policy.authority_enabled")
         for name in ("authority_profile", "reduction_profile"):
             value = getattr(self, name)
             if value is not None:
@@ -302,6 +304,7 @@ class PolicyConfig:
             "builtin": self.builtin,
             "fail_closed": self.fail_closed,
             "authority_profile": self.authority_profile,
+            "authority_enabled": self.authority_enabled,
             "reduction_profile": self.reduction_profile,
             "retrieval_legs": self.retrieval_legs.to_dict(),
         }
@@ -750,6 +753,8 @@ class CoreConfig:
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     reduction: ReductionConfig = field(default_factory=ReductionConfig)
     restore_receipts_dir: Any = None
+    restore_receipt_selection: str = "explicit"
+    restore_receipt_key_file: Any = None
 
     def __post_init__(self) -> None:
         _require(
@@ -804,6 +809,22 @@ class CoreConfig:
                 "reduction.policy_ref",
                 "must name a configured policy scope",
             )
+        _require(
+            self.restore_receipt_selection in {"explicit", "latest_valid"},
+            "restore_receipt_selection",
+            "must be explicit or latest_valid",
+        )
+        if self.restore_receipt_key_file is not None:
+            _require(
+                hasattr(self.restore_receipt_key_file, "__fspath__"),
+                "restore_receipt_key_file",
+                "must be a path",
+            )
+            _require(
+                self.restore_receipts_dir is not None,
+                "restore_receipt_key_file",
+                "requires restore_receipts_dir",
+            )
         object.__setattr__(self, "sources", sources)
         object.__setattr__(self, "policy_scopes", MappingProxyType(policies))
 
@@ -823,6 +844,10 @@ class CoreConfig:
             "reduction": self.reduction.to_dict(),
             "restore_receipts_dir": str(self.restore_receipts_dir)
             if self.restore_receipts_dir is not None
+            else None,
+            "restore_receipt_selection": self.restore_receipt_selection,
+            "restore_receipt_key_file": str(self.restore_receipt_key_file)
+            if self.restore_receipt_key_file is not None
             else None,
         }
 

@@ -386,7 +386,7 @@ class FixedClock:
 class ConformanceProfile:
     profile_id: str
     version: str
-    policy: GenericPolicy
+    policy: object
     connector_options: Mapping[str, Mapping[str, object]]
     raw: Mapping[str, object]
 
@@ -408,6 +408,22 @@ def load_profile(profile: str | Path) -> ConformanceProfile:
                 reason="PROFILE_NOT_FOUND",
             )
         raw = json.loads(profile_node.read_text(encoding="utf-8"))
+    if isinstance(raw, dict) and raw.get("kind") == "policy-pack":
+        from ..policy.pack import load_policy_pack
+
+        loaded_pack = load_policy_pack(raw)
+        return ConformanceProfile(
+            profile_id=loaded_pack.policy_id,
+            version=loaded_pack.version,
+            policy=loaded_pack,
+            connector_options={
+                str(key): dict(value)
+                for key, value in dict(
+                    raw.get("connector_options", {}) or {}
+                ).items()
+            },
+            raw=raw,
+        )
     policy_raw = raw["policy"]
     ranking = RankingPolicy(**dict(policy_raw.get("ranking", {})))
     presentation = PresentationPolicy(**dict(policy_raw.get("presentation", {})))
@@ -3577,7 +3593,6 @@ def _wp07_restore_gate_probe() -> bool:
             return False
         receipts.mkdir(mode=0o700)
         os.chmod(receipts, 0o700)
-        receipt = receipts / "receipt.json"
         payload = {
             "receipt_id": "receipt-synthetic",
             "covered_store_ids": ["context-index"],
@@ -3605,6 +3620,10 @@ def _wp07_restore_gate_probe() -> bool:
                 }
             ],
         }
+        from ..storage.receipts import compute_receipt_signature
+
+        payload["signature_ref"] = compute_receipt_signature(payload)
+        receipt = receipts / "receipt-synthetic.json"
         receipt.write_text(json.dumps(payload, sort_keys=True) + "\n")
         os.chmod(receipt, 0o600)
         ready = evaluate_prune_gate(

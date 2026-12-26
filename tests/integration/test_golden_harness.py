@@ -575,3 +575,167 @@ def test_harness_rejects_invalid_scale_arguments(profile, tmp_path: Path) -> Non
             raise AssertionError("production scale requires explicit chunk count")
     finally:
         reader.close()
+
+
+def _assert_metrics_state_roundtrip(
+    repo_root: Path,
+    state: Path,
+    expected: dict[str, object],
+    tmp_path: Path,
+) -> None:
+    state_payload = json.loads(state.read_text())
+    assert state_payload["golden"] == expected
+    output = tmp_path / "prom" / f"{state.parent.name}-metrics.prom"
+    exported = _run_cli(
+        repo_root,
+        "ops",
+        "metrics-export",
+        "--state",
+        str(state),
+        "--output",
+        str(output),
+        "--json",
+    )
+    assert exported.returncode == 0, exported.stderr
+    export_payload = json.loads(exported.stdout)
+    assert export_payload["state_status"] == "LOADED"
+    text = output.read_text()
+    assert "uc_golden_recall" in text
+    assert "uc_golden_precision" in text
+    assert "uc_golden_ndcg" in text
+    # The next metrics-record timer tick must load and rewrite the same state.
+    recorded = _run_cli(
+        repo_root,
+        "ops",
+        "metrics-record",
+        "--state",
+        str(state),
+        "--json",
+    )
+    assert recorded.returncode == 0, recorded.stderr
+    assert json.loads(recorded.stdout)["status"] == "RECORDED"
+    assert json.loads(state.read_text())["golden"] == expected
+
+
+def test_golden_run_metrics_state_roundtrip_with_real_summary_shape(
+    repo_root: Path, profile, tmp_path: Path
+) -> None:
+    work = tmp_path / "golden-metrics-work"
+    work.mkdir()
+    index_path, _metadata = _build_index(profile, work)
+    config = _write_config(work, index_path)
+    golden_path = tmp_path / "golden.json"
+    golden_path.write_text(json.dumps(golden_payload()))
+    state = tmp_path / "golden-run-state" / "metrics.json"
+    completed = _run_cli(
+        repo_root,
+        "golden",
+        "run",
+        "--golden",
+        str(golden_path),
+        "--config",
+        str(config),
+        "--mode",
+        "lexical",
+        "--scale",
+        "synthetic",
+        "--metrics-state",
+        str(state),
+        "--json",
+    )
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    comparable = report["summary"]["comparable"]
+    assert "precision_at_10" not in comparable
+    assert {"recall_at_10", "mrr", "ndcg_at_10"} <= set(comparable)
+    _assert_metrics_state_roundtrip(
+        repo_root,
+        state,
+        {
+            "recall": comparable["recall_at_10"],
+            "precision": None,
+            "ndcg": comparable["ndcg_at_10"],
+        },
+        tmp_path,
+    )
+
+
+def test_golden_score_metrics_state_roundtrip_with_real_summary_shape(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    golden_path = (
+        repo_root / "examples" / "homelab" / "golden" / "homelab-golden-v1.json"
+    )
+    golden = load_golden(golden_path)
+    rankings: dict[str, list[dict[str, str]]] = {}
+    latencies: dict[str, float] = {}
+    for query in golden.queries:
+        if query["split"] != "comparable":
+            continue
+        latencies[query["id"]] = 12.5
+        if query["category"] == "negative":
+            rankings[query["id"]] = []
+            continue
+        expected = query["expected"]
+        hits: list[dict[str, str]] = []
+        for value in expected.get("uris", []):
+            hits.append({"uri": value})
+        for value in expected.get("native_ids", []):
+            hits.append({"uri": f"recorded-{query['id']}-native", "native_id": value})
+        for value in expected.get("paths", []):
+            hits.append(
+                {"uri": f"recorded-{query['id']}-path", "display_path": value}
+            )
+        for value in expected.get("source_kinds", []):
+            hits.append(
+                {"uri": f"recorded-{query['id']}-kind", "source_kind": value}
+            )
+        rankings[query["id"]] = hits
+    rankings_path = tmp_path / "golden-rankings.json"
+    rankings_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "source": "synthetic-recorded-rankings",
+                "mode": "hybrid",
+                "index": {"chunk_count": 65000},
+                "rankings": rankings,
+                "latency_ms": latencies,
+            }
+        )
+    )
+    state = tmp_path / "golden-score-state" / "metrics.json"
+    completed = _run_cli(
+        repo_root,
+        "golden",
+        "score",
+        "--golden",
+        str(golden_path),
+        "--rankings",
+        str(rankings_path),
+        "--mode",
+        "hybrid",
+        "--scale",
+        "production",
+        "--production-chunks",
+        "65000",
+        "--metrics-state",
+        str(state),
+        "--json",
+    )
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    comparable = report["summary"]["comparable"]
+    assert "precision_at_10" not in comparable
+    assert comparable["recall_at_10"] == 1.0
+    assert comparable["ndcg_at_10"] == 1.0
+    _assert_metrics_state_roundtrip(
+        repo_root,
+        state,
+        {
+            "recall": comparable["recall_at_10"],
+            "precision": None,
+            "ndcg": comparable["ndcg_at_10"],
+        },
+        tmp_path,
+    )

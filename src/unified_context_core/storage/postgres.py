@@ -2740,6 +2740,9 @@ class PostgresActivation:
             transition,
             receipt_path=restore_receipt,
             restore_receipts_dir=getattr(self.config, "restore_receipts_dir", None),
+            restore_receipt_key_file=getattr(
+                self.config, "restore_receipt_key_file", None
+            ),
             authorize_first_prune=authorize_first_prune,
             now=self._now(),
             source_complete=self._source_complete(metadata),

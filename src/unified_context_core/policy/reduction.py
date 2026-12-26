@@ -19,6 +19,191 @@ from .base import PolicyDescriptor
 
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 MAX_REASONS = 16
+_CONDITION_OPS = frozenset(
+    {
+        "equals",
+        "not_equals",
+        "contains_any",
+        "contains_all",
+        "in",
+        "not_in",
+        "gte",
+        "lte",
+        "gt",
+        "lt",
+        "exists",
+        "regex",
+        "regex_any",
+        "always",
+    }
+)
+
+
+def _validate_conditions(rule: Mapping[str, object]) -> None:
+    match_mode = rule.get("match", "all")
+    if match_mode not in {"all", "any"}:
+        raise CoreError(
+            ErrorCode.POLICY_VIOLATION,
+            "reduction rule match mode must be all or any",
+            field_name="reduction.rules.match",
+            reason="REDUCTION_METADATA_INVALID",
+        )
+    conditions = rule.get("conditions", ())
+    if not isinstance(conditions, (list, tuple)):
+        raise CoreError(
+            ErrorCode.POLICY_VIOLATION,
+            "reduction rule conditions must be an array",
+            field_name="reduction.rules.conditions",
+            reason="REDUCTION_METADATA_INVALID",
+        )
+    for condition in conditions:
+        if not isinstance(condition, Mapping):
+            raise CoreError(
+                ErrorCode.POLICY_VIOLATION,
+                "reduction condition must be an object",
+                field_name="reduction.rules.conditions",
+                reason="REDUCTION_METADATA_INVALID",
+            )
+        if not isinstance(condition.get("field"), str) or not condition["field"]:
+            raise CoreError(
+                ErrorCode.POLICY_VIOLATION,
+                "reduction condition field is invalid",
+                field_name="reduction.rules.conditions.field",
+                reason="REDUCTION_METADATA_INVALID",
+            )
+        op = condition.get("op")
+        if op not in _CONDITION_OPS:
+            raise CoreError(
+                ErrorCode.POLICY_VIOLATION,
+                "reduction condition operator is unsupported",
+                field_name="reduction.rules.conditions.op",
+                reason="REDUCTION_METADATA_INVALID",
+            )
+        value = condition.get("value")
+        if op in {"contains_any", "contains_all", "in", "not_in", "regex_any"}:
+            if not isinstance(value, (list, tuple)) or not all(
+                isinstance(item, str) for item in value
+            ):
+                raise CoreError(
+                    ErrorCode.POLICY_VIOLATION,
+                    "reduction condition value must be an array of strings",
+                    field_name="reduction.rules.conditions.value",
+                    reason="REDUCTION_METADATA_INVALID",
+                )
+            if op == "regex_any":
+                for pattern in value:
+                    try:
+                        re.compile(pattern)
+                    except re.error as exc:
+                        raise CoreError(
+                            ErrorCode.POLICY_VIOLATION,
+                            "reduction condition regex is invalid",
+                            field_name="reduction.rules.conditions.value",
+                            reason="REDUCTION_METADATA_INVALID",
+                        ) from exc
+        elif op == "regex":
+            if not isinstance(value, str):
+                raise CoreError(
+                    ErrorCode.POLICY_VIOLATION,
+                    "reduction condition regex must be a string",
+                    field_name="reduction.rules.conditions.value",
+                    reason="REDUCTION_METADATA_INVALID",
+                )
+            try:
+                re.compile(value)
+            except re.error as exc:
+                raise CoreError(
+                    ErrorCode.POLICY_VIOLATION,
+                    "reduction condition regex is invalid",
+                    field_name="reduction.rules.conditions.value",
+                    reason="REDUCTION_METADATA_INVALID",
+                ) from exc
+        elif op in {"gte", "lte", "gt", "lt"}:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise CoreError(
+                    ErrorCode.POLICY_VIOLATION,
+                    "reduction condition threshold must be numeric",
+                    field_name="reduction.rules.conditions.value",
+                    reason="REDUCTION_METADATA_INVALID",
+                )
+        elif isinstance(value, (Mapping, list, tuple)):
+            raise CoreError(
+                ErrorCode.POLICY_VIOLATION,
+                "reduction condition value is invalid",
+                field_name="reduction.rules.conditions.value",
+                reason="REDUCTION_METADATA_INVALID",
+            )
+
+
+def _condition_matches(record: Mapping[str, object], condition: Mapping[str, object]) -> bool:
+    op = str(condition.get("op"))
+    field_name = str(condition.get("field"))
+    actual = record.get(field_name)
+    expected = condition.get("value")
+    if op == "always":
+        return True
+    if op == "exists":
+        return (actual is not None) == bool(expected)
+    if op == "equals":
+        return actual == expected
+    if op == "not_equals":
+        return actual != expected
+    if op == "in":
+        return actual in expected  # type: ignore[operator]
+    if op == "not_in":
+        return actual not in expected  # type: ignore[operator]
+    if op in {"contains_any", "contains_all"}:
+        if actual is None:
+            return False
+        text = str(actual)
+        if not isinstance(expected, (list, tuple)):
+            return False
+        lowered = text.lower()
+        checks = [str(item).lower() in lowered for item in expected]
+        return any(checks) if op == "contains_any" else all(checks)
+    if op in {"gte", "lte", "gt", "lt"}:
+        if isinstance(actual, bool) or not isinstance(actual, (int, float)):
+            return False
+        if isinstance(expected, bool) or not isinstance(expected, (int, float)):
+            return False
+        if op == "gte":
+            return actual >= expected
+        if op == "lte":
+            return actual <= expected
+        if op == "gt":
+            return actual > expected
+        return actual < expected
+    if op == "regex":
+        if not isinstance(actual, str) or not isinstance(expected, str):
+            return False
+        return re.search(expected, actual) is not None
+    if op == "regex_any":
+        if not isinstance(expected, (list, tuple)):
+            return False
+        texts = [str(actual)] if actual is not None else []
+        return any(
+            re.search(str(pattern), text) is not None
+            for pattern in expected
+            for text in texts
+        )
+    return False
+
+
+def _rule_matches(rule: Mapping[str, object], record: Mapping[str, object]) -> bool:
+    if "conditions" in rule:
+        conditions = rule.get("conditions", ())
+        if not isinstance(conditions, (list, tuple)) or not conditions:
+            return False
+        results = [
+            _condition_matches(record, condition)
+            for condition in conditions
+            if isinstance(condition, Mapping)
+        ]
+        if rule.get("match", "all") == "any":
+            return any(results)
+        return all(results)
+    field_name = str(rule.get("field", "uri"))
+    return record.get(field_name) == rule.get("equals")
 
 
 def _token(value: object, field_name: str) -> str:
@@ -134,6 +319,7 @@ class JsonRuleReductionPolicy:
                 )
             for reason in reasons:
                 _token(reason, "reduction.reasons")
+            _validate_conditions(rule)
 
     def describe(self) -> PolicyDescriptor:
         payload = {
@@ -163,8 +349,7 @@ class JsonRuleReductionPolicy:
         self, record: Mapping[str, object], context: ReductionContext
     ) -> ReductionDecision:
         for rule in self.rules:
-            field_name = str(rule.get("field", "uri"))
-            if record.get(field_name) == rule.get("equals"):
+            if _rule_matches(rule, record):
                 return validate_reduction_decision(
                     ReductionDecision(
                         index_eligible=bool(rule.get("index_eligible", True)),
@@ -247,7 +432,7 @@ def build_reduction_plan(
     return ReductionPlan(
         enabled=enabled,
         dry_run=dry_run,
-        operator_gate_required=enabled and not dry_run,
+        operator_gate_required=not enforced,
         enforced=enforced,
         policy_fingerprint=decisions[0].policy_fingerprint if decisions else None,
         total_records=len(decisions),

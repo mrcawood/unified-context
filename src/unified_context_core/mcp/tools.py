@@ -311,6 +311,32 @@ def _field(value: object, name: str, default: object = None) -> object:
     return getattr(value, name, default)
 
 
+def _health_source_generation(state: object) -> int:
+    """Derive a stable integer generation/revision token from source state."""
+
+    if state is None:
+        return 0
+    resolved = _field(state, "resolved_revision")
+    if isinstance(resolved, Mapping):
+        commit = resolved.get("commit")
+        if isinstance(commit, str) and len(commit) >= 8:
+            try:
+                value = int(commit[:8], 16)
+            except ValueError:
+                value = -1
+            if value >= 0:
+                return value
+    fingerprint = _field(state, "checkpoint_fingerprint")
+    if isinstance(fingerprint, str) and len(fingerprint) >= 8:
+        try:
+            value = int(fingerprint[:8], 16)
+        except ValueError:
+            value = -1
+        if value >= 0:
+            return value
+    return 0
+
+
 def _parse_time(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
@@ -1420,6 +1446,7 @@ def build_health(
                 "expected_refresh_seconds": expected,
                 "freshness_deadline": deadline.isoformat() if deadline else None,
                 "age_seconds": age_seconds,
+                "source_generation": _health_source_generation(state),
             }
         )
 
@@ -1608,6 +1635,7 @@ def build_health(
             "built_at": metadata.get("built_at") if metadata else None,
             "backend": getattr(config.index, "backend", "sqlite"),
             "document_count": metadata.get("document_count") if metadata else None,
+            "chunk_count": metadata.get("chunk_count") if metadata else None,
             "session_turn_count": (
                 metadata.get("session_turn_count") if metadata else None
             ),
