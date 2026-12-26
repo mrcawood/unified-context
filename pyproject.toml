@@ -31,6 +31,8 @@ unified_context_core = [
     "conformance/fixtures/connectors/*.json",
     "conformance/fixtures/policy/*.json",
     "conformance/fixtures/roots/*/.gitkeep",
+    "conformance/fixtures/archive/*.json",
+    "conformance/fixtures/archive/canonical/*.jsonl",
 ]
 
 [tool.setuptools.dynamic]

@@ -46,6 +46,14 @@ workstream, and session artifact bytes are never rewritten.  The
 `wsl-devin` and `tunas-devin` silo IDs are preserved; `dell` and `homelab`
 are trust-domain labels, not silent session-silo renames.
 
+`ucturn:v1` keeps the numeric positional form
+`ucturn:v1:<silo>:<encoded session-id>:<turn-index>` and also accepts a
+canonical string turn identifier as
+`ucturn:v1:<silo>:<encoded session-id>:id=<encoded turn-id>`.  Because `=`
+is never emitted by the percent-encoder's unreserved set, the two forms
+cannot collide; `Turn.turn_id` carries the decoded canonical identifier when
+present.
+
 ## Config safety
 
 - Config paths are resolved relative to the config file, not the caller's
@@ -95,6 +103,59 @@ records `chunk_count`, `chunker_version`, and `tokenizer_id`. `IndexReader`
 exposes `chunks_for_document` and `chunk_candidates`; RRF dedupe remains by
 parent document URI. Indexes built with storage schema 3.0.0 lack the chunk
 tables and must be rebuilt; readers raise `INDEX_SCHEMA_UNSUPPORTED`.
+
+## Conversation archive connector
+
+`builtin.conversation-archive` (`kind=session`) projects a local
+`conversation-archive-v1` canonical archive into normalized session turns.
+It reads only `manifest.json` and the JSONL shards declared under
+`canonical/`; raw export directories, export zips, and unlisted paths are
+never opened and raw export layouts fail closed with `RAW_EXPORT_REFUSED`.
+The connector declares `network_access=false` and `mutates_sources=false`.
+
+U-02 mapping:
+
+- `ucsession:v1:<silo>:<encoded conversation-id>` binds the silo plus the
+  canonical archive `source_id`; `ucturn:v1:<silo>:<encoded session-id>:id=<encoded turn_id>`
+  binds that session plus the canonical `turn_id` (while numeric `ucturn:v1`
+  remains supported for other producers).  The canonical `turn_id` is also
+  preserved as `turn_id` and `archive_turn_id` identifiers.
+- `content_sha256` on turns and session source states is the canonical
+  record `content_hash`, verified by recomputing the canonical
+  `role\0text\0` per-turn digest; a stale or mismatched hash fails closed.
+- Canonical conversation-level `attachments[].ref` values map into every
+  projected turn's `artifacts` tuple; `asset_pointer` and `scheme` remain
+  canonical-archive metadata and are validated but not projected.
+- No legacy `session://` alias is emitted; sessions remain
+  `sessions.enabled=false` in WP-C.
+- The manifest sha256 is the revision pin in `SourceState.watermark` and
+  `checkpoint_fingerprint`; session states also record it as
+  `source_revision`.
+- D7 citations are archive-relative and fielded: manifest path, manifest
+  sha256, shard path and sha256, and record identifier (`source_id`, plus
+  `turn_id` on turns). Each turn carries an `archive_citation` identifier
+  built from `ArchiveCitation`. Citation and identifier fields reject
+  control characters, non-NFC values, and the `;`, `=`, and `#` separators.
+
+Manifest and shard validation fails closed on missing or invalid manifests,
+unsupported schema versions, shard path traversal or symlink escape, shard
+sha256 or record-count mismatch, manifest count mismatch, duplicate
+conversation or turn IDs, and invalid content hashes. Manifest metadata is
+reconciled against canonical records: `canonical_conversations`,
+`turns_total`, `assistant_turns`, `user_turns`, `context_turns`, `roles`,
+`duplicate_source_ids` and its top-level list, attachment counts, and each
+record's `turn_count`, `user_text_chars`, `assistant_text_chars`, and
+`text_chars`; malformed attachment entries fail closed. `DELTA` mode is
+rejected with `SOURCE_MODE_UNSUPPORTED`. Tombstone lookup uses
+`base.is_tombstoned` and propagates tombstone-store load errors so a
+corrupt, bad-mode, or unreadable store aborts collection; tombstoned
+sessions are filtered before payload validation and before turns and session
+states are emitted.
+
+Committed synthetic fixtures live in `conformance/fixtures/archive/` and
+exercise fixture projection, revision pinning, manifest/shard
+reconciliation, generation rollback, and the tombstone canary. WP-C is
+fixtures-only: no production archive is built and no session is enabled.
 
 ## Tests and offline use
 
