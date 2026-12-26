@@ -150,6 +150,28 @@ def _tombstones(service: object) -> TombstoneStore:
     return TombstoneStore(getattr(sessions, "tombstones_path", None))
 
 
+def _close_owned_reader(service: object) -> None:
+    cached = getattr(service, "_mcp_postgres_reader", None)
+    if cached is None:
+        return
+    try:
+        if hasattr(service, "_mcp_postgres_reader"):
+            setattr(service, "_mcp_postgres_reader", None)
+        if hasattr(service, "_mcp_postgres_reader_key"):
+            setattr(service, "_mcp_postgres_reader_key", None)
+    except Exception:
+        pass
+    close = getattr(cached, "close", None)
+    if callable(close):
+        close()
+
+
+def close_reader(service: object) -> None:
+    """Close the shared MCP Postgres reader owned by ``service``, if any."""
+
+    _close_owned_reader(service)
+
+
 def _reader(service: object, reader: object = None) -> object:
     if reader is not None:
         return reader
@@ -160,13 +182,36 @@ def _reader(service: object, reader: object = None) -> object:
     if str(getattr(getattr(config, "index", None), "backend", "sqlite")) == "postgres":
         from ..storage.postgres import PostgresIndexReader
 
-        return PostgresIndexReader(
+        key = (
+            id(config),
+            str(getattr(getattr(config, "index", None), "path", "")),
+            getattr(config, "silo", None),
+        )
+        cached = getattr(service, "_mcp_postgres_reader", None)
+        if (
+            cached is not None
+            and getattr(service, "_mcp_postgres_reader_key", None) == key
+            and not getattr(cached, "_closed", False)
+        ):
+            return cached
+        if cached is not None:
+            _close_owned_reader(service)
+        created = PostgresIndexReader(
             config.index.path,
             config=config,
             policy=_policy(service),
             silo=getattr(config, "silo", None),
             tombstones=_tombstones(service),
         )
+        # Share one reader (and therefore one lazily opened connection) across
+        # MCP tool calls so a long-lived stdio server does not leak a
+        # connection per call.
+        try:
+            setattr(service, "_mcp_postgres_reader", created)
+            setattr(service, "_mcp_postgres_reader_key", key)
+        except Exception:
+            pass
+        return created
     return SQLiteIndexReader(
         config.index.path,
         policy=_policy(service),

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import pytest
 
 from unified_context_core._version import STORAGE_SCHEMA_VERSION
 from unified_context_core.errors import CoreError, ConfigError, ErrorCode
 from unified_context_core.models import CoreConfig, IndexConfig, PolicyConfig, SourceConfig
+from unified_context_core.storage import postgres as postgres_module
 from unified_context_core.storage import registry as backend_registry
 from unified_context_core.storage.postgres import (
     DEFAULT_POSTGRES_DSN_ENV,
@@ -65,6 +67,177 @@ def test_schema_reconciles_to_current_core_schema_3_1_0() -> None:
         postgres_schema_ddl(text_search_config="english;drop")
     with pytest.raises(ValueError):
         postgres_schema_ddl(embedding_dimensions=0)
+
+
+def _ddl_table_columns() -> dict[str, set[str]]:
+    ddl = _ddl()
+    columns: dict[str, set[str]] = {}
+    for match in re.finditer(
+        r"CREATE TABLE IF NOT EXISTS public\.(uc_[a-z_]+) \((.*?)\n\)",
+        ddl,
+        re.S,
+    ):
+        table, body = match.group(1), match.group(2)
+        names: set[str] = set()
+        for line in body.splitlines():
+            stripped = line.strip().rstrip(",")
+            if not stripped:
+                continue
+            if stripped.upper().startswith(
+                ("PRIMARY KEY", "UNIQUE", "FOREIGN KEY", "CONSTRAINT")
+            ) or re.match(r"^CHECK\s*\(", stripped, re.I):
+                continue
+            names.add(stripped.split()[0])
+        columns[table] = names
+    return columns
+
+
+def _top_level_select_items(sql: str) -> tuple[list[str], int]:
+    """Return SELECT-list items and index of top-level FROM."""
+
+    start = sql.find("SELECT")
+    if start < 0:
+        return [], -1
+    i = start + len("SELECT")
+    depth = 0
+    items: list[str] = []
+    current: list[str] = []
+    while i < len(sql):
+        char = sql[i]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if depth == 0 and sql[i : i + 4].upper() == "FROM":
+            items.append("".join(current))
+            return items, i
+        if depth == 0 and char == ",":
+            items.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+        i += 1
+    return items, -1
+
+
+def test_ddl_columns_cover_every_runtime_sql_column() -> None:
+    """Fail offline if a tagged INSERT/SELECT/UPDATE drifts from the DDL."""
+
+    columns = _ddl_table_columns()
+    assert "db_sha256" in columns["uc_generation"]
+    problems: list[str] = []
+    insert_tables: set[str] = set()
+    select_tables: set[str] = set()
+    for name, sql in vars(postgres_module).items():
+        if not name.startswith("SQL_") or not isinstance(sql, str):
+            continue
+        for match in re.finditer(
+            r"INSERT INTO public\.([a-z_]+)\s*\(([^)]*)\)", sql
+        ):
+            table = match.group(1)
+            insert_tables.add(table)
+            if table not in columns:
+                problems.append(f"{name}: table {table} missing from DDL")
+                continue
+            for raw in match.group(2).split(","):
+                column = raw.strip()
+                if column and column not in columns[table]:
+                    problems.append(
+                        f"{name}: INSERT column {table}.{column} missing from DDL"
+                    )
+        for match in re.finditer(
+            r"UPDATE public\.([a-z_]+)\s+SET\s+(.*?)\s+WHERE", sql, re.S
+        ):
+            table = match.group(1)
+            if table not in columns:
+                problems.append(f"{name}: table {table} missing from DDL")
+                continue
+            for column in re.findall(
+                r"([a-z_][a-z0-9_]*)\s*=", match.group(2)
+            ):
+                if column not in columns[table]:
+                    problems.append(
+                        f"{name}: UPDATE column {table}.{column} missing from DDL"
+                    )
+        public_tables = re.findall(r"(?:FROM|JOIN)\s+public\.([a-z_]+)", sql)
+        if not public_tables or not sql.lstrip().startswith("/* uc:") or (
+            not re.search(r"\bSELECT\b", sql)
+        ):
+            continue
+        alias_map: dict[str, str] = {}
+        for table, alias in re.findall(
+            r"(?:FROM|JOIN)\s+public\.([a-z_]+)(?:\s+([a-z_][a-z0-9_]*))?",
+            sql,
+        ):
+            if table in columns:
+                alias_map[table] = table
+                if alias:
+                    alias_map[alias] = table
+        if not alias_map:
+            continue
+        items, _from_index = _top_level_select_items(sql)
+        for item in items:
+            expr = re.sub(r"\s+AS\s+.*$", "", item.strip(), flags=re.S)
+            expr = re.sub(r"^DISTINCT\s+", "", expr, flags=re.I).strip()
+            expr = expr.split("::", 1)[0].strip()
+            if any(token in expr for token in ("(", ")", "*")):
+                continue
+            if not re.fullmatch(
+                r"(?:[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-z0-9_]*", expr
+            ):
+                continue
+            if "." in expr:
+                qualifier, column = expr.split(".", 1)
+                table = alias_map.get(qualifier)
+                if table is None:
+                    continue  # e.g. a LATERAL alias expression
+            else:
+                column = expr
+                unique_tables = set(alias_map.values())
+                table = next(iter(unique_tables)) if len(unique_tables) == 1 else None
+                if table is None:
+                    continue
+            select_tables.add(table)
+            if column not in columns[table]:
+                problems.append(
+                    f"{name}: SELECT column {table}.{column} missing from DDL"
+                )
+    assert not problems, "\n".join(problems)
+    assert {
+        "uc_generation",
+        "uc_document",
+        "uc_document_alias",
+        "uc_identifier",
+        "uc_chunk",
+        "uc_turn",
+        "uc_session",
+        "uc_session_conflict",
+        "uc_session_state",
+        "uc_source_state",
+        "uc_identity_map",
+    } <= insert_tables
+    assert {
+        "uc_generation",
+        "uc_document",
+        "uc_document_alias",
+        "uc_identifier",
+        "uc_chunk",
+        "uc_turn",
+        "uc_session_conflict",
+        "uc_session_state",
+        "uc_activation",
+        "uc_prune_plan",
+    } <= select_tables
+
+
+def test_validate_foreign_key_query_covers_generation_scoped_tables() -> None:
+    sql = postgres_module.SQL_VALIDATE_FOREIGN_KEYS
+    for table in GENERATION_SCOPED_TABLES:
+        assert f"public.{table} x" in sql, table
+    assert "AS dangling_turns" in sql
+    assert "AS dangling_aliases" in sql
+    assert "AS dangling_identifiers" in sql
+    assert "AS dangling_chunks" in sql
 
 
 def test_per_generation_partial_hnsw_ddl() -> None:

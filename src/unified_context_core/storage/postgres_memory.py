@@ -1184,17 +1184,57 @@ class MemoryPostgresClient:
                 for row in generation["chunks"]
                 if row["document_uri"] not in doc_uris
             )
-            orphan_rows = sum(
+            session_keys = {
+                (row["silo"], row["session_id"]) for row in generation["sessions"]
+            }
+            dangling_turns = sum(
                 1
-                for row in generation["chunks"]
-                if row["generation_id"] not in self.generations
+                for row in generation["turns"]
+                if (row["silo"], row["session_id"]) not in session_keys
             )
+
+            def _orphan_rows(rows: Sequence[Mapping[str, Any]]) -> int:
+                return sum(
+                    1
+                    for row in rows
+                    if row.get("generation_id") not in self.generations
+                )
+
             return [
                 {
                     "dangling_aliases": dangling_aliases,
                     "dangling_identifiers": dangling_identifiers,
                     "dangling_chunks": dangling_chunks,
-                    "orphan_generation_rows": orphan_rows,
+                    "dangling_turns": dangling_turns,
+                    "orphan_document_rows": _orphan_rows(
+                        generation["documents"]
+                    ),
+                    "orphan_document_alias_rows": _orphan_rows(
+                        generation["aliases"]
+                    ),
+                    "orphan_identifier_rows": _orphan_rows(
+                        generation["identifiers"]
+                    ),
+                    "orphan_chunk_rows": _orphan_rows(generation["chunks"]),
+                    "orphan_source_state_rows": _orphan_rows(
+                        generation["source_states"]
+                    ),
+                    "orphan_identity_map_rows": _orphan_rows(
+                        generation["identity"]
+                    ),
+                    "orphan_tombstone_rows": _orphan_rows(
+                        generation["tombstones"]
+                    ),
+                    "orphan_session_rows": _orphan_rows(
+                        generation["sessions"]
+                    ),
+                    "orphan_turn_rows": _orphan_rows(generation["turns"]),
+                    "orphan_session_conflict_rows": _orphan_rows(
+                        generation["conflicts"]
+                    ),
+                    "orphan_session_state_rows": _orphan_rows(
+                        generation["session_states"]
+                    ),
                 }
             ]
         if tag == "validate_read_query":

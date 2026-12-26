@@ -1205,6 +1205,7 @@ def run_postgres_suite(
                 assert first_column.startswith("generation_id TEXT NOT NULL"), table
                 assert "PRIMARY KEY (generation_id" in body, table
             assert "PRIMARY KEY (generation_id, uri)" in joined
+            assert "db_sha256 TEXT NOT NULL" in joined
             assert "uc_document_alias_lookup ON public.uc_document_alias (generation_id, alias)" in joined
             assert "uc_document_uri_trgm" in joined
             assert "gin_trgm_ops" in joined
@@ -1513,6 +1514,19 @@ def run_postgres_suite(
             assert "FOREIGN_KEY_CHECK_FAILED" in fk_report.errors
 
             _restore()
+            validate_client.generations["validate-gen"]["source_states"].append(
+                {
+                    "generation_id": "missing-generation",
+                    "source_instance": "orphan-source",
+                    "state_json": {},
+                }
+            )
+            orphan_report = admin.validate(locator)
+            assert not orphan_report.valid
+            assert orphan_report.foreign_key_check == "FAIL"
+            assert "FOREIGN_KEY_CHECK_FAILED" in orphan_report.errors
+
+            _restore()
             validate_client.generations["validate-gen"]["documents"][0][
                 "tsv"
             ] = None
@@ -1558,6 +1572,7 @@ def run_postgres_suite(
                     "chunk_text",
                     "document_hash",
                     "dangling_alias",
+                    "orphan_generation_row",
                     "fts_tsv_missing",
                     "missing_table",
                     "metadata_invalid",

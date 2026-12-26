@@ -164,6 +164,7 @@ def postgres_schema_ddl(
     content_fingerprint TEXT NOT NULL,
     coverage_fingerprint TEXT NOT NULL,
     content_coverage_fingerprint TEXT NOT NULL,
+    db_sha256 TEXT NOT NULL,
     hnsw_index_name TEXT
 )""",
         f"""CREATE TABLE IF NOT EXISTS {p}uc_document (

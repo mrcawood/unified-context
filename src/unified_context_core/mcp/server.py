@@ -171,19 +171,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     transport = service.config.runtime.transport
     validated = validate_transport_security(transport)
     server = build_server(service)
-    if validated.mode == "stdio":
-        server.run(transport="stdio")
-        return 0
-    if validated.mode == "loopback":
-        server.settings.host = validated.bind_address or "127.0.0.1"
-        server.run(transport="streamable-http")
-        return 0
-    raise CoreError(
-        ErrorCode.POLICY_VIOLATION,
-        "non-loopback serving requires an adapter-local authenticator",
-        field_name="runtime.transport",
-        reason="AUTHN_UNRESOLVED",
-    )
+    try:
+        if validated.mode == "stdio":
+            server.run(transport="stdio")
+            return 0
+        if validated.mode == "loopback":
+            server.settings.host = validated.bind_address or "127.0.0.1"
+            server.run(transport="streamable-http")
+            return 0
+        raise CoreError(
+            ErrorCode.POLICY_VIOLATION,
+            "non-loopback serving requires an adapter-local authenticator",
+            field_name="runtime.transport",
+            reason="AUTHN_UNRESOLVED",
+        )
+    finally:
+        tool_impl.close_reader(service)
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised via subprocess
