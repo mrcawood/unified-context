@@ -1674,7 +1674,7 @@ class IndexMetadata:
         _require(
             self.storage_schema_version == STORAGE_SCHEMA_VERSION,
             "index_metadata.storage_schema_version",
-            "must be 3.0.0",
+            "must be 3.1.0",
         )
         validate_source_id(self.backend_id, field_name="index_metadata.backend_id")
         _sha256(self.config_fingerprint, "index_metadata.config_fingerprint")

@@ -14,7 +14,7 @@ silo adapter and it does not open or create an index.
 - Console entry: `unified-context-core = unified_context_core.cli:main`
 - Config/policy schema: `1.0.0`
 - Document/turn schema: `1.0.0`
-- Storage schema: `3.0.0` (the SQLite implementation is a later package)
+- Storage schema: `3.1.0` (the SQLite implementation is a later package)
 - Snapshot envelope: `2.0.0`
 - Backend contract: `storage-retrieval-v1`
 

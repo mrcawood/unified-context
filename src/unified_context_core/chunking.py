@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import math
 import re
 from typing import Iterable, Sequence
 
 CHUNKER_VERSION = "chunker-v1"
 DEFAULT_TOKENIZER_ID = "core-lexemes-v1"
+MIN_TOKENS_FLOOR = 200
+MAX_TOKENS_CEILING = 400
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.*)$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _VERSION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -28,6 +31,16 @@ def _tokenize_text(text: str) -> tuple[str, ...]:
         for token in _LEXEME_RE.findall(text)
         if token.strip(_STRIP_CHARS)
     )
+
+
+_TOKENIZERS = {DEFAULT_TOKENIZER_ID: _tokenize_text}
+
+
+def count_tokens(text: str, *, tokenizer_id: str = DEFAULT_TOKENIZER_ID) -> int:
+    tokenizer = _TOKENIZERS.get(tokenizer_id)
+    if tokenizer is None:
+        raise ValueError(f"unsupported tokenizer_id: {tokenizer_id}")
+    return len(tokenizer(text))
 
 
 @dataclass(frozen=True)
@@ -47,11 +60,16 @@ class ChunkingPolicy:
             self.tokenizer_id
         ) is None:
             raise ValueError("tokenizer_id must be a version token")
-        if isinstance(self.min_tokens, bool) or self.min_tokens < 1:
-            raise ValueError("min_tokens must be >= 1")
+        if self.tokenizer_id not in _TOKENIZERS:
+            raise ValueError("unsupported tokenizer_id")
+        if (
+            isinstance(self.min_tokens, bool)
+            or self.min_tokens < MIN_TOKENS_FLOOR
+        ):
+            raise ValueError("min_tokens must be >= 200")
         if isinstance(self.max_tokens, bool) or self.max_tokens < self.min_tokens:
             raise ValueError("max_tokens must be >= min_tokens")
-        if self.max_tokens > 400:
+        if self.max_tokens > MAX_TOKENS_CEILING:
             raise ValueError("max_tokens must be <= 400")
         if isinstance(self.overlap_tokens, bool) or self.overlap_tokens < 0:
             raise ValueError("overlap_tokens must be >= 0")
@@ -124,6 +142,16 @@ def _token_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _truncate_value(value: object, token_limit: int) -> str:
+    text = "" if value is None else str(value)
+    if token_limit <= 0:
+        return ""
+    spans = _token_spans(text)
+    if len(spans) <= token_limit:
+        return text
+    return text[: spans[token_limit - 1][1]]
+
+
 def _tail_text(text: str, token_limit: int) -> str:
     if token_limit <= 0 or not text:
         return ""
@@ -134,22 +162,122 @@ def _tail_text(text: str, token_limit: int) -> str:
     return text[spans[start_index][0] :].strip()
 
 
-def _split_by_tokens(text: str, max_tokens: int) -> list[str]:
+def _split_text_by_tokens(text: str, max_tokens: int) -> list[str]:
+    if max_tokens <= 0:
+        return []
+    if _count_tokens(text) <= max_tokens:
+        return [text.strip()] if text.strip() else []
     spans = _token_spans(text)
-    if len(spans) <= max_tokens or max_tokens <= 0:
-        return [text] if text.strip() else []
+    if not spans:
+        return [text.strip()] if text.strip() else []
     parts: list[str] = []
     start = 0
-    for index in range(max_tokens, len(spans), max_tokens):
-        boundary = spans[index][0]
-        piece = text[start:boundary].strip()
-        if piece:
-            parts.append(piece)
-        start = boundary
+    count = 0
+    for token_start, _token_end in spans:
+        if count >= max_tokens:
+            piece = text[start:token_start].strip()
+            if piece:
+                parts.append(piece)
+            start = token_start
+            count = 0
+        count += 1
     tail = text[start:].strip()
     if tail:
         parts.append(tail)
     return parts
+
+
+def _is_fence_block(text: str) -> bool:
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return False
+    opening = _FENCE_RE.match(lines[0])
+    if opening is None:
+        return False
+    marker = opening.group(1)
+    for line in reversed(lines[1:]):
+        if not line.strip():
+            continue
+        closing = _FENCE_RE.match(line)
+        return closing is not None and closing.group(1) == marker
+    return False
+
+
+def _split_fence_block(text: str, max_tokens: int) -> list[str]:
+    lines = text.splitlines(keepends=True)
+    if len(lines) < 2:
+        return _split_text_by_tokens(text, max_tokens)
+    opening = lines[0]
+    marker_match = _FENCE_RE.match(opening)
+    if marker_match is None:
+        return _split_text_by_tokens(text, max_tokens)
+    marker = marker_match.group(1)
+    closing_index = None
+    for index in range(len(lines) - 1, 0, -1):
+        if not lines[index].strip():
+            continue
+        match = _FENCE_RE.match(lines[index])
+        if match is not None and match.group(1) == marker:
+            closing_index = index
+        break
+    if closing_index is None:
+        return _split_text_by_tokens(text, max_tokens)
+    closing = lines[closing_index]
+    inner = lines[1:closing_index]
+    opener = opening if opening.endswith("\n") else opening + "\n"
+    wrapper_tokens = _count_tokens(opener + closing)
+    inner_budget = max(1, max_tokens - wrapper_tokens)
+    if inner_budget <= 0:
+        return _split_text_by_tokens(text, max_tokens)
+    segments: list[str] = []
+    for line in inner:
+        if _count_tokens(line) <= inner_budget:
+            segments.append(line)
+        else:
+            for piece in _split_text_by_tokens(line, inner_budget):
+                segments.append(piece + ("\n" if not piece.endswith("\n") else ""))
+    if not segments:
+        return [text.strip()]
+    total_inner = sum(_count_tokens(segment) for segment in segments)
+    piece_count = max(1, math.ceil(total_inner / inner_budget))
+    target = total_inner / piece_count
+    pieces: list[str] = []
+    current: list[str] = []
+    current_tokens = 0
+    for segment in segments:
+        tokens = _count_tokens(segment)
+        if current and (
+            current_tokens + tokens > inner_budget
+            or (
+                len(pieces) < piece_count - 1
+                and current_tokens >= target
+            )
+        ):
+            pieces.append("".join(current))
+            current = []
+            current_tokens = 0
+        current.append(segment)
+        current_tokens += tokens
+    if current:
+        pieces.append("".join(current))
+    wrapped: list[str] = []
+    for inner_text in pieces:
+        if not inner_text.endswith("\n"):
+            inner_text += "\n"
+        candidate = opener + inner_text + closing
+        if _count_tokens(candidate) > max_tokens:
+            wrapped.extend(_split_text_by_tokens(candidate, max_tokens))
+        else:
+            wrapped.append(candidate.strip())
+    return wrapped
+
+
+def _split_block(text: str, max_tokens: int) -> list[str]:
+    if not text.strip():
+        return []
+    if _is_fence_block(text):
+        return _split_fence_block(text, max_tokens)
+    return _split_text_by_tokens(text, max_tokens)
 
 
 def _blocks(body: str) -> list[tuple[str, str]]:
@@ -198,7 +326,24 @@ def _blocks(body: str) -> list[tuple[str, str]]:
     return [(heading_value, text) for heading_value, text in blocks if text.strip()]
 
 
-def _prefix(document, heading: str) -> str:
+def _sections(blocks: Iterable[tuple[str, str]]) -> list[tuple[str, list[str]]]:
+    sections: list[tuple[str, list[str]]] = []
+    current_heading: str | None = None
+    current_texts: list[str] = []
+    for heading, text in blocks:
+        if current_heading is None or heading == current_heading:
+            current_heading = heading
+            current_texts.append(text)
+            continue
+        sections.append((current_heading, current_texts))
+        current_heading = heading
+        current_texts = [text]
+    if current_heading is not None and current_texts:
+        sections.append((current_heading, current_texts))
+    return sections
+
+
+def _prefix(document, heading: str, budget: int) -> str:
     metadata = getattr(document, "metadata", {}) or {}
     repo = (
         metadata.get("repository")
@@ -220,13 +365,34 @@ def _prefix(document, heading: str) -> str:
         or metadata.get("revision")
         or "unknown"
     )
-    return (
-        f"repo: {repo}\n"
-        f"path: {path}\n"
-        f"title: {title}\n"
-        f"heading: {heading}\n"
-        f"commit: {commit}"
+    labels = ("repo", "path", "title", "heading", "commit")
+    values = [repo, path, title, heading, commit]
+    full = "\n".join(
+        f"{label}: {value}" for label, value in zip(labels, values)
     )
+    if _count_tokens(full) <= budget:
+        return full
+    label_tokens = sum(_count_tokens(label) for label in labels)
+    available = max(0, budget - label_tokens)
+    counts = [_count_tokens(value) for value in values]
+    while sum(counts) > available:
+        index = max(range(len(values)), key=lambda position: counts[position])
+        if counts[index] <= 0:
+            break
+        counts[index] -= 1
+    truncated = [
+        _truncate_value(value, limit)
+        for value, limit in zip(values, counts)
+    ]
+    result = "\n".join(
+        f"{label}: {value}" for label, value in zip(labels, truncated)
+    )
+    while _count_tokens(result) > budget:
+        spans = _token_spans(result)
+        if not spans:
+            break
+        result = result[: spans[-1][0]].rstrip()
+    return result
 
 
 def _resolve_chunking_policy(policy: object | None) -> ChunkingPolicy:
@@ -242,59 +408,154 @@ def _resolve_chunking_policy(policy: object | None) -> ChunkingPolicy:
     return ChunkingPolicy()
 
 
+def _pack_pieces(
+    pieces: Sequence[str], max_body: int, min_body: int
+) -> list[list[str]]:
+    atoms: list[str] = []
+    for piece in pieces:
+        if _count_tokens(piece) > max_body:
+            atoms.extend(_split_block(piece, max_body))
+        else:
+            atoms.append(piece)
+    groups: list[list[str]] = []
+    current: list[str] = []
+    current_tokens = 0
+    for atom in atoms:
+        tokens = _count_tokens(atom)
+        if current and (
+            current_tokens + tokens > max_body or current_tokens >= min_body
+        ):
+            groups.append(current)
+            current = []
+            current_tokens = 0
+        current.append(atom)
+        current_tokens += tokens
+    if current:
+        groups.append(current)
+    attempts = 0
+    while attempts < 20:
+        attempts += 1
+        changed = False
+        for index in range(len(groups)):
+            if sum(_count_tokens(atom) for atom in groups[index]) >= min_body:
+                continue
+            if len(groups) == 1:
+                break
+            neighbor = index + 1 if index + 1 < len(groups) else index - 1
+            left_index = min(index, neighbor)
+            right_index = max(index, neighbor)
+            combined = groups[left_index] + groups[right_index]
+            total = sum(_count_tokens(atom) for atom in combined)
+            if total <= max_body:
+                replacement = [combined]
+            else:
+                largest = max(_count_tokens(atom) for atom in combined)
+                if largest > total / 2:
+                    continue
+                target = total / 2
+                left: list[str] = []
+                right: list[str] = []
+                left_tokens = 0
+                for atom in combined:
+                    tokens = _count_tokens(atom)
+                    if not right and left_tokens + tokens <= max_body and (
+                        left_tokens < target or not left
+                    ):
+                        left.append(atom)
+                        left_tokens += tokens
+                    else:
+                        right.append(atom)
+                if not left or not right:
+                    continue
+                right_tokens = sum(_count_tokens(atom) for atom in right)
+                if right_tokens > max_body:
+                    continue
+                if left_tokens < min_body and right_tokens < min_body:
+                    continue
+                replacement = [left, right]
+            if replacement == groups[left_index : right_index + 1]:
+                continue
+            groups[left_index : right_index + 1] = replacement
+            changed = True
+            break
+        if not changed:
+            break
+    return groups
+
+
 def chunk_document(
     document, *, policy: object | None = None
 ) -> tuple[Chunk, ...]:
     chunking = _resolve_chunking_policy(policy)
     raw_blocks = _blocks(getattr(document, "body", "") or "")
-    max_prefix = max(
-        (_count_tokens(_prefix(document, heading)) for heading, _ in raw_blocks),
-        default=0,
+    if not raw_blocks:
+        return ()
+    prefix_budget = min(80, max(10, chunking.max_tokens // 4))
+    max_overlap_cap = min(
+        chunking.overlap_tokens,
+        max(0, int(round(chunking.max_tokens * 0.15))),
     )
-    body_budget = max(
-        1, chunking.max_tokens - chunking.overlap_tokens - max_prefix
-    )
-    split_blocks: list[tuple[str, str]] = []
-    for heading, text in raw_blocks:
-        for piece in _split_by_tokens(text, body_budget):
-            split_blocks.append((heading, piece))
-    packed: list[tuple[str, str]] = []
-    current_heading = ""
-    current_parts: list[str] = []
-    current_tokens = 0
-    for heading, text in split_blocks:
-        tokens = _count_tokens(text)
-        if current_parts and current_tokens + tokens > body_budget:
-            packed.append((current_heading, "".join(current_parts)))
-            current_parts = []
-            current_tokens = 0
-            current_heading = ""
-        if not current_parts:
-            current_heading = heading
-        current_parts.append(text)
-        current_tokens += tokens
-    if current_parts:
-        packed.append((current_heading, "".join(current_parts)))
     chunks: list[Chunk] = []
+    ordinal = 0
     previous_body = ""
-    for ordinal, (heading, body_text) in enumerate(packed):
-        overlap = _tail_text(previous_body, chunking.overlap_tokens)
-        prefix = _prefix(document, heading)
-        final_text = prefix + "\n" + (overlap + "\n" if overlap else "") + body_text
-        final_text = final_text.strip()
-        token_count = _count_tokens(final_text)
-        chunks.append(
-            Chunk(
-                chunk_id=chunk_id(str(getattr(document, "uri", "")), ordinal),
-                document_uri=str(getattr(document, "uri", "")),
-                ordinal=ordinal,
-                text=final_text,
-                heading=heading,
-                token_count=token_count,
-                content_sha256=hashlib.sha256(final_text.encode()).hexdigest(),
+    for heading, texts in _sections(raw_blocks):
+        prefix = _prefix(document, heading, prefix_budget)
+        prefix_tokens = _count_tokens(prefix)
+        max_body = max(1, chunking.max_tokens - prefix_tokens - max_overlap_cap)
+        min_body = max(1, chunking.min_tokens - prefix_tokens)
+        min_body = min(min_body, max_body)
+        atom_size = max(20, min(60, max_body // 5))
+        pieces: list[str] = []
+        for text in texts:
+            if _is_fence_block(text):
+                pieces.extend(_split_block(text, max_body))
+            else:
+                pieces.extend(_split_block(text, atom_size))
+        for group in _pack_pieces(pieces, max_body, min_body):
+            body_text = "".join(group).strip()
+            if not body_text:
+                continue
+            previous_tokens = _count_tokens(previous_body)
+            overlap_limit = min(
+                chunking.overlap_tokens,
+                max(0, int(round(previous_tokens * 0.15))),
             )
-        )
-        previous_body = body_text
+            overlap = _tail_text(previous_body, overlap_limit)
+            if (
+                "```" in overlap
+                or "```" in body_text
+                or "~~~" in overlap
+                or "~~~" in body_text
+            ):
+                overlap = ""
+            prefix_heading = _prefix(document, heading, prefix_budget)
+            final_text = prefix_heading + "\n" + (
+                overlap + "\n" if overlap else ""
+            ) + body_text
+            final_text = final_text.strip()
+            while _count_tokens(final_text) > chunking.max_tokens and overlap:
+                overlap_limit = max(0, overlap_limit - 1)
+                overlap = _tail_text(previous_body, overlap_limit)
+                final_text = (
+                    prefix_heading
+                    + "\n"
+                    + (overlap + "\n" if overlap else "")
+                    + body_text
+                ).strip()
+            token_count = _count_tokens(final_text)
+            chunks.append(
+                Chunk(
+                    chunk_id=chunk_id(str(getattr(document, "uri", "")), ordinal),
+                    document_uri=str(getattr(document, "uri", "")),
+                    ordinal=ordinal,
+                    text=final_text,
+                    heading=heading,
+                    token_count=token_count,
+                    content_sha256=hashlib.sha256(final_text.encode()).hexdigest(),
+                )
+            )
+            previous_body = body_text
+            ordinal += 1
     return tuple(chunks)
 
 
@@ -307,6 +568,20 @@ def chunk_documents(
     return tuple(chunks)
 
 
+def chunk_document_uris(candidates: Iterable[object]) -> tuple[str, ...]:
+    """Deduplicate chunk candidates by parent document URI, preserving order."""
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in candidates:
+        uri = str(getattr(candidate, "document_uri", "") or "")
+        if not uri or uri in seen:
+            continue
+        seen.add(uri)
+        ordered.append(uri)
+    return tuple(ordered)
+
+
 __all__ = [
     "CHUNKER_VERSION",
     "DEFAULT_TOKENIZER_ID",
@@ -314,6 +589,8 @@ __all__ = [
     "ChunkCandidate",
     "ChunkingPolicy",
     "chunk_document",
+    "chunk_document_uris",
     "chunk_documents",
     "chunk_id",
+    "count_tokens",
 ]

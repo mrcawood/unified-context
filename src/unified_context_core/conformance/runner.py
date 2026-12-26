@@ -578,7 +578,7 @@ def _make_index_metadata(
         built_at=FIXED_BUILT_AT,
         core_version=CORE_VERSION,
         contract_version="1.0.0",
-        storage_schema_version="3.0.0",
+        storage_schema_version="3.1.0",
         backend_id="sqlite",
         config_fingerprint=empty_hash,
         policy_fingerprint=policy_fingerprint,

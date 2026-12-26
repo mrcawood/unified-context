@@ -9,7 +9,7 @@
 | MCP contract | `1.0.0` |
 | Config/policy schema | `1.0.0` |
 | Normalized document/turn schema | `1.0.0` |
-| SQLite storage schema | `3.0.0` |
+| SQLite storage schema | `3.1.0` |
 | Snapshot envelope | `2.0.0` |
 | Backend contract | `storage-retrieval-v1` |
 | Identity map | `1.0.0` |

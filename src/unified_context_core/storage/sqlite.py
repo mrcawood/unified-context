@@ -32,6 +32,8 @@ from ..chunking import (
     ChunkCandidate,
     ChunkingPolicy,
     chunk_document,
+    chunk_id as _chunk_id,
+    count_tokens as _count_chunk_tokens,
 )
 from ..connectors.base import (
     DELTA,
@@ -773,7 +775,7 @@ class SQLiteIndexWriter:
             chunk_records = tuple(chunks)
             eligible_uris = {document.uri for document in eligible_documents}
             seen_chunk_ids: set[str] = set()
-            seen_ordinals: set[tuple[str, int]] = set()
+            ordinals_by_document: dict[str, list[int]] = {}
             for chunk in chunk_records:
                 if not isinstance(chunk, Chunk):
                     raise CoreError(
@@ -789,8 +791,62 @@ class SQLiteIndexWriter:
                         field_name="chunks",
                         reason="CHUNK_PARENT_INVALID",
                     )
-                key = (chunk.document_uri, chunk.ordinal)
-                if chunk.chunk_id in seen_chunk_ids or key in seen_ordinals:
+                if not isinstance(chunk.text, str) or not chunk.text.strip():
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk text must be non-empty",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if not isinstance(chunk.heading, str):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk heading must be a string",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if (
+                    isinstance(chunk.ordinal, bool)
+                    or not isinstance(chunk.ordinal, int)
+                    or chunk.ordinal < 0
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk ordinal must be a non-negative integer",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                expected_chunk_id = _chunk_id(chunk.document_uri, chunk.ordinal)
+                if chunk.chunk_id != expected_chunk_id:
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk_id must match document_uri and ordinal",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if (
+                    chunk.content_sha256
+                    != hashlib.sha256(chunk.text.encode()).hexdigest()
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk content_sha256 does not match text",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if chunk.token_count != _count_chunk_tokens(
+                    chunk.text,
+                    tokenizer_id=chunking_policy.tokenizer_id,
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk token_count does not match tokenizer",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if chunk.chunk_id in seen_chunk_ids or chunk.ordinal in ordinals_by_document.get(
+                    chunk.document_uri, []
+                ):
                     raise CoreError(
                         ErrorCode.POLICY_VIOLATION,
                         "duplicate chunk identity or ordinal",
@@ -798,7 +854,17 @@ class SQLiteIndexWriter:
                         reason="CHUNK_IDENTITY_DUPLICATE",
                     )
                 seen_chunk_ids.add(chunk.chunk_id)
-                seen_ordinals.add(key)
+                ordinals_by_document.setdefault(chunk.document_uri, []).append(
+                    chunk.ordinal
+                )
+            for ordinals in ordinals_by_document.values():
+                if sorted(ordinals) != list(range(len(ordinals))):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk ordinals must be contiguous from zero",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
         metadata = replace(
             metadata,
             document_count=len(eligible_documents),
@@ -1337,6 +1403,8 @@ class SQLiteIndexReader:
         self._metadata: IndexMetadata | None = None
         self._documents: tuple[Document, ...] | None = None
         self._chunks: tuple[Chunk, ...] | None = None
+        self._chunk_tokens_by_id: dict[str, tuple[str, ...]] | None = None
+        self._chunk_token_index: _TokenIndex | None = None
         self._resolved_silo: str | None = silo
         self._silo_resolved = silo is not None
         self._lazy_documents = _LazyDocuments(self)
@@ -1423,6 +1491,22 @@ class SQLiteIndexReader:
             return []
         return [str(row[0]) for row in rows]
 
+    def _chunk_token_data(self) -> tuple[_TokenIndex, dict[str, tuple[str, ...]]]:
+        if self._chunk_token_index is None or self._chunk_tokens_by_id is None:
+            chunks = self.all_chunks()
+            tokenize = getattr(self.policy, "tokenize", None)
+            tokens_by_id = {
+                chunk.chunk_id: (
+                    tuple(tokenize(chunk.text))
+                    if callable(tokenize)
+                    else tokenize_text(chunk.text)
+                )
+                for chunk in chunks
+            }
+            self._chunk_tokens_by_id = tokens_by_id
+            self._chunk_token_index = _build_token_index(tokens_by_id)
+        return self._chunk_token_index, self._chunk_tokens_by_id
+
     def chunk_candidates(
         self, query: object, limit: int
     ) -> tuple[ChunkCandidate, ...]:
@@ -1438,16 +1522,7 @@ class SQLiteIndexReader:
         if not chunks:
             return ()
         by_id = {chunk.chunk_id: chunk for chunk in chunks}
-        tokenize = getattr(self.policy, "tokenize", None)
-        tokens_by_id = {
-            chunk.chunk_id: (
-                tuple(tokenize(chunk.text))
-                if callable(tokenize)
-                else tokenize_text(chunk.text)
-            )
-            for chunk in chunks
-        }
-        token_index = _build_token_index(tokens_by_id)
+        token_index, _tokens_by_id = self._chunk_token_data()
         unique_terms = tuple(sorted(query_terms))
         stats = CorpusStatistics(
             document_count=token_index.document_count,
@@ -1511,14 +1586,9 @@ class SQLiteIndexReader:
         scorer_id = getattr(
             lexical_profile, "scorer_id", "portable-bm25-v1"
         )
-        try:
-            ordered_ids = scorer_for(scorer_id).score(
-                query, tuple(lexical_candidates), lexical_profile
-            )
-        except Exception:
-            ordered_ids = tuple(
-                candidate.uri for candidate in lexical_candidates
-            )
+        ordered_ids = scorer_for(scorer_id).score(
+            query, tuple(lexical_candidates), lexical_profile
+        )
         features_by_id = {
             candidate.uri: candidate.features
             for candidate in lexical_candidates

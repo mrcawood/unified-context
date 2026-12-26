@@ -50,6 +50,7 @@ from ..retrieval.lexical import (
     scorer_for,
 )
 from ..retrieval.pipeline import InMemoryRepository, RetrievalPipeline
+from ..chunking import chunk_document_uris
 from ..retrieval.rrf import rrf_scores
 from ..retrieval.vector import (
     VectorQuery,
@@ -1142,6 +1143,10 @@ def run_backend_suite(
             assert candidates
             valid_uris = {document.uri for document in documents}
             assert all(candidate.document_uri in valid_uris for candidate in candidates)
+            ranked_document_uris = chunk_document_uris(candidates)
+            assert len(ranked_document_uris) == len(
+                {candidate.document_uri for candidate in candidates}
+            )
             response = RetrievalPipeline(
                 policy=profile.policy, repository=reader
             ).search(query_text, 10)
@@ -1152,6 +1157,7 @@ def run_backend_suite(
                 "chunker_version": stored_metadata.chunker_version,
                 "tokenizer_id": stored_metadata.tokenizer_id,
                 "chunk_candidates": len(candidates),
+                "chunk_document_uris": len(ranked_document_uris),
             }
 
         run_case("normalized_records", normalized_records)
