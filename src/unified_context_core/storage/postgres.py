@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+import threading
 from typing import Any, Mapping, Protocol, Sequence
 
 from ..chunking import (
@@ -158,29 +159,70 @@ class DBAPIClient:
         self._connection = psycopg.connect(dsn)
         self._connection.autocommit = False
         self._snapshot_started = False
+        self._lock = threading.RLock()
+
+    def _reset_after_failure(self) -> None:
+        """Roll back an aborted transaction and clear snapshot state."""
+
+        self._snapshot_started = False
+        rollback = getattr(self._connection, "rollback", None)
+        if callable(rollback):
+            try:
+                rollback()
+            except Exception:
+                pass
 
     def begin_read_snapshot(self) -> None:
-        if self._snapshot_started:
-            return
-        with self._connection.cursor() as cursor:
-            cursor.execute(
-                "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
-            )
-        self._snapshot_started = True
+        with self._lock:
+            if self._snapshot_started:
+                return
+            try:
+                with self._connection.cursor() as cursor:
+                    cursor.execute(
+                        "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+                    )
+            except Exception:
+                self._reset_after_failure()
+                raise
+            self._snapshot_started = True
+
+    def end_read_snapshot(self) -> None:
+        """End any pinned read snapshot so a shared connection sees new commits."""
+
+        with self._lock:
+            if not self._snapshot_started:
+                return
+            self._snapshot_started = False
+            rollback = getattr(self._connection, "rollback", None)
+            if callable(rollback):
+                try:
+                    rollback()
+                except Exception:
+                    pass
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> None:
-        with self._connection.cursor() as cursor:
-            cursor.execute(sql, tuple(params))
+        with self._lock:
+            try:
+                with self._connection.cursor() as cursor:
+                    cursor.execute(sql, tuple(params))
+            except Exception:
+                self._reset_after_failure()
+                raise
 
     def fetchall(
         self, sql: str, params: Sequence[Any] = ()
     ) -> list[Mapping[str, Any]]:
-        with self._connection.cursor() as cursor:
-            cursor.execute(sql, tuple(params))
-            columns = [column.name for column in cursor.description or ()]
-            return [
-                dict(zip(columns, row)) for row in cursor.fetchall()
-            ]
+        with self._lock:
+            try:
+                with self._connection.cursor() as cursor:
+                    cursor.execute(sql, tuple(params))
+                    columns = [column.name for column in cursor.description or ()]
+                    return [
+                        dict(zip(columns, row)) for row in cursor.fetchall()
+                    ]
+            except Exception:
+                self._reset_after_failure()
+                raise
 
     def fetchone(
         self, sql: str, params: Sequence[Any] = ()
@@ -189,16 +231,27 @@ class DBAPIClient:
         return rows[0] if rows else None
 
     def begin(self) -> None:
-        self._connection.autocommit = False
+        with self._lock:
+            self._connection.autocommit = False
 
     def commit(self) -> None:
-        self._connection.commit()
+        with self._lock:
+            try:
+                self._connection.commit()
+            finally:
+                self._snapshot_started = False
 
     def rollback(self) -> None:
-        self._connection.rollback()
+        with self._lock:
+            try:
+                self._connection.rollback()
+            finally:
+                self._snapshot_started = False
 
     def close(self) -> None:
-        self._connection.close()
+        with self._lock:
+            self._snapshot_started = False
+            self._connection.close()
 
 
 def _resolve_options(config: object | None) -> Mapping[str, Any]:
@@ -700,6 +753,10 @@ SQL_SELECT_SESSION_STATES = (
     "source_revision, observed_at FROM public.uc_session_state "
     "WHERE generation_id = %s ORDER BY silo, session_id, source_instance, "
     "producer_id"
+)
+SQL_SELECT_FIRST_PRUNE_HISTORY = (
+    "/* uc:select_first_prune_history */ SELECT build_id FROM "
+    "public.uc_prune_plan WHERE first_prune_authorized = TRUE LIMIT 1"
 )
 SQL_SELECT_TOMBSTONES = (
     "/* uc:select_tombstones */ SELECT tombstones.* FROM public.uc_tombstone "
@@ -1485,6 +1542,89 @@ class PostgresIndexReader:
         self._pin_snapshot()
         return self._client
 
+    def _recover_after_failure(self, client: PostgresClient) -> None:
+        """Reset a shared connection after a failed statement."""
+
+        self._snapshot_pinned = False
+        rollback = getattr(client, "rollback", None)
+        if callable(rollback):
+            try:
+                rollback()
+            except Exception:
+                pass
+
+    def _fetchall(
+        self, sql: str, params: Sequence[Any] = ()
+    ) -> list[Mapping[str, Any]]:
+        client = self._get_client()
+        try:
+            return client.fetchall(sql, params)
+        except Exception:
+            self._recover_after_failure(client)
+            raise
+
+    def _fetchone(
+        self, sql: str, params: Sequence[Any] = ()
+    ) -> Mapping[str, Any] | None:
+        client = self._get_client()
+        try:
+            return client.fetchone(sql, params)
+        except Exception:
+            self._recover_after_failure(client)
+            raise
+
+    def _end_read_snapshot(self) -> None:
+        if not self._snapshot_pinned:
+            return
+        client = self._client
+        self._snapshot_pinned = False
+        if client is None:
+            return
+        end = getattr(client, "end_read_snapshot", None)
+        if callable(end):
+            try:
+                end()
+            except Exception:
+                self._recover_after_failure(client)
+        else:
+            rollback = getattr(client, "rollback", None)
+            if callable(rollback):
+                try:
+                    rollback()
+                except Exception:
+                    pass
+
+    def refresh_active_generation(self) -> str:
+        """Revalidate the active generation for a shared long-lived reader.
+
+        A cached reader must not pin the generation or its derived metadata/
+        tombstone caches across ``activate``/``rollback`` changes to
+        ``uc_activation.active_build_id``.  The read snapshot is ended so a
+        committed pointer change becomes visible, then the pointer is queried
+        again and generation-derived caches are cleared when it changed.
+        """
+
+        if self._explicit_generation is not None:
+            return self._explicit_generation
+        self._end_read_snapshot()
+        row = self._fetchone(SQL_SELECT_ACTIVATION, ())
+        if row is None or not row.get("active_build_id"):
+            self._resolved_generation = None
+            self._metadata = None
+            self._tombstone_cache = None
+            raise CoreError(
+                ErrorCode.INDEX_UNAVAILABLE,
+                "no active postgres generation",
+                field_name="index",
+                reason="INDEX_UNAVAILABLE",
+            )
+        generation_id = str(row["active_build_id"])
+        if generation_id != self._resolved_generation:
+            self._metadata = None
+            self._tombstone_cache = None
+        self._resolved_generation = generation_id
+        return generation_id
+
     def close(self) -> None:
         if self._closed:
             return
@@ -1517,8 +1657,7 @@ class PostgresIndexReader:
     def _generation_id(self) -> str:
         if self._resolved_generation is not None:
             return self._resolved_generation
-        client = self._get_client()
-        row = client.fetchone(SQL_SELECT_ACTIVATION, ())
+        row = self._fetchone(SQL_SELECT_ACTIVATION, ())
         if row is None or not row.get("active_build_id"):
             raise CoreError(
                 ErrorCode.INDEX_UNAVAILABLE,
@@ -1531,8 +1670,7 @@ class PostgresIndexReader:
         return generation_id
 
     def _generation_row(self) -> Mapping[str, Any]:
-        client = self._get_client()
-        rows = client.fetchall(SQL_SELECT_GENERATION, (self._generation_id(),))
+        rows = self._fetchall(SQL_SELECT_GENERATION, (self._generation_id(),))
         if not rows:
             raise CoreError(
                 ErrorCode.INDEX_UNAVAILABLE,
@@ -1602,7 +1740,7 @@ class PostgresIndexReader:
         if not isinstance(uri, str) or not uri:
             return None
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_SELECT_DOCUMENT, (generation_id, uri)
         )
         return self._document(rows[0]) if rows else None
@@ -1612,7 +1750,7 @@ class PostgresIndexReader:
         if not requested:
             return ()
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_SELECT_DOCUMENTS_BY_URIS, (generation_id, requested)
         )
         by_uri = {row["uri"]: self._document(row) for row in rows}
@@ -1620,7 +1758,7 @@ class PostgresIndexReader:
 
     def all_documents(self) -> tuple[Document, ...]:
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(SQL_SELECT_ALL_DOCUMENTS, (generation_id,))
+        rows = self._fetchall(SQL_SELECT_ALL_DOCUMENTS, (generation_id,))
         return tuple(self._document(row) for row in rows)
 
     def get_document_by_alias(self, alias: str) -> Document | None:
@@ -1628,7 +1766,7 @@ class PostgresIndexReader:
             return None
         generation_id = self._require_v3()
         silo = self._silo_scope()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_SELECT_ALIAS_URIS, (generation_id, alias, silo, silo)
         )
         uris = tuple(str(row["doc_uri"]) for row in rows)
@@ -1642,7 +1780,7 @@ class PostgresIndexReader:
         if self.silo is not None:
             return self.silo
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_SELECT_ALL_DOCUMENTS, (generation_id,)
         )
         silos = {str(row["silo"]) for row in rows}
@@ -1655,7 +1793,7 @@ class PostgresIndexReader:
             raise ValueError("identifier limit must be a positive integer")
         generation_id = self._require_v3()
         silo = self._silo_scope()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_IDENTIFIER_SEARCH, (generation_id, value, silo, silo, limit)
         )
         return tuple(str(row["doc_uri"]) for row in rows)
@@ -1665,9 +1803,8 @@ class PostgresIndexReader:
         return self._feature_builder.tokens(text)
 
     def _statistics(self, generation_id: str, terms: Sequence[str]) -> CorpusStatistics:
-        client = self._get_client()
-        stats_row = client.fetchone(SQL_CORPUS_STATS, (generation_id,))
-        term_rows = client.fetchall(
+        stats_row = self._fetchone(SQL_CORPUS_STATS, (generation_id,))
+        term_rows = self._fetchall(
             SQL_TERM_STATS, (generation_id, sorted(set(terms)))
         )
         df = {str(row["term"]): int(row["df"]) for row in term_rows}
@@ -1690,9 +1827,8 @@ class PostgresIndexReader:
     def _chunk_statistics(
         self, generation_id: str, terms: Sequence[str]
     ) -> CorpusStatistics:
-        client = self._get_client()
-        stats_row = client.fetchone(SQL_CHUNK_CORPUS_STATS, (generation_id,))
-        term_rows = client.fetchall(
+        stats_row = self._fetchone(SQL_CHUNK_CORPUS_STATS, (generation_id,))
+        term_rows = self._fetchall(
             SQL_CHUNK_TERM_STATS, (generation_id, sorted(set(terms)))
         )
         df = {str(row["term"]): int(row["df"]) for row in term_rows}
@@ -1730,15 +1866,14 @@ class PostgresIndexReader:
         query_terms = set(getattr(query, "term_values"))
         if not query_terms:
             return ()
-        client = self._get_client()
         normalized = str(getattr(query, "normalized_text", "") or "")
-        tsv_rows = client.fetchall(
+        tsv_rows = self._fetchall(
             SQL_LEXICAL_TSV_CANDIDATES,
             (generation_id, query_config, normalized, limit),
         )
         rows_by_uri = {str(row["uri"]): row for row in tsv_rows}
         if len(rows_by_uri) < limit:
-            fallback_rows = client.fetchall(
+            fallback_rows = self._fetchall(
                 SQL_LEXICAL_FALLBACK_CANDIDATES,
                 (generation_id, sorted(query_terms), limit),
             )
@@ -1771,7 +1906,7 @@ class PostgresIndexReader:
         generation_id = self._require_v3()
         if not phrase_terms:
             return ()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_PHRASE_TERMS, (generation_id, sorted(set(phrase_terms)))
         )
         class _Phrase:
@@ -1794,14 +1929,14 @@ class PostgresIndexReader:
         if not isinstance(document_uri, str) or not document_uri:
             return ()
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_CHUNKS_FOR_DOCUMENT, (generation_id, document_uri)
         )
         return tuple(_chunk_from_row(row) for row in rows)  # type: ignore[arg-type]
 
     def all_chunks(self) -> tuple[Chunk, ...]:
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(SQL_SELECT_ALL_CHUNKS, (generation_id,))
+        rows = self._fetchall(SQL_SELECT_ALL_CHUNKS, (generation_id,))
         return tuple(_chunk_from_row(row) for row in rows)  # type: ignore[arg-type]
 
     def chunk_candidates(self, query: object, limit: int) -> tuple[ChunkCandidate, ...]:
@@ -1820,15 +1955,14 @@ class PostgresIndexReader:
                 field_name="text_search_config",
                 reason="TEXT_SEARCH_CONFIG_MISMATCH",
             )
-        client = self._get_client()
         normalized = str(getattr(query, "normalized_text", "") or "")
-        tsv_rows = client.fetchall(
+        tsv_rows = self._fetchall(
             SQL_CHUNK_TSV_CANDIDATES,
             (generation_id, query_config, normalized, limit),
         )
         rows_by_id = {str(row["chunk_id"]): row for row in tsv_rows}
         if len(rows_by_id) < limit:
-            fallback_rows = client.fetchall(
+            fallback_rows = self._fetchall(
                 SQL_CHUNK_FALLBACK_CANDIDATES,
                 (generation_id, sorted(query_terms), limit),
             )
@@ -1889,7 +2023,7 @@ class PostgresIndexReader:
         if self._tombstone_cache is not None:
             return self._tombstone_cache
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(SQL_SELECT_TOMBSTONES, (generation_id,))
+        rows = self._fetchall(SQL_SELECT_TOMBSTONES, (generation_id,))
         pairs = {
             (str(row["silo"]), str(row["session_id"]))
             for row in rows
@@ -1909,7 +2043,7 @@ class PostgresIndexReader:
         if (silo, session_id) in set(self._tombstones()):  # type: ignore[arg-type]
             return ()
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_SELECT_TURNS,
             (generation_id, silo, session_id, turn_index, turn_index),
         )
@@ -1917,13 +2051,13 @@ class PostgresIndexReader:
 
     def all_turns(self) -> tuple[Turn, ...]:
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(SQL_SELECT_ALL_TURNS, (generation_id,))
+        rows = self._fetchall(SQL_SELECT_ALL_TURNS, (generation_id,))
         turns = tuple(self._turn(row) for row in rows)
         return filter_session_turns(turns, self._tombstones())
 
     def session_conflicts(self) -> tuple[SessionConflict, ...]:
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(SQL_SELECT_CONFLICTS, (generation_id,))
+        rows = self._fetchall(SQL_SELECT_CONFLICTS, (generation_id,))
         conflicts = tuple(
             SessionConflict(
                 silo=str(row["silo"]),
@@ -1942,7 +2076,7 @@ class PostgresIndexReader:
 
     def session_source_states(self) -> tuple[SessionSourceState, ...]:
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_SELECT_SESSION_STATES, (generation_id,)
         )
         states = tuple(
@@ -1966,7 +2100,7 @@ class PostgresIndexReader:
 
     def document_count(self) -> int:
         generation_id = self._require_v3()
-        rows = self._get_client().fetchall(
+        rows = self._fetchall(
             SQL_SELECT_ALL_DOCUMENTS, (generation_id,)
         )
         return len(rows)
@@ -2617,8 +2751,7 @@ class PostgresActivation:
     def _first_prune_required(self) -> bool:
         try:
             rows = self._get_client().fetchall(
-                "/* uc:select_first_prune_history */ SELECT build_id FROM "
-                "public.uc_prune_plan WHERE first_prune_authorized = TRUE LIMIT 1",
+                SQL_SELECT_FIRST_PRUNE_HISTORY,
                 (),
             )
         except Exception:
@@ -2781,6 +2914,7 @@ class _SharedPostgresClient:
         self._config = config
         self._client = client
         self._closed = False
+        self._lock = threading.RLock()
 
     def _raw(self) -> PostgresClient:
         if self._closed:
@@ -2795,41 +2929,83 @@ class _SharedPostgresClient:
         return self._client
 
     def begin_read_snapshot(self) -> None:
-        client = self._raw()
-        begin_snapshot = getattr(client, "begin_read_snapshot", None)
-        if callable(begin_snapshot):
-            begin_snapshot()
+        with self._lock:
+            client = self._raw()
+            begin_snapshot = getattr(client, "begin_read_snapshot", None)
+            if callable(begin_snapshot):
+                begin_snapshot()
+
+    def end_read_snapshot(self) -> None:
+        with self._lock:
+            client = self._raw()
+            end_snapshot = getattr(client, "end_read_snapshot", None)
+            if callable(end_snapshot):
+                end_snapshot()
+            else:
+                rollback = getattr(client, "rollback", None)
+                if callable(rollback):
+                    rollback()
+
+    def _recover(self, client: PostgresClient) -> None:
+        rollback = getattr(client, "rollback", None)
+        if callable(rollback):
+            try:
+                rollback()
+            except Exception:
+                pass
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> None:
-        self._raw().execute(sql, params)
+        with self._lock:
+            client = self._raw()
+            try:
+                client.execute(sql, params)
+            except Exception:
+                self._recover(client)
+                raise
 
     def fetchall(
         self, sql: str, params: Sequence[Any] = ()
     ) -> list[Mapping[str, Any]]:
-        return self._raw().fetchall(sql, params)
+        with self._lock:
+            client = self._raw()
+            try:
+                return client.fetchall(sql, params)
+            except Exception:
+                self._recover(client)
+                raise
 
     def fetchone(
         self, sql: str, params: Sequence[Any] = ()
     ) -> Mapping[str, Any] | None:
-        return self._raw().fetchone(sql, params)
+        with self._lock:
+            client = self._raw()
+            try:
+                return client.fetchone(sql, params)
+            except Exception:
+                self._recover(client)
+                raise
 
     def begin(self) -> None:
-        self._raw().begin()
+        with self._lock:
+            self._raw().begin()
 
     def commit(self) -> None:
-        self._raw().commit()
+        with self._lock:
+            self._raw().commit()
 
     def rollback(self) -> None:
-        self._raw().rollback()
+        with self._lock:
+            self._raw().rollback()
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._client is not None:
-            close = getattr(self._client, "close", None)
-            if callable(close):
-                close()
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            if self._client is not None:
+                close = getattr(self._client, "close", None)
+                if callable(close):
+                    close()
 
 
 class PostgresBackend:

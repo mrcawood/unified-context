@@ -230,6 +230,100 @@ def test_ddl_columns_cover_every_runtime_sql_column() -> None:
     } <= select_tables
 
 
+def test_ddl_columns_cover_subquery_and_inline_tagged_sql_columns() -> None:
+    """Catch drift in subquery expressions and qualified inline SQL columns."""
+
+    columns = _ddl_table_columns()
+    keywords = {
+        "where",
+        "order",
+        "group",
+        "limit",
+        "having",
+        "on",
+        "left",
+        "right",
+        "inner",
+        "outer",
+        "join",
+        "union",
+        "returning",
+    }
+    problems: list[str] = []
+    constants = {
+        name: sql
+        for name, sql in vars(postgres_module).items()
+        if name.startswith("SQL_") and isinstance(sql, str)
+    }
+    assert "SQL_SELECT_FIRST_PRUNE_HISTORY" in constants
+    assert all(sql.lstrip().startswith("/* uc:") for sql in constants.values())
+    for name, sql in constants.items():
+        alias_tables: dict[str, set[str]] = {}
+        for table, alias in re.findall(
+            r"(?:FROM|JOIN)\s+public\.([a-z_]+)(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?",
+            sql,
+            flags=re.I,
+        ):
+            lowered = (alias or "").lower()
+            if not lowered or lowered in keywords:
+                continue
+            alias_tables.setdefault(lowered, set()).add(table)
+        for qualifier, column in re.findall(
+            r"\b([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\b", sql, flags=re.I
+        ):
+            if qualifier.lower() == "public":
+                continue
+            tables = alias_tables.get(qualifier.lower())
+            if not tables:
+                continue
+            for table in tables:
+                if table in columns and column not in columns[table]:
+                    problems.append(
+                        f"{name}: qualified column {qualifier}.{column} "
+                        f"({table}) missing from DDL"
+                    )
+        for match in re.finditer(
+            r"SELECT\s+([^()]*?)\s+FROM\s+public\.([a-z_]+)"
+            r"(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?",
+            sql,
+            flags=re.I | re.S,
+        ):
+            select_list, table, alias = match.groups()
+            table = table.lower()
+            lowered = (alias or "").lower()
+            if table not in columns:
+                continue
+            alias_map = {table: table}
+            if lowered and lowered not in keywords:
+                alias_map[lowered] = table
+            for item in select_list.split(","):
+                expr = re.sub(r"\s+AS\s+.*$", "", item.strip(), flags=re.S)
+                expr = re.sub(r"^DISTINCT\s+", "", expr, flags=re.I).strip()
+                expr = expr.split("::", 1)[0].strip()
+                if any(token in expr for token in ("(", ")", "*", " ")):
+                    continue
+                if not re.fullmatch(
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-z0-9_]*",
+                    expr,
+                ):
+                    continue
+                if "." in expr:
+                    qualifier, column = expr.split(".", 1)
+                    resolved = alias_map.get(qualifier.lower())
+                    if resolved is None:
+                        continue
+                else:
+                    column = expr
+                    if len(set(alias_map.values())) != 1:
+                        continue
+                    resolved = table
+                if column not in columns[resolved]:
+                    problems.append(
+                        f"{name}: SELECT column {resolved}.{column} missing from DDL"
+                    )
+    assert not problems, "\n".join(problems)
+
+
 def test_validate_foreign_key_query_covers_generation_scoped_tables() -> None:
     sql = postgres_module.SQL_VALIDATE_FOREIGN_KEYS
     for table in GENERATION_SCOPED_TABLES:

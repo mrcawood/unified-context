@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +23,7 @@ from unified_context_core.retrieval.pgvector import (
 )
 from unified_context_core.storage import postgres as postgres_module
 from unified_context_core.storage.postgres import (
+    DBAPIClient,
     PostgresBackend,
     PostgresIndexReader,
     generation_locator,
@@ -237,6 +240,134 @@ def test_non_public_schema_is_rejected_at_runtime_and_vector_sql(tmp_path: Path)
             schema="unified_context",
         )
     assert "FROM public.uc_chunk" in vector_distance_query()
+
+
+class _FakePsycopgCursor:
+    def __init__(self, connection: "_FakePsycopgConnection") -> None:
+        self.connection = connection
+        self.description = []
+
+    def __enter__(self) -> "_FakePsycopgCursor":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def execute(self, sql: str, params: object = ()) -> None:
+        if sql.startswith("BEGIN TRANSACTION"):
+            self.connection.begin_count += 1
+            if self.connection.fail_begin:
+                raise RuntimeError("begin failed")
+        if self.connection.fail_next:
+            self.connection.fail_next = False
+            raise RuntimeError("current transaction is aborted")
+        self.connection.statements.append((sql, tuple(params or ())))
+
+    def fetchall(self) -> list[object]:
+        return []
+
+
+class _FakePsycopgConnection:
+    def __init__(self) -> None:
+        self.autocommit = True
+        self.fail_next = False
+        self.fail_begin = False
+        self.rollback_calls = 0
+        self.commit_calls = 0
+        self.begin_count = 0
+        self.closed = False
+        self.statements: list[tuple[str, tuple[object, ...]]] = []
+
+    def cursor(self) -> _FakePsycopgCursor:
+        return _FakePsycopgCursor(self)
+
+    def rollback(self) -> None:
+        self.rollback_calls += 1
+
+    def commit(self) -> None:
+        self.commit_calls += 1
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_dbapi_client_rolls_back_failed_statement_and_resets_snapshot(
+    monkeypatch,
+) -> None:
+    connection = _FakePsycopgConnection()
+    monkeypatch.setitem(
+        sys.modules,
+        "psycopg",
+        SimpleNamespace(connect=lambda dsn: connection),
+    )
+    client = DBAPIClient("postgresql://example.invalid/unified_context")
+    client.begin_read_snapshot()
+    assert connection.begin_count == 1
+    assert client._snapshot_started is True
+
+    connection.fail_next = True
+    with pytest.raises(RuntimeError, match="aborted"):
+        client.fetchall("/* uc:select_activation */ SELECT 1")
+    assert connection.rollback_calls == 1
+    assert client._snapshot_started is False
+    assert client._lock.locked() is False
+
+    # A fresh snapshot can start and queries work again after recovery.
+    client.begin_read_snapshot()
+    assert connection.begin_count == 2
+    assert client.fetchall("/* uc:select_activation */ SELECT 1") == []
+    client.end_read_snapshot()
+    assert connection.rollback_calls == 2
+    assert client._snapshot_started is False
+
+    connection.fail_next = True
+    with pytest.raises(RuntimeError):
+        client.execute("/* uc:select_activation */ SELECT 1")
+    assert connection.rollback_calls == 3
+    client.close()
+    assert connection.closed is True
+
+
+def test_reader_recovers_shared_client_after_failed_statement(tmp_path: Path) -> None:
+    class _FailOnceClient(MemoryPostgresClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_next = True
+            self.snapshot_begins = 0
+            self.snapshot_ends = 0
+            self.rollbacks = 0
+
+        def begin_read_snapshot(self) -> None:
+            self.snapshot_begins += 1
+
+        def end_read_snapshot(self) -> None:
+            self.snapshot_ends += 1
+
+        def rollback(self) -> None:
+            self.rollbacks += 1
+            super().rollback()
+
+        def fetchall(self, sql, params=()):
+            if self.fail_next:
+                self.fail_next = False
+                raise RuntimeError("current transaction is aborted")
+            return super().fetchall(sql, params)
+
+    client = _FailOnceClient()
+    reader = PostgresIndexReader(
+        generation_locator("gen-1"), config=_config(tmp_path), client=client
+    )
+    sql = postgres_module.SQL_SELECT_ACTIVATION
+    with pytest.raises(RuntimeError, match="aborted"):
+        reader._fetchall(sql, ())
+    assert client.rollbacks == 1
+    assert reader._snapshot_pinned is False
+
+    assert reader._fetchall(sql, ()) == []
+    assert client.snapshot_begins == 2
+    reader._end_read_snapshot()
+    assert client.snapshot_ends == 1
+    reader.close()
 
 
 def test_retrieval_exports_optional_adapters() -> None:

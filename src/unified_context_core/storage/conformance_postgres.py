@@ -1448,6 +1448,7 @@ def run_postgres_suite(
                 batches=build_batches,
                 build_id="validate-gen",
                 client=validate_client,
+                turns=(_turn("silo-a", "validate-session", 0, "validate turn"),),
             )
             validate_config = _pg_config(validate_dir)
             admin = PostgresIndexAdmin(
@@ -1527,6 +1528,49 @@ def run_postgres_suite(
             assert "FOREIGN_KEY_CHECK_FAILED" in orphan_report.errors
 
             _restore()
+            orphan_turn = copy.deepcopy(
+                validate_client.generations["validate-gen"]["turns"][0]
+            )
+            orphan_turn["session_id"] = "missing-session"
+            orphan_turn["session_uri"] = "ucsession:v1:silo-a:missing-session"
+            orphan_turn["uri"] = "ucturn:v1:silo-a:missing-session:1"
+            orphan_turn["turn_index"] = 1
+            validate_client.generations["validate-gen"]["turns"].append(
+                orphan_turn
+            )
+            dangling_turn_report = admin.validate(locator)
+            assert not dangling_turn_report.valid
+            assert dangling_turn_report.foreign_key_check == "FAIL"
+            assert "FOREIGN_KEY_CHECK_FAILED" in dangling_turn_report.errors
+
+            _restore()
+            validate_client.generations["validate-gen"]["tombstones"].append(
+                {
+                    "generation_id": "missing-generation",
+                    "silo": "silo-a",
+                    "session_id": "ghost-session",
+                    "recorded_at": "2026-01-01T00:00:00+00:00",
+                }
+            )
+            orphan_tombstone_report = admin.validate(locator)
+            assert not orphan_tombstone_report.valid
+            assert orphan_tombstone_report.foreign_key_check == "FAIL"
+            assert "FOREIGN_KEY_CHECK_FAILED" in orphan_tombstone_report.errors
+
+            _restore()
+            validate_client.generations["validate-gen"]["sessions"].append(
+                {
+                    "generation_id": "missing-generation",
+                    "silo": "silo-a",
+                    "session_id": "ghost-session",
+                }
+            )
+            orphan_session_report = admin.validate(locator)
+            assert not orphan_session_report.valid
+            assert orphan_session_report.foreign_key_check == "FAIL"
+            assert "FOREIGN_KEY_CHECK_FAILED" in orphan_session_report.errors
+
+            _restore()
             validate_client.generations["validate-gen"]["documents"][0][
                 "tsv"
             ] = None
@@ -1572,7 +1616,10 @@ def run_postgres_suite(
                     "chunk_text",
                     "document_hash",
                     "dangling_alias",
+                    "dangling_turn",
                     "orphan_generation_row",
+                    "orphan_tombstone_row",
+                    "orphan_session_row",
                     "fts_tsv_missing",
                     "missing_table",
                     "metadata_invalid",

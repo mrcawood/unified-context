@@ -1646,47 +1646,52 @@ def _serve_command(args: argparse.Namespace) -> int:
         return 2
 
     server = build_server(service)
-    if args.json:
-        index_build_id = None
-        try:
-            from .mcp.tools import build_health
+    from .mcp import tools as tool_impl
 
-            health = build_health(service)
-            health_data = health.get("data")
-            if isinstance(health_data, dict):
-                index_info = health_data.get("index")
-                if isinstance(index_info, dict):
-                    index_build_id = index_info.get("build_id")
-        except Exception:
+    try:
+        if args.json:
             index_build_id = None
+            try:
+                from .mcp.tools import build_health
+
+                health = build_health(service)
+                health_data = health.get("data")
+                if isinstance(health_data, dict):
+                    index_info = health_data.get("index")
+                    if isinstance(index_info, dict):
+                        index_build_id = index_info.get("build_id")
+            except Exception:
+                index_build_id = None
+            _emit(
+                {
+                    "status": "READY",
+                    "transport": validated.public_dict(),
+                    "pid": os.getpid(),
+                    "index_build_id": index_build_id,
+                }
+            )
+            sys.stdout.flush()
+        if validated.mode == "stdio":
+            server.run(transport="stdio")
+            return 0
+        if validated.mode == "loopback":
+            server.settings.host = validated.bind_address or "127.0.0.1"
+            server.run(transport="streamable-http")
+            return 0
+        # The CLI has no adapter-local authenticator, so this is unreachable
+        # after validation; retained as a fail-closed guard.
         _emit(
             {
-                "status": "READY",
-                "transport": validated.public_dict(),
-                "pid": os.getpid(),
-                "index_build_id": index_build_id,
+                "error": {
+                    "code": "POLICY_VIOLATION",
+                    "message": "transport is not servable",
+                    "retryable": False,
+                }
             }
         )
-        sys.stdout.flush()
-    if validated.mode == "stdio":
-        server.run(transport="stdio")
-        return 0
-    if validated.mode == "loopback":
-        server.settings.host = validated.bind_address or "127.0.0.1"
-        server.run(transport="streamable-http")
-        return 0
-    # The CLI has no adapter-local authenticator, so this is unreachable after
-    # validation; retained as a fail-closed guard.
-    _emit(
-        {
-            "error": {
-                "code": "POLICY_VIOLATION",
-                "message": "transport is not servable",
-                "retryable": False,
-            }
-        }
-    )
-    return 2
+        return 2
+    finally:
+        tool_impl.close_reader(service)
 
 
 def _sessions_command(args: argparse.Namespace) -> int:

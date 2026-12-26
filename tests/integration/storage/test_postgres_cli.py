@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from unified_context_core import cli
 from unified_context_core.conformance.fixtures.generator import write_synthetic_corpus
@@ -321,3 +324,49 @@ def test_cli_rejects_non_public_schema_for_postgres(
     )
     assert code == 2
     assert payload["error"]["details"]["reason"] == "POSTGRES_SCHEMA_UNSUPPORTED"
+
+
+def test_cli_serve_closes_reader_in_finally(monkeypatch, tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    write_synthetic_corpus(corpus)
+    work = tmp_path / "work"
+    work.mkdir()
+    config_path = _write_config(tmp_path, work, corpus)
+    shared = MemoryPostgresClient()
+    opened: list[_FakeConnection] = []
+
+    def _connect(dsn: str) -> _FakeConnection:
+        connection = _FakeConnection(shared)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(postgres_module, "DBAPIClient", _connect)
+    from unified_context_core.mcp import server as mcp_server
+    from unified_context_core.mcp import tools
+
+    captured: dict[str, object] = {}
+
+    class _FailingServer:
+        def __init__(self, service: object) -> None:
+            self.service = service
+            self.settings = SimpleNamespace(host=None)
+
+        def run(self, transport: str = "stdio") -> None:
+            reader = tools._reader(self.service)
+            reader._get_client()  # opens the shared connection
+            raise RuntimeError("serve failed")
+
+    def _build(service: object, **kwargs: object) -> _FailingServer:
+        captured["service"] = service
+        return _FailingServer(service)
+
+    monkeypatch.setattr(mcp_server, "build_server", _build)
+    args = SimpleNamespace(
+        config=str(config_path),
+        json=False,
+        backend_registry="builtin:postgres",
+    )
+    with pytest.raises(RuntimeError, match="serve failed"):
+        cli._serve_command(args)
+    assert opened and all(connection._closed for connection in opened)
+    assert getattr(captured["service"], "_mcp_postgres_reader", None) is None

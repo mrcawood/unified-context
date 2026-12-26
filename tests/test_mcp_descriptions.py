@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
-from unified_context_core.mcp import tools
+import pytest
+
+from unified_context_core.mcp import tools as tool_impl
+from unified_context_core.mcp import tools  # noqa: F401 - protocol docstring constants
 from unified_context_core.mcp.schemas import (
     LEGACY_TOOL_NAMES,
     STRUCTURED_TOOL_NAMES,
@@ -60,3 +64,56 @@ def test_wp09_docstring_protocol_snapshot() -> None:
     for name in names:
         assert by_name[name].description
         assert len(by_name[name].description) <= 1200
+
+
+def test_build_server_callable_factory_memoizes_service_and_closes(
+    monkeypatch,
+) -> None:
+    created: list[SimpleNamespace] = []
+
+    def factory() -> SimpleNamespace:
+        service = SimpleNamespace(marker=f"service-{len(created)}")
+        created.append(service)
+        return service
+
+    seen: list[object] = []
+    monkeypatch.setattr(
+        tool_impl,
+        "context_capabilities_v1",
+        lambda service: seen.append(service) or {},
+    )
+    server = build_server(factory)
+    fn = server._tool_manager._tools["context_capabilities_v1"].fn
+    fn()
+    fn()
+    assert len(created) == 1
+    assert seen == [created[0], created[0]]
+
+    closed: list[object] = []
+    monkeypatch.setattr(
+        tool_impl, "close_reader", lambda service: closed.append(service)
+    )
+
+    async def fail_run() -> None:
+        raise RuntimeError("run failed")
+
+    monkeypatch.setattr(server, "run_stdio_async", fail_run)
+    with pytest.raises(RuntimeError, match="run failed"):
+        server.run(transport="stdio")
+    assert closed == [created[0]]
+
+
+def test_build_server_instance_service_closes_on_run_exit(monkeypatch) -> None:
+    service = SimpleNamespace(marker="instance")
+    server = build_server(service)  # type: ignore[arg-type]
+    closed: list[object] = []
+    monkeypatch.setattr(
+        tool_impl, "close_reader", lambda value: closed.append(value)
+    )
+
+    async def ok_run() -> None:
+        return None
+
+    monkeypatch.setattr(server, "run_stdio_async", ok_run)
+    server.run(transport="stdio")
+    assert closed == [service]
