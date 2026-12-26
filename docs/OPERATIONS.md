@@ -232,10 +232,13 @@ validator is `unified-context-core ops retirement-readiness` (wrapper:
 evidence-only, fails closed when any gate evidence is missing or failed, and
 emits a content-safe report (`evidence_only: true`,
 `live_actions_performed: false`, `operator_gated: true`). All six gates
-(16-row disposition operator acceptance, two consecutive clean index cycles,
-recorded restore drill, deletion canary, 14 shadow days/200 queries or
-recorded operator waiver, and no P0) must pass before `status=READY`.
-Live evidence collection, incumbent write-path freeze, unit removal, and
+(canonical 16-row disposition operator acceptance, two consecutive clean index
+cycles with distinct cycle/build ids, recorded restore drill with no failure
+reasons and explicit `production_data_mutated: false`, receipt-bound deletion
+canary with post-delete absence evidence, 14 distinct shadow days and at least
+200 executed queries with no shadow waiver, and no P0 over a valid nonzero
+non-future window) must pass before `status=READY`. Live evidence collection,
+incumbent write-path freeze, unit removal, client-cutover verification, and
 REDACTED/KB/homelab documentation updates are operator-gated and unrun in this
 repository; no live host, systemd, database, KB, or wiki state was changed.
 

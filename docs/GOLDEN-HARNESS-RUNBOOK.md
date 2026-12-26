@@ -135,12 +135,14 @@ python -m unified_context_core.cli golden dual-run-status \
 ```
 
 `wp_d_dual_run_ready` becomes true at 14 distinct calendar days or 200 executed
-queries; `retirement_shadow_days_satisfied` requires 14 distinct calendar days
-because incumbent retirement requires 14 shadow days (a sparse 14-day span
-between two runs is not enough). Ledger records include `scale` and `index`
-metadata. Records from synthetic-scale, unknown/unsatisfied-scale, or
-non-PASS-gate runs are excluded from readiness and query counts (reported under
-`excluded_runs` / `excluded_reasons`).
+queries (the WP-D cutover-evaluation threshold); the WP-G retirement readiness
+gate requires both 14 distinct shadow days and at least 200 executed queries,
+with no shadow operator waiver (decision 12's waiver is for backup erasure
+only), and `retirement_shadow_days_satisfied` requires 14 distinct calendar
+days (a sparse 14-day span between two runs is not enough). Ledger records
+include `scale` and `index` metadata. Records from synthetic-scale,
+unknown/unsatisfied-scale, or non-PASS-gate runs are excluded from readiness
+and query counts (reported under `excluded_runs` / `excluded_reasons`).
 
 ### 3.2 Hybrid comparison (after WP-B)
 
