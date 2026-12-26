@@ -36,7 +36,9 @@ jobs:
           statuses = {entry["status"] for entry in report["requirement_cases"]}
           assert statuses == {"PASS"}, statuses
           assert len(report["requirement_cases"]) == 41
-          assert report["compatibility"]["status"] == "PASS"
+          assert report["compatibility"]["core_contract"]["status"] == "PASS"
+          assert report["compatibility"]["adapter_compatibility"]["status"] == "NOT_RUN"
+          assert report["compatibility"]["n_n_minus_1"].startswith("NOT_RUN")
           assert len(report["checks"]) >= 65
           assert all(report["mutation_checks"].values())
           PY

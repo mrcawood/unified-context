@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tests._helpers import make_service
+from tests._helpers import abs_path
 from unified_context_core.conformance.runner import load_profile
 from unified_context_core.models import CoreConfig, IndexConfig, LimitsConfig, PolicyConfig, SourceConfig
 from unified_context_core.mcp import tools
@@ -57,7 +58,7 @@ def test_limit_and_input_boundaries(tmp_path: Path) -> None:
 
 def test_legacy_and_structured_error_privacy_goldens(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    private = "REDACTED/secret-doc.md"
+    private = abs_path("home", "synthetic-private", "secret-doc.md")
     legacy = tools.legacy_kb_get_page(service, private)
     assert legacy.startswith("Error: Document not found")
     assert "synthetic-private" not in legacy

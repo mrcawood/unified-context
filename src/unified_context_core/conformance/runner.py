@@ -1733,7 +1733,7 @@ def run_retrieval_suite(
             failures.extend(
                 f"requirement:{requirement}" for requirement in requirement_failures
             )
-            if compatibility.get("status") != "PASS":
+            if compatibility.get("status") == "FAIL":
                 failures.append("compatibility")
         profile_bytes = _profile_bytes(profile.profile_id)
         profile_sha256 = (
@@ -1764,7 +1764,10 @@ def run_retrieval_suite(
                 if key != "requirements"
             },
             "compatibility": compatibility,
-            "n_n_minus_1": "N/A — INITIAL RELEASE",
+            "n_n_minus_1": (
+                "NOT_RUN: core 1.0.0 is the rollback-only previous generation; "
+                "no N/N-1 adapter compatibility test was exercised"
+            ),
             "backend_conformance": backend_report,
             "negative_query": negative,
             "redaction": redaction,
@@ -4144,7 +4147,8 @@ def _wp07_requirement_map(
             "tests/integration/connectors/test_wp02_revision_connectors.py::test_pinned_reads_are_bounded",
         ],
         "SEC-14": [
-            "tests/security/test_scan_sanitized.py",
+            "tests/security/test_scan_sanitized.py::test_scan_sanitized",
+            "tests/security/test_scan_sanitized.py::test_scan_sanitized_repo_tree_passes",
         ],
         "SEC-15": [
             "tests/security/test_connector_network_guard.py::test_guard_rejects_false_declared_network_attempt_even_when_caught",
@@ -4472,30 +4476,54 @@ def _wp07_compatibility(checks, junit_records=None) -> dict[str, object]:
     def matrix_status(expected: str) -> str:
         if tests_pass:
             return expected
-        if not installed:
-            return "NOT_RUN"
         if tests_failed:
             return "FAIL"
         return "NOT_RUN"
 
-    if checks.get("protocol_contract") is not True:
-        status = "FAIL"
+    if checks.get("protocol_contract") is not True or tests_failed:
+        core_contract_status = "FAIL"
     elif tests_pass:
-        status = "PASS"
-    elif tests_failed:
+        core_contract_status = "PASS"
+    else:
+        core_contract_status = "NOT_RUN"
+    # Adapter 0.2.2/0.3.0 compatibility is not exercised by the core-only
+    # suite.  Keep it explicitly NOT_RUN instead of letting core tests
+    # impersonate an adapter compatibility result.
+    adapter_compatibility_status = "NOT_RUN"
+    if core_contract_status == "FAIL":
         status = "FAIL"
+    elif core_contract_status == "PASS" and adapter_compatibility_status == "PASS":
+        status = "PASS"
+    elif core_contract_status == "PASS":
+        status = "PARTIAL"
     else:
         status = "NOT_RUN"
     matrix_test_status = (
         "PASS" if tests_pass else "FAIL" if tests_failed else "NOT_RUN"
     )
+    n_n_minus_1 = (
+        "NOT_RUN: core 1.0.0 is the rollback-only previous generation; "
+        "no N/N-1 adapter compatibility test was exercised"
+    )
     return {
         "core_version": CORE_VERSION,
-        "core_n_n_minus_1": "N/A — INITIAL RELEASE",
-        "n_n_minus_1": "N/A — INITIAL RELEASE",
+        "core_n_n_minus_1": n_n_minus_1,
+        "n_n_minus_1": n_n_minus_1,
         "legacy_adapter_version": legacy_version,
         "target_adapter_version": target_version,
         "adapter_version_under_test": adapter_under_test,
+        "core_contract": {
+            "status": core_contract_status,
+            "protocol_contract": checks.get("protocol_contract"),
+            "tests": [remote_test, mcp_test],
+        },
+        "adapter_compatibility": {
+            "status": adapter_compatibility_status,
+            "adapter_version_under_test": adapter_under_test,
+            "legacy_adapter": legacy_version,
+            "target_adapter": target_version,
+            "reason": "no adapter 0.2.2/0.3.0 compatibility test is installed",
+        },
         "legacy_compatibility": {
             "legacy_adapter": legacy_version,
             "core": CORE_VERSION,

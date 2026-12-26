@@ -9,7 +9,9 @@ from typing import Mapping, Protocol, runtime_checkable
 
 from ..models import AuthorityAnnotation, Identifier, ReductionDecision
 
-TEXT_SEARCH_CONFIG_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+TEXT_SEARCH_CONFIG_RE = re.compile(
+    r"^[a-z][a-z0-9_-]{0,62}(?:\.[a-z][a-z0-9_-]{0,62})?$"
+)
 
 
 def validate_text_search_config(value: object) -> str:

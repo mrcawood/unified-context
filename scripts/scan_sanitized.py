@@ -851,7 +851,7 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
             kept_dirnames: list[str] = []
             for name in sorted(dirnames):
-                if name in {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}:
+                if name in {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}:
                     continue
                 directory = Path(dirpath) / name
                 relative_dir = directory.relative_to(root).as_posix()

@@ -1,7 +1,7 @@
 {
   "conformance": {
     "backend": "sqlite",
-    "compatibility": "N/A \u2014 INITIAL RELEASE",
+    "compatibility": "core 1.0.0 rollback-only previous generation; N/N-1 compatibility test NOT_RUN",
     "mutation_checks": [
       "containment",
       "redaction",

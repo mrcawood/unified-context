@@ -15,6 +15,7 @@ from unified_context_core.conformance.compatibility import (
     load_classification_ledger,
 )
 from unified_context_core.errors import CoreError
+from tests._helpers import abs_path
 
 RAW_GOLDEN_SHA256 = (
     "3d115e82fd23e6b072f0ceebd6e549c9d43a761a8cf67c05474783d43fc56ece"
@@ -26,7 +27,7 @@ def _envelope(captures: dict, **extra) -> dict:
         "implementation": "synthetic",
         "fixture_manifest_sha256": "0" * 64,
         "runtime": {"python": "3.14.9"},
-        "configured_roots": {"kb": "REDACTED/root"},
+        "configured_roots": {"kb": abs_path("home", "synthetic-private", "root")},
         "captures": captures,
         "workstream_miss_name": "missing-name",
     }
@@ -110,7 +111,7 @@ def test_reviewed_ledger_has_deterministic_unique_keys(tmp_path: Path) -> None:
 
 
 def test_compatibility_diff_redacts_and_classifies(tmp_path: Path) -> None:
-    root = "REDACTED/root"
+    root = abs_path("home", "synthetic-private", "root")
     baseline = _envelope(
         {
             "workstream_miss": f"Error: Workstream '{root}' not found",

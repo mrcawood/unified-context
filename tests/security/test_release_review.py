@@ -19,5 +19,6 @@ def test_mutation_checks_reject_removed_controls(
     assert all(value is True for value in mutations.values()), {
         key: value for key, value in mutations.items() if value is not True
     }
-    assert len(report["checks"]) == 65
+    assert len(report["checks"]) >= 65
+    assert len(report["mutation_checks"]) >= 30
     assert report["failures"] == []

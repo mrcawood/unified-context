@@ -58,7 +58,7 @@ pytest is available. Point `UNIFIED_CONTEXT_HANDOVER` at this handover so
 the installed skeleton resolves `conformance/fixtures`:
 
 ```bash
-export HANDOVER=/path/to/unified-context-core-1.0.0
+export HANDOVER=/path/to/unified-context-core-1.1.0
 export UNIFIED_CONTEXT_HANDOVER="$HANDOVER"
 python -m venv skeleton-venv
 skeleton-venv/bin/python -m pip install --no-index --find-links "$WHEELHOUSE" "setuptools>=68" wheel

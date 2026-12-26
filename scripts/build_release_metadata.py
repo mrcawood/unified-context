@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build hash-pinned release metadata for the core artifacts.
 
-The script reads a built wheel and sdist (or both current and rollback core
-artifacts) and writes ``release-manifest.json``, ``provenance.json`` and
-``SHA256SUMS`` into the artifact directory.  It never publishes and never
+The script reads a built wheel and sdist from a clean source commit, updates
+``sbom.spdx.json``, and writes ``release-manifest.json``, ``provenance.json``
+and ``SHA256SUMS`` into the artifact directory.  It never publishes and never
 sets a signer or artifact-store endpoint.  Existing publication gates stay
 false until an operator configures them.
 """
@@ -12,14 +12,20 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.1.0"
+DEFAULT_ROLLBACK_VERSION = "1.0.0"
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def _sha256(path: Path) -> str:
@@ -55,26 +61,110 @@ def _git(args: list[str], cwd: Path) -> str | None:
     return completed.stdout.strip()
 
 
+def _package_version(repo_root: Path) -> str:
+    text = (repo_root / "src" / "unified_context_core" / "_version.py").read_text()
+    match = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if match is None:
+        raise RuntimeError("could not read package __version__")
+    return match.group(1)
+
+
+def _update_sbom(
+    sbom_path: Path, *, version: str, base_commit: str, built_at: str
+) -> None:
+    if not sbom_path.is_file():
+        return
+    document = json.loads(sbom_path.read_text())
+    core_id = f"SPDXRef-Package-unified-context-core-{version}"
+    old_ids: set[str] = set()
+    for package in document.get("packages", []):
+        if package.get("name") != "unified-context-core":
+            continue
+        old_ids.add(str(package.get("SPDXID")))
+        package["SPDXID"] = core_id
+        package["versionInfo"] = version
+        for reference in package.get("externalRefs", []):
+            if reference.get("referenceType") == "purl":
+                reference["referenceLocator"] = (
+                    f"pkg:pypi/unified-context-core@{version}"
+                )
+    described = []
+    for value in document.get("documentDescribes", []):
+        described.append(core_id if value in old_ids else value)
+    document["documentDescribes"] = described
+    for relationship in document.get("relationships", []):
+        for key in ("spdxElementId", "relatedSpdxElement"):
+            if relationship.get(key) in old_ids:
+                relationship[key] = core_id
+    document["name"] = f"unified-context-release-{version}"
+    digest_seed = f"{version}:{base_commit}".encode()
+    document["documentNamespace"] = (
+        "https://example.invalid/spdx/unified-context-"
+        + hashlib.sha256(digest_seed).hexdigest()[:32]
+    )
+    creation = document.setdefault("creationInfo", {})
+    creation["created"] = built_at
+    creators = list(creation.get("creators", []))
+    tool_creator = f"Tool: unified-context-build-release-metadata-{version}"
+    if creators:
+        creators[0] = tool_creator
+    else:
+        creators = [tool_creator]
+    creation["creators"] = creators
+    sbom_path.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n")
+
+
+def _sanitization_report_hash(repo_root: Path) -> str:
+    script = repo_root / "scripts" / "scan_sanitized.py"
+    spec = importlib.util.spec_from_file_location(
+        "uc_scan_sanitized_metadata", script
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("could not load scanner")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    report = module.scan_tree(repo_root / "src", mode="source-tree")
+    payload = json.dumps(report, sort_keys=True, separators=(",", ":"))
+    return _sha256_bytes(payload.encode())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", required=True, help="directory with built artifacts")
     parser.add_argument("--output", required=True, help="artifact directory to write")
-    parser.add_argument("--base-commit", default=None)
-    parser.add_argument("--rollback-version", default="1.0.0")
+    parser.add_argument("--source-commit", default=None)
+    parser.add_argument("--rollback-version", REDACTED)
+    parser.add_argument("--test-report", default=None)
+    parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args(argv)
+    repo_root = Path(__file__).resolve().parents[1]
+    version = _package_version(repo_root)
     dist = Path(args.dist).resolve()
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
+    # Check cleanliness before this script writes anything into artifacts/.
+    dirty_status = _git(
+        ["status", "--porcelain", "--", ".", ":(exclude)artifacts"], repo_root
+    )
+    dirty = bool(dirty_status)
+    if dirty and not args.allow_dirty:
+        sys.stderr.write(
+            "refusing to generate release metadata from a dirty tree: "
+            + (dirty_status or "")
+            + "\n"
+        )
+        return 2
     artifacts: dict[str, dict[str, object]] = {}
     copied: list[Path] = []
     for path in sorted(dist.iterdir()):
-        if not path.is_file():
-            continue
-        if path.suffix not in {".whl", ".gz"}:
+        if not path.is_file() or path.suffix not in {".whl", ".gz"}:
             continue
         name = path.name
         if not name.startswith("unified_context_core-"):
             continue
+        if f"-{version}-" not in name and f"-{version}.tar.gz" not in name:
+            sys.stderr.write(f"unexpected artifact version: {name}\n")
+            return 1
         target = output / name
         if path.resolve() != target:
             target.write_bytes(path.read_bytes())
@@ -84,10 +174,23 @@ def main(argv: list[str] | None = None) -> int:
     if not copied:
         sys.stderr.write("no core artifacts found in dist directory\n")
         return 1
-    repo_root = Path(__file__).resolve().parents[1]
-    base_commit = args.base_commit or _git(["rev-parse", "HEAD"], repo_root) or ""
-    base_tree = _git(["rev-parse", "HEAD^{tree}"], repo_root) or ""
-    dirty = _git(["status", "--porcelain"], repo_root)
+    rollback_prefix = f"unified_context_core-{args.rollback_version}-"
+    for path in sorted(output.glob(rollback_prefix + "*")):
+        if path.is_file() and path.name not in artifacts:
+            artifacts[path.name] = _artifact_entry(path)
+    base_commit = (
+        args.source_commit
+        or _git(["rev-parse", "HEAD"], repo_root)
+        or ""
+    )
+    base_tree = _git(["rev-parse", f"{base_commit}^{{tree}}"], repo_root) or ""
+    source_diff = _git(["diff", "HEAD"], repo_root) or ""
+    built_at = datetime.now(timezone.utc).isoformat()
+    test_report_hashes = {}
+    if args.test_report and Path(args.test_report).is_file():
+        test_report_hashes[Path(args.test_report).name] = _sha256(
+            Path(args.test_report)
+        )
     contract_versions = {
         "BACKEND_CONTRACT_VERSION": "storage-retrieval-v1",
         "CONFIG_SCHEMA_VERSION": "1.0.0",
@@ -140,9 +243,10 @@ def main(argv: list[str] | None = None) -> int:
         "artifacts": artifacts,
         "compatibility": {
             "core_n_n_minus_1": (
-                f"core {args.rollback_version} rollback-only previous generation"
+                f"core {args.rollback_version} rollback-only previous generation; "
+                "N/N-1 adapter compatibility test NOT_RUN"
             ),
-            "exact_core_pin": f"unified-context-core=={VERSION}",
+            "exact_core_pin": f"unified-context-core=={version}",
             "legacy_adapter_version": "0.2.2",
             "target_adapter_version": "0.3.0",
         },
@@ -152,24 +256,39 @@ def main(argv: list[str] | None = None) -> int:
             "adapter_distribution": "unified-context-mcp",
             "adapter_version": "0.3.0",
             "core_distribution": "unified-context-core",
-            "core_version": VERSION,
+            "core_version": version,
             "python_requires": ">=3.14,<3.15",
         },
         "runtime_matrix": runtime_matrix,
         "source": {
             "base_commit": base_commit,
+            "source_commit": base_commit,
             "base_tree": base_tree,
-            "source_worktree_dirty": bool(dirty),
+            "source_tree": base_tree,
+            "source_worktree_dirty": dirty,
+            "source_diff_sha256": _sha256_bytes(source_diff.encode()),
+            "staging_tree": base_tree,
+            "staging_manifest_matches_worktree": not dirty,
             "build_command": "python -m build --wheel --sdist --outdir <dist>",
-            "built_at": datetime.now(timezone.utc).isoformat(),
+            "built_at": built_at,
         },
     }
     provenance = {
         "schema_version": "1.0.0",
         "artifact_hashes": artifacts,
         "base_commit": base_commit,
+        "source_commit": base_commit,
         "base_tree": base_tree,
-        "source_worktree_dirty": bool(dirty),
+        "source_tree": base_tree,
+        "source_worktree_dirty": dirty,
+        "source_diff_sha256": _sha256_bytes(source_diff.encode()),
+        "staging_tree": base_tree,
+        "staging_manifest_matches_worktree": not dirty,
+        "dependency_lock_sha256": _sha256(repo_root / "pyproject.toml"),
+        "sanitization_report_hashes": {
+            "source_tree": _sanitization_report_hash(repo_root)
+        },
+        "test_report_hashes": test_report_hashes,
         "build_command": "python -m build --wheel --sdist --outdir <dist>",
         "python_platform": runtime_matrix,
         "publication": publication,
@@ -181,6 +300,12 @@ def main(argv: list[str] | None = None) -> int:
             ).hexdigest(),
         },
     }
+    _update_sbom(
+        output / "sbom.spdx.json",
+        version=version,
+        base_commit=base_commit,
+        built_at=built_at,
+    )
     (output / "release-manifest.json").write_text(
         json.dumps(manifest, sort_keys=True, indent=2) + "\n"
     )

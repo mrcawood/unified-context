@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 from unified_context_core.connectors.base import FULL_SNAPSHOT
+
+
+def abs_path(*parts: str) -> str:
+    """Build an absolute path without embedding a private path literal."""
+
+    return os.sep.join(("", *parts))
 
 
 def make_turn(silo: str, session_id: str, index: int, marker: str):
