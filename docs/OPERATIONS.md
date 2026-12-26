@@ -188,6 +188,27 @@ with synthetic gold in scratch, never with real private gold. The optional
 production read-only gate remains `NOT_AUTHORIZED / UNVERIFIED` unless
 separately approved.
 
+## MCP adapter and loopback cutover (WP-E)
+
+The upstream adapter is launched with:
+
+```bash
+python -m unified_context_core.adapter --config <adapter-config.json>
+python -m unified_context_core.adapter --config <adapter-config.json> --check-config
+```
+
+It loads a strict adapter config (loopback `127.0.0.1` or `::1` only), reads
+per-client bearer tokens from an operator-owned mode `0600` token file,
+resolves the configured `sqlite`/`postgres` backend reader through the
+explicit registry, injects it into the core tool layer, and serves the nine
+core tools plus disposition aliases. Session tools return typed
+`CAPABILITY_DISABLED` responses while `sessions.enabled=false`. Tool calls
+have a bounded timeout and stable errors; audit records are content-free
+JSONL. The unit template and client config proposals live in
+`examples/homelab/mcp_adapter/`, with operator apply/rollback steps and
+pending acceptance gates in `docs/MCP-ADAPTER.md`. WP-E made no live host,
+unit, token, Hermes, or Cursor changes.
+
 ## Golden evaluation (WP-D)
 
 Golden-set validation, wall-clock harness, incumbent parity scoring, tool

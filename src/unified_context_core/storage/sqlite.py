@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import threading
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
@@ -727,6 +728,15 @@ def _schema_version(connection: sqlite3.Connection) -> str | None:
         row = connection.execute(
             "SELECT value FROM index_meta WHERE key='schema_version'"
         ).fetchone()
+    except sqlite3.ProgrammingError:
+        # Cross-thread/closed-connection misuse is a caller bug, not an
+        # unsupported index schema.  Never mask it as INDEX_SCHEMA_UNSUPPORTED.
+        raise
+    except sqlite3.OperationalError as exc:
+        # Only a genuinely missing schema table maps to "no schema version".
+        if "no such table" in str(exc).lower():
+            return None
+        raise
     except sqlite3.DatabaseError:
         return None
     return str(row[0]) if row else None
@@ -1349,12 +1359,13 @@ class _TokenIndex:
     term_frequencies: dict[str, tuple[TermFrequency, ...]]
 
 
-_TOKEN_CACHE: OrderedDict[tuple[str, str, str, str], _TokenIndex] = OrderedDict()
+_TOKEN_CACHE: OrderedDict[tuple[object, ...], _TokenIndex] = OrderedDict()
 _TOKEN_CACHE_MAX_ENTRIES = 2
+_TOKEN_CACHE_LOCK = threading.RLock()
 
 
-def _token_cache_key(reader: "SQLiteIndexReader") -> tuple[str, str, str, str] | None:
-    """Return a generation/policy-bound key for the tokenized-document cache."""
+def _token_cache_key(reader: "SQLiteIndexReader") -> tuple[object, ...] | None:
+    """Return a generation/policy/file-identity-bound key for the cache."""
     try:
         metadata = reader.metadata()
         describe = getattr(reader.policy, "describe", None)
@@ -1365,6 +1376,7 @@ def _token_cache_key(reader: "SQLiteIndexReader") -> tuple[str, str, str, str] |
             metadata.index_build_id,
             metadata.content_fingerprint,
             policy_fingerprint,
+            getattr(reader, "_connection_identity", None),
         )
     except Exception:
         return None
@@ -1412,11 +1424,12 @@ class _LazyDocuments:
         if self._index is None:
             cache_key = _token_cache_key(self.reader)
             if cache_key is not None:
-                cached = _TOKEN_CACHE.get(cache_key)
-                if cached is not None:
-                    _TOKEN_CACHE.move_to_end(cache_key)
-                    self._index = cached
-                    return self._index
+                with _TOKEN_CACHE_LOCK:
+                    cached = _TOKEN_CACHE.get(cache_key)
+                    if cached is not None:
+                        _TOKEN_CACHE.move_to_end(cache_key)
+                        self._index = cached
+                        return self._index
             tokenize = getattr(self.reader.policy, "tokenize", None)
             tokens_by_uri: dict[str, tuple[str, ...]] = {}
             for document in self.reader.all_documents():
@@ -1428,10 +1441,11 @@ class _LazyDocuments:
                 )
             self._index = _build_token_index(tokens_by_uri)
             if cache_key is not None:
-                _TOKEN_CACHE[cache_key] = self._index
-                _TOKEN_CACHE.move_to_end(cache_key)
-                while len(_TOKEN_CACHE) > _TOKEN_CACHE_MAX_ENTRIES:
-                    _TOKEN_CACHE.popitem(last=False)
+                with _TOKEN_CACHE_LOCK:
+                    _TOKEN_CACHE[cache_key] = self._index
+                    _TOKEN_CACHE.move_to_end(cache_key)
+                    while len(_TOKEN_CACHE) > _TOKEN_CACHE_MAX_ENTRIES:
+                        _TOKEN_CACHE.popitem(last=False)
         return self._index
 
     def tokens(self) -> dict[str, tuple[str, ...]]:
@@ -1455,6 +1469,7 @@ class SQLiteIndexReader:
         self.silo = silo
         self.tombstones = tombstones
         self._connection: sqlite3.Connection | None = None
+        self._connection_identity: tuple[int, int, int, int] | None = None
         self._metadata: IndexMetadata | None = None
         self._documents: tuple[Document, ...] | None = None
         self._chunks: tuple[Chunk, ...] | None = None
@@ -1466,15 +1481,54 @@ class SQLiteIndexReader:
         if not lazy:
             self._connect()
 
+    def _current_file_identity(self) -> tuple[int, int, int, int] | None:
+        try:
+            info = os.stat(self.path)
+        except OSError:
+            return None
+        return (
+            int(info.st_dev),
+            int(info.st_ino),
+            int(info.st_mtime_ns),
+            int(info.st_size),
+        )
+
+    def _invalidate(self) -> None:
+        if self._connection is not None:
+            try:
+                self._connection.close()
+            except Exception:
+                pass
+            self._connection = None
+        self._connection_identity = None
+        self._metadata = None
+        self._documents = None
+        self._chunks = None
+        self._chunk_tokens_by_id = None
+        self._chunk_token_index = None
+        self._resolved_silo = self.silo
+        self._silo_resolved = self.silo is not None
+        self._lazy_documents = _LazyDocuments(self)
+
     def _connect(self) -> sqlite3.Connection:
-        if self._connection is None:
-            self._connection = _connect_read_only(self.path)
+        if self._connection is not None:
+            current = self._current_file_identity()
+            if current == self._connection_identity and current is not None:
+                return self._connection
+            # The active generation was replaced/removed underneath this
+            # long-lived reader: drop the old connection and every
+            # generation-derived cache before reopening.
+            self._invalidate()
+        self._connection = _connect_read_only(self.path)
+        self._connection_identity = self._current_file_identity()
         return self._connection
 
-    def close(self) -> None:
+    def _ensure_current(self) -> None:
         if self._connection is not None:
-            self._connection.close()
-            self._connection = None
+            self._connect()
+
+    def close(self) -> None:
+        self._invalidate()
 
     def __enter__(self) -> "SQLiteIndexReader":
         self._connect()
@@ -1509,6 +1563,7 @@ class SQLiteIndexReader:
         return connection
 
     def all_documents(self) -> tuple[Document, ...]:
+        self._ensure_current()
         if self._documents is None:
             connection = self._require_v3()
             rows = connection.execute(
@@ -1518,6 +1573,7 @@ class SQLiteIndexReader:
         return self._documents
 
     def all_chunks(self) -> tuple[Chunk, ...]:
+        self._ensure_current()
         if self._chunks is None:
             connection = self._require_v3()
             rows = connection.execute(
@@ -1750,6 +1806,7 @@ class SQLiteIndexReader:
         return self.get_document_by_uri(uris[0])
 
     def _silo_scope(self) -> str | None:
+        self._ensure_current()
         if not self._silo_resolved:
             connection = self._require_v3()
             rows = connection.execute(
@@ -1970,6 +2027,7 @@ class SQLiteIndexReader:
         return filter_session_conflicts(conflicts, self.tombstones)
 
     def metadata(self) -> IndexMetadata:
+        self._ensure_current()
         if self._metadata is None:
             connection = self._require_v3()
             row = connection.execute(
