@@ -31,6 +31,19 @@ def repo_root() -> Path:
 
 
 @pytest.fixture(scope="session")
+def release_artifacts_dir(repo_root: Path) -> Path:
+    """Release metadata lives beside the source tree, not inside the sdist."""
+
+    path = repo_root / "artifacts"
+    if not (path / "release-manifest.json").is_file():
+        pytest.skip(
+            "release artifacts are not embedded in the sdist; "
+            "run release tests from the repository or handover tree"
+        )
+    return path
+
+
+@pytest.fixture(scope="session")
 def fixture_root() -> Path:
     return ROOT / "conformance" / "fixtures"
 

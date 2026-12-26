@@ -69,3 +69,23 @@ jobs:
               assert hashlib.sha256(data).hexdigest() == entry["sha256"], name
               assert len(data) == entry["size"], name
           PY
+      - name: Verify sdist standalone suite
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys, tarfile, tempfile
+          from pathlib import Path
+          sdist = Path("artifacts/unified_context_core-1.1.0.tar.gz")
+          with tempfile.TemporaryDirectory() as temporary:
+              with tarfile.open(sdist, "r:gz") as archive:
+                  archive.extractall(temporary)
+              root = Path(temporary) / "unified_context_core-1.1.0"
+              env = os.environ.copy()
+              env["PYTHONPATH"] = str(root / "src")
+              env["PYTHONDONTWRITEBYTECODE"] = "1"
+              completed = subprocess.run(
+                  [sys.executable, "-m", "pytest", "-q"],
+                  cwd=root,
+                  env=env,
+              )
+              raise SystemExit(completed.returncode)
+          PY

@@ -35,7 +35,7 @@ def _envelope(captures: dict, **extra) -> dict:
     return payload
 
 
-def test_capture_plugin_exposes_wp00_contract() -> None:
+def test_capture_plugin_exposes_wp00_contract(tmp_path: Path) -> None:
     assert DIFF_CONTRACT == "compatibility-diff-v1"
     assert CLASSIFICATIONS == {
         "IDENTITY",
@@ -53,7 +53,42 @@ def test_capture_plugin_exposes_wp00_contract() -> None:
             profile="generic-v1",
         )
     assert excinfo.value.reason == "COMPATIBILITY_INPUT_INVALID"
-    baseline = _envelope({})
+    root = abs_path("home", "synthetic-private", "root")
+    baseline = _envelope(
+        {"workstream_miss": f"Error: Workstream '{root}' not found"}
+    )
+    candidate = _envelope(
+        {"workstream_miss": "Error: Workstream 'missing-name' not found"}
+    )
+    baseline_path = tmp_path / "baseline.json"
+    candidate_path = tmp_path / "candidate.json"
+    ledger_path = tmp_path / "ledger.json"
+    baseline_path.write_text(json.dumps(baseline))
+    candidate_path.write_text(json.dumps(candidate))
+    ledger_path.write_text(
+        json.dumps(
+            {
+                "profile": "generic-v1",
+                "entries": [
+                    {
+                        "diff_key": "captures.workstream_miss",
+                        "classification": "SECURITY",
+                        "evidence": "sanitized miss message",
+                    }
+                ],
+            }
+        )
+    )
+    report = build_compatibility_diff(
+        baseline_path=baseline_path,
+        candidate_path=candidate_path,
+        classification_path=ledger_path,
+        profile="generic-v1",
+    )
+    assert report["contract"] == DIFF_CONTRACT
+    assert report["status"] == "PASS"
+    assert report["diff_count"] == 1
+    assert report["classification_counts"] == {"SECURITY": 1}
     assert set(baseline) >= {
         "implementation",
         "fixture_manifest_sha256",

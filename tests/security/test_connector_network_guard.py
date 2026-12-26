@@ -53,4 +53,4 @@ def test_subprocess_network_commands_are_rejected() -> None:
             with pytest.raises((base.NetworkAccessViolation, CoreError)):
                 subprocess.run(command, check=False, timeout=1)
     with base.network_guard(False) as guard:
-        assert guard.attempts >= 0
+        assert guard.attempts == 0

@@ -36,9 +36,11 @@ directory. Clean virtual environments must pass `pip check` and run from
 outside the checkout. The Dell adapter wheel is Dell-local and is never
 copied into the handover. The handover contains the core wheel/sdist,
 contracts, synthetic conformance assets, examples, adapter skeleton,
-documentation, and release metadata. The sdist includes the committed
-`tests/`, `scripts/`, `docs/`, `conformance/`, `contracts/`, `examples/`
-and `.github/` trees via `MANIFEST.in`.
+documentation, and release metadata. The sdist includes the committed `tests/`, `scripts/`, `docs/`, `conformance/`,
+`contracts/`, `examples/` and `.github/` trees via `MANIFEST.in`. Release
+artifacts and provenance are repository/handover-level files and are not
+embedded in the sdist (self-referential); release-only tests skip when run
+from an extracted sdist, and CI runs the extracted sdist suite.
 
 ## Handover verification
 

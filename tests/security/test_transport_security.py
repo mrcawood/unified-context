@@ -233,10 +233,19 @@ def test_health_freshness_conflicts_and_retrieval_legs(tmp_path: Path) -> None:
         "degraded": False,
         "warnings": [],
     }
+    conflict = SimpleNamespace(
+        silo="silo-a",
+        session_id="session-conflict",
+        source_instances=("source-a", "source-b"),
+        producer_ids=("producer-a", "producer-b"),
+        content_sha256_values=("a" * 64, "b" * 64),
+        reason="AMBIGUOUS_SESSION_SOURCE",
+        detected_at="2026-01-01T00:00:00+00:00",
+    )
     reader = SimpleNamespace(
         metadata=lambda: metadata,
         session_source_states=lambda: (),
-        session_conflicts=lambda: (),
+        session_conflicts=lambda: (conflict,),
         all_documents=lambda: (),
     )
     service = SimpleNamespace(
@@ -246,5 +255,16 @@ def test_health_freshness_conflicts_and_retrieval_legs(tmp_path: Path) -> None:
         metadata=lambda: metadata,
     )
     health = build_health(service)
-    assert health["freshness"]["status"] == "UNKNOWN"
+    assert health["freshness"]["status"] == "DEGRADED"
+    assert health["data"]["session_conflicts"] == [
+        {
+            "silo": "silo-a",
+            "session_id": "session-conflict",
+            "source_instances": ["source-a", "source-b"],
+            "producer_ids": ["producer-a", "producer-b"],
+            "content_sha256_values": ["a" * 64, "b" * 64],
+            "reason": "AMBIGUOUS_SESSION_SOURCE",
+            "detected_at": "2026-01-01T00:00:00+00:00",
+        }
+    ]
     assert health["data"]["retrieval_legs"]["required"] == ["lexical"]
