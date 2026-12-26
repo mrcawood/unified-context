@@ -8,7 +8,7 @@ silo adapter and it does not open or create an index.
 
 ## Runtime contract
 
-- Distribution: `unified-context-core` `1.0.0`
+- Distribution: `unified-context-core` `1.1.0`
 - Import package: `unified_context_core`
 - Python: `>=3.14,<3.15`
 - Console entry: `unified-context-core = unified_context_core.cli:main`
@@ -75,6 +75,12 @@ descriptor schemas require explicit `network_access` and `mutates_sources`
 fields even though the Python constructor has safe `False` defaults.
 
 ## Tests and offline use
+
+The committed suite lives under `tests/`; run it with
+`python -m pytest -q --junitxml=build/pytest-junit.xml`. CI then runs
+`unified-context-core conformance run --suite retrieval --test-results
+build/pytest-junit.xml` and requires all 41 requirement entries to be PASS
+with no NOT_RUN or PENDING entries, plus the 18-case SQLite backend suite.
 
 The workspace root is a virtual uv workspace with exactly
 `packages/unified-context-core` and `packages/unified-context-mcp`.  The root

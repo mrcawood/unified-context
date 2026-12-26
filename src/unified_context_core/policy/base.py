@@ -3,10 +3,30 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from types import MappingProxyType
 from typing import Mapping, Protocol, runtime_checkable
 
 from ..models import AuthorityAnnotation, Identifier, ReductionDecision
+
+TEXT_SEARCH_CONFIG_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+
+
+def validate_text_search_config(value: object) -> str:
+    """Validate one PostgreSQL text search configuration name.
+
+    The same value is used to build the index tsvector and to derive the
+    query tsquery.  Keeping the validator in the policy layer means a backend
+    cannot silently pick a different configuration on either side.
+    """
+
+    if not isinstance(value, str) or not value:
+        raise ValueError("text_search_config must be a non-empty string")
+    if TEXT_SEARCH_CONFIG_RE.fullmatch(value) is None:
+        raise ValueError(
+            "text_search_config must be a lowercase text search config token"
+        )
+    return value
 
 
 @dataclass(frozen=True)
@@ -38,11 +58,13 @@ class LexicalProfile:
     phrase_limit: int
     scorer_id: str
     scorer_version: str
+    text_search_config: str = "english"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "stopwords", tuple(self.stopwords))
         if self.phrase_limit < 0:
             raise ValueError("phrase_limit must be >= 0")
+        validate_text_search_config(self.text_search_config)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -51,6 +73,7 @@ class LexicalProfile:
             "phrase_limit": self.phrase_limit,
             "scorer_id": self.scorer_id,
             "scorer_version": self.scorer_version,
+            "text_search_config": self.text_search_config,
         }
 
 
@@ -234,5 +257,7 @@ __all__ = [
     "ReductionDecision",
     "ReductionPolicy",
     "SecretProvider",
+    "TEXT_SEARCH_CONFIG_RE",
     "Violation",
+    "validate_text_search_config",
 ]

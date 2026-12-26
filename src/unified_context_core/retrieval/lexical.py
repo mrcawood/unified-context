@@ -13,7 +13,7 @@ import math
 import re
 from typing import Mapping, Protocol, Sequence
 
-from ..policy.base import LexicalProfile
+from ..policy.base import LexicalProfile, validate_text_search_config
 
 LEXICAL_QUERY_SCHEMA_VERSION = "1.0.0"
 LEXICAL_FEATURE_SCHEMA_VERSION = "1.0.0"
@@ -69,12 +69,14 @@ class LexicalQuery:
     terms: tuple[LexicalTerm, ...]
     phrases: tuple[LexicalPhrase, ...]
     profile_fingerprint: str
+    text_search_config: str = "english"
 
     def __post_init__(self) -> None:
         if self.schema_version != LEXICAL_QUERY_SCHEMA_VERSION:
             raise ValueError("unsupported lexical query schema version")
         object.__setattr__(self, "terms", tuple(self.terms))
         object.__setattr__(self, "phrases", tuple(self.phrases))
+        validate_text_search_config(self.text_search_config)
 
     @property
     def term_values(self) -> tuple[str, ...]:
@@ -87,6 +89,7 @@ class LexicalQuery:
             "terms": [term.to_dict() for term in self.terms],
             "phrases": [phrase.to_dict() for phrase in self.phrases],
             "profile_fingerprint": self.profile_fingerprint,
+            "text_search_config": self.text_search_config,
         }
 
 
@@ -214,6 +217,29 @@ def profile_fingerprint(profile: LexicalProfile) -> str:
     ).hexdigest()
 
 
+def lexical_index_config(profile: LexicalProfile) -> dict[str, str]:
+    """Return the lexical configuration a backend must use at index time.
+
+    The backend and the query builder both derive ``text_search_config`` from
+    the same ``LexicalProfile`` value.  Keeping this projection in core makes
+    index/query config equality a testable property instead of a convention
+    duplicated per backend.
+    """
+
+    return {
+        "text_search_config": validate_text_search_config(
+            profile.text_search_config
+        ),
+        "tokenizer_id": profile.tokenizer_id,
+    }
+
+
+def lexical_query_config(query: LexicalQuery) -> str:
+    """Return the text search configuration a backend must use at query time."""
+
+    return validate_text_search_config(query.text_search_config)
+
+
 def build_lexical_query(text: str, policy: object) -> LexicalQuery:
     profile = policy.lexical_profile()  # type: ignore[attr-defined]
     terms = tuple(
@@ -232,6 +258,7 @@ def build_lexical_query(text: str, policy: object) -> LexicalQuery:
         terms=terms,
         phrases=phrases,
         profile_fingerprint=profile_fingerprint(profile),
+        text_search_config=profile.text_search_config,
     )
 
 

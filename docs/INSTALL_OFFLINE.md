@@ -15,9 +15,9 @@ The only shipped storage backend is the SQLite reference backend.
 ## Core install and checks
 
 ```bash
-export HANDOVER=/path/to/unified-context-core-1.0.0
+export HANDOVER=/path/to/unified-context-core-1.1.0
 python -m venv venv
-venv/bin/python -m pip install --no-index --find-links "$WHEELHOUSE" "$HANDOVER/artifacts/unified_context_core-1.0.0-py3-none-any.whl"
+venv/bin/python -m pip install --no-index --find-links "$WHEELHOUSE" "$HANDOVER/artifacts/unified_context_core-1.1.0-py3-none-any.whl"
 venv/bin/python -m pip check
 SMOKE_DIR="$(mktemp -d)"
 cd /

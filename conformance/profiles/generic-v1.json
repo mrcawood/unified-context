@@ -158,7 +158,8 @@
       "were",
       "with"
     ],
-    "tokenizer_id": "core-lexemes-v1"
+    "tokenizer_id": "core-lexemes-v1",
+    "text_search_config": "english"
   },
   "profile_id": "generic-v1",
   "sensitivity": "SYNTHETIC",
