@@ -144,6 +144,18 @@ with synthetic gold in scratch, never with real private gold. The optional
 production read-only gate remains `NOT_AUTHORIZED / UNVERIFIED` unless
 separately approved.
 
+## Golden evaluation (WP-D)
+
+Golden-set validation, wall-clock harness, incumbent parity scoring, tool
+parity, and the production-to-production runbook are documented in
+`docs/GOLDEN-HARNESS-RUNBOOK.md`. The committed seed is
+`examples/homelab/golden/homelab-golden-v1.json` (50 comparable plus 10
+new-capability queries); it claims no production results. `golden run`
+reads the configured active index read-only through the backend factory and
+writes no source or index state. `golden tool-parity` evaluates the committed
+disposition table and reports `PENDING_OPERATOR_ACCEPTANCE` until WP-E
+accepts every row.
+
 ## Publication boundary
 
 No publication occurs in WP-08. Before any publication, configuration must

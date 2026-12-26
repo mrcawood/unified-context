@@ -216,6 +216,74 @@ def build_parser() -> argparse.ArgumentParser:
     sessions_reexport.add_argument("--silo", required=True)
     sessions_reexport.add_argument("--config", required=True)
     sessions_reexport.add_argument("--json", action="store_true")
+
+    golden = subparsers.add_parser(
+        "golden", help="golden-set validation, wall-clock harness, and tool parity"
+    )
+    golden_sub = golden.add_subparsers(dest="golden_command", required=True)
+
+    golden_validate = golden_sub.add_parser(
+        "validate", help="validate the golden set split and provenance"
+    )
+    golden_validate.add_argument("--golden", required=True)
+    golden_validate.add_argument("--json", action="store_true")
+
+    golden_run = golden_sub.add_parser(
+        "run", help="run the wall-clock harness against a configured index"
+    )
+    golden_run.add_argument("--golden", required=True)
+    golden_run.add_argument("--config", required=True)
+    golden_run.add_argument(
+        "--mode", choices=("lexical", "hybrid", "lexical-first"), default="lexical"
+    )
+    golden_run.add_argument(
+        "--scale", choices=("synthetic", "derived", "production"), default="derived"
+    )
+    golden_run.add_argument("--production-chunks", type=int)
+    golden_run.add_argument("--limit", type=int, default=10)
+    golden_run.add_argument("--include-new-capability", action="store_true")
+    golden_run.add_argument("--dual-run-log")
+    golden_run.add_argument("--output")
+    golden_run.add_argument("--json", action="store_true")
+
+    golden_score = golden_sub.add_parser(
+        "score", help="score recorded top-k rankings with the harness metrics"
+    )
+    golden_score.add_argument("--golden", required=True)
+    golden_score.add_argument("--rankings", required=True)
+    golden_score.add_argument(
+        "--mode", choices=("lexical", "hybrid", "lexical-first"), default="hybrid"
+    )
+    golden_score.add_argument(
+        "--scale", choices=("synthetic", "derived", "production"), default="production"
+    )
+    golden_score.add_argument("--production-chunks", type=int)
+    golden_score.add_argument("--json", action="store_true")
+
+    golden_compare = golden_sub.add_parser(
+        "compare", help="evaluate parity thresholds between baseline and candidate reports"
+    )
+    golden_compare.add_argument("--golden")
+    golden_compare.add_argument("--baseline", required=True)
+    golden_compare.add_argument("--candidate", required=True)
+    golden_compare.add_argument(
+        "--route", choices=("lexical", "hybrid", "lexical-first")
+    )
+    golden_compare.add_argument("--json", action="store_true")
+
+    golden_dual = golden_sub.add_parser(
+        "dual-run-status", help="summarize a dual-run JSONL ledger"
+    )
+    golden_dual.add_argument("--log", required=True)
+    golden_dual.add_argument("--json", action="store_true")
+
+    golden_parity = golden_sub.add_parser(
+        "tool-parity", help="evaluate incumbent/core MCP tool dispositions"
+    )
+    golden_parity.add_argument("--disposition", required=True)
+    golden_parity.add_argument("--incumbent-tools")
+    golden_parity.add_argument("--core-tools")
+    golden_parity.add_argument("--json", action="store_true")
     return parser
 
 
@@ -1586,6 +1654,296 @@ def _sessions_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _golden_error_payload(
+    code: ErrorCode,
+    message: str,
+    reason: str,
+    **extra: object,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "error": {
+            "code": str(code),
+            "message": message,
+            "retryable": False,
+            "details": {"reason": reason},
+        }
+    }
+    payload.update(extra)
+    return payload
+
+
+def _golden_reader(config: object, policy: object, registry_spec: str) -> object:
+    registry = load_backend_registry(registry_spec)
+    factory = registry.resolve(config.index.backend)  # type: ignore[attr-defined]
+    produced = factory(config=config, policy=policy)
+    if hasattr(produced, "as_tuple"):
+        produced = produced.as_tuple()  # type: ignore[union-attr]
+    parts = tuple(produced)
+    if len(parts) != 4:
+        raise CoreError(
+            ErrorCode.INTERNAL,
+            "configured backend factory did not return a backend tuple",
+            field_name="index.backend",
+            reason="BACKEND_FACTORY_INVALID",
+        )
+    return parts[0]
+
+
+def _golden_index_info(metadata: object) -> dict[str, object]:
+    return {
+        "build_id": getattr(metadata, "index_build_id", None),
+        "document_count": getattr(metadata, "document_count", None),
+        "chunk_count": getattr(metadata, "chunk_count", None),
+        "chunker_version": getattr(metadata, "chunker_version", None),
+        "tokenizer_id": getattr(metadata, "tokenizer_id", None),
+        "policy_fingerprint": getattr(metadata, "policy_fingerprint", None),
+    }
+
+
+def _golden_validate_command(args: argparse.Namespace) -> int:
+    from .evaluation.golden import GoldenValidationError, load_golden, validate_golden
+
+    try:
+        loaded = load_golden(args.golden)
+    except GoldenValidationError as exc:
+        _emit(
+            {
+                "status": "INVALID",
+                "schema_version": "1.0.0",
+                "errors": list(exc.errors),
+            }
+        )
+        return 1
+    except CoreError as exc:
+        _emit(exc.to_dict())
+        return 2
+    summary = loaded.summary()
+    summary["golden_status"] = loaded.status
+    summary["status"] = "VALID"
+    _emit(summary)
+    return 0
+
+
+def _golden_run_command(args: argparse.Namespace) -> int:
+    from .evaluation.golden import GoldenValidationError, load_golden
+    from .evaluation.harness import run_golden_harness
+    from .evaluation.parity import append_dual_run_record
+    from .retrieval.pipeline import RetrievalPipeline
+
+    try:
+        golden = load_golden(args.golden)
+    except GoldenValidationError as exc:
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INVALID_ARGUMENT,
+                "golden set is invalid",
+                "GOLDEN_INVALID",
+                validation_errors=list(exc.errors),
+            )
+        )
+        return 2
+    except CoreError as exc:
+        _emit(exc.to_dict())
+        return 2
+    try:
+        loaded = _load_cli_config(args)
+        config = loaded.config
+        policy = _default_policy(config)
+        reader = _golden_reader(
+            config, policy, getattr(args, "backend_registry", "builtin:sqlite")
+        )
+        try:
+            metadata = reader.metadata()
+            info = _golden_index_info(metadata)
+            session_count = None
+            if args.include_new_capability:
+                all_turns = getattr(reader, "all_turns", None)
+                if callable(all_turns):
+                    session_count = len(tuple(all_turns()))
+            lexical_pipeline = RetrievalPipeline(
+                policy=policy,
+                repository=reader,
+                limits=config.limits,
+            )
+            hybrid_pipeline = lexical_pipeline
+            if args.mode != "lexical":
+                hybrid_pipeline = RetrievalPipeline(
+                    policy=policy,
+                    repository=reader,
+                    limits=config.limits,
+                    optional_vector=True,
+                    embedder=None,
+                    vector_provider=None,
+                )
+
+            def search(query: str, limit: int, route: str):
+                if args.mode != "lexical" and route == "hybrid":
+                    return hybrid_pipeline.search(query, limit)
+                return lexical_pipeline.search(query, limit)
+
+            session_search = None
+            if args.include_new_capability:
+                session_func = getattr(reader, "session_search", None)
+                if callable(session_func):
+                    session_search = lambda query, limit: session_func(query, limit)
+            report = run_golden_harness(
+                golden,
+                search=search,
+                session_search=session_search,
+                mode=args.mode,
+                policy=policy,
+                index_info=info,
+                scale_label=args.scale,
+                production_chunks=args.production_chunks,
+                include_new_capability=bool(args.include_new_capability),
+                limit=args.limit,
+                session_corpus_count=session_count,
+            )
+        finally:
+            close = getattr(reader, "close", None)
+            if callable(close):
+                close()
+    except CoreError as exc:
+        _emit(exc.to_dict())
+        return 2
+    except ValueError as exc:
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INVALID_ARGUMENT,
+                str(exc) or "golden run arguments are invalid",
+                "GOLDEN_RUN_INVALID",
+            )
+        )
+        return 2
+    if args.output:
+        _write_json(args.output, report)
+    if args.dual_run_log:
+        append_dual_run_record(args.dual_run_log, report)
+    _emit(report)
+    return 0 if report.get("gate", {}).get("status") != "FAIL" else 1
+
+
+def _golden_score_command(args: argparse.Namespace) -> int:
+    from .evaluation.golden import GoldenValidationError, load_golden
+    from .evaluation.harness import score_recorded_rankings
+
+    try:
+        golden = load_golden(args.golden)
+        rankings = json.loads(Path(args.rankings).read_text(encoding="utf-8"))
+        if not isinstance(rankings, Mapping):
+            raise ValueError("rankings must be a JSON object")
+        report = score_recorded_rankings(
+            golden,
+            rankings,
+            mode=args.mode,
+            scale_label=args.scale,
+            production_chunks=args.production_chunks,
+        )
+    except GoldenValidationError as exc:
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INVALID_ARGUMENT,
+                "golden set is invalid",
+                "GOLDEN_INVALID",
+                validation_errors=list(exc.errors),
+            )
+        )
+        return 2
+    except CoreError as exc:
+        _emit(exc.to_dict())
+        return 2
+    except (OSError, ValueError):
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INVALID_ARGUMENT,
+                "rankings input is invalid",
+                "RANKINGS_INVALID",
+            )
+        )
+        return 2
+    _emit(report)
+    return 0
+
+
+def _golden_compare_command(args: argparse.Namespace) -> int:
+    from .evaluation.golden import load_golden
+    from .evaluation.parity import evaluate_parity
+
+    try:
+        baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+        candidate = json.loads(Path(args.candidate).read_text(encoding="utf-8"))
+        if not isinstance(baseline, Mapping) or not isinstance(candidate, Mapping):
+            raise ValueError("reports must be JSON objects")
+        if args.golden:
+            golden = load_golden(args.golden)
+            for label, report in (("baseline", baseline), ("candidate", candidate)):
+                if report.get("golden_id") != golden.golden_id:
+                    raise ValueError(f"{label} golden_id does not match")
+        report = evaluate_parity(baseline, candidate, route=args.route)
+    except CoreError as exc:
+        _emit(exc.to_dict())
+        return 2
+    except (OSError, ValueError):
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INVALID_ARGUMENT,
+                "comparison input is invalid",
+                "COMPARE_INVALID",
+            )
+        )
+        return 2
+    _emit(report)
+    return 0 if report.get("status") == "PASS" else 1
+
+
+def _golden_dual_run_command(args: argparse.Namespace) -> int:
+    from .evaluation.parity import dual_run_status, load_dual_run_log
+
+    try:
+        records = load_dual_run_log(args.log)
+    except (OSError, ValueError):
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INVALID_ARGUMENT,
+                "dual-run log is invalid",
+                "DUAL_RUN_LOG_INVALID",
+            )
+        )
+        return 2
+    _emit(dual_run_status(records))
+    return 0
+
+
+def _golden_tool_parity_command(args: argparse.Namespace) -> int:
+    from .evaluation.tool_parity import (
+        ToolParityError,
+        evaluate_tool_parity,
+        load_disposition,
+        load_inventory,
+    )
+
+    try:
+        disposition = load_disposition(args.disposition)
+        incumbent = (
+            load_inventory(args.incumbent_tools) if args.incumbent_tools else None
+        )
+        core = load_inventory(args.core_tools) if args.core_tools else None
+        report = evaluate_tool_parity(
+            disposition, incumbent_tools=incumbent, core_tools=core
+        )
+    except ToolParityError as exc:
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INVALID_ARGUMENT,
+                str(exc),
+                "TOOL_PARITY_INVALID",
+            )
+        )
+        return 2
+    _emit(report)
+    return 0 if report.get("status") == "PASS" else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1755,6 +2113,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "sessions":
         return _sessions_command(args)
+
+    if args.command == "golden":
+        golden_handlers = {
+            "validate": _golden_validate_command,
+            "run": _golden_run_command,
+            "score": _golden_score_command,
+            "compare": _golden_compare_command,
+            "dual-run-status": _golden_dual_run_command,
+            "tool-parity": _golden_tool_parity_command,
+        }
+        handler = golden_handlers.get(args.golden_command)
+        if handler is None:  # pragma: no cover - argparse enforces subcommands
+            parser.error("unsupported golden command")
+        return handler(args)
 
     parser.error("unsupported command")
     return 2
