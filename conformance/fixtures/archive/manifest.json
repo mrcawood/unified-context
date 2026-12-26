@@ -1,0 +1,46 @@
+{
+  "counts": {
+    "assistant_turns": 3,
+    "attachments_referenced": 0,
+    "attachments_resolved": 0,
+    "attachments_unresolved": 0,
+    "canonical_conversations": 2,
+    "context_turns": 0,
+    "duplicate_source_ids": 0,
+    "raw_conversations": 2,
+    "roles": {
+      "assistant": 3,
+      "user": 3
+    },
+    "skipped_missing_id": 0,
+    "turns_total": 6,
+    "user_turns": 3
+  },
+  "date_range": {
+    "earliest_create_time": "2025-01-02T03:04:05+00:00",
+    "latest_create_time": "2025-02-03T04:06:06+00:00"
+  },
+  "duplicate_source_ids": [],
+  "generated_at": "2026-01-02T00:00:00Z",
+  "generator": "synthetic-fixture",
+  "realm": "personal",
+  "schema_version": "conversation-archive-v1",
+  "shards": [
+    {
+      "file": "canonical/conversations-000.jsonl",
+      "records": 1,
+      "sha256": "243dc281cd4253a74cd377bc095c69d82b37598b4191f516e1962670883937f2"
+    },
+    {
+      "file": "canonical/conversations-001.jsonl",
+      "records": 1,
+      "sha256": "34f0ec99addc0749382afa19cb31449370af733f1ab6e80378a27259fa51db00"
+    }
+  ],
+  "source": "chatgpt_export",
+  "source_export": {
+    "bytes": 0,
+    "path": "synthetic-export.zip",
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  }
+}

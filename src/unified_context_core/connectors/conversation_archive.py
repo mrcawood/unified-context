@@ -1,0 +1,918 @@
+"""Canonical conversation archive connector (``conversation-archive-v1``).
+
+The connector reads only ``manifest.json`` and the canonical JSONL shards it
+lists under ``canonical/``.  Raw export directories, export archives, and any
+file outside the manifest-declared canonical shards are never opened.
+
+Mapping (U-02 resolution):
+
+* session identity is ``ucsession:v1:<silo>:<encoded archive source_id>``
+  (silo plus archive conversation id);
+* turn identity is ``ucturn:v1:<silo>:<encoded session_id>:<turn_index>``
+  with the canonical ``turn_id`` preserved as an identifier (``turn_id`` and
+  ``archive_turn_id``);
+* ``content_sha256`` on every emitted turn and session state is the canonical
+  record ``content_hash``;
+* no legacy ``session://`` alias is emitted;
+* the manifest sha256 is the revision pin recorded in the source state
+  watermark/checkpoint and in each D7 archive citation.
+
+All failures are fail-closed :class:`CoreError` values with sanitized
+messages and stable reason codes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+from typing import Mapping
+
+from .._version import TURN_SCHEMA_VERSION
+from ..errors import CoreError, ErrorCode
+from ..identity import session_uri, turn_uri
+from ..models import (
+    Completeness,
+    ConnectorDescriptor,
+    Identifier,
+    PruneOutcome,
+    RunCounters,
+    SessionSourceState,
+    SourceState,
+    Turn,
+)
+from .base import (
+    BUILD_MODES,
+    FULL_SNAPSHOT,
+    CollectRequest,
+    ConnectorBatch,
+    fingerprint_json,
+    network_guard,
+)
+
+ARCHIVE_SCHEMA_VERSION = "conversation-archive-v1"
+CONNECTOR_ID = "builtin.conversation-archive"
+CONNECTOR_VERSION = "1.0.0"
+MANIFEST_NAME = "manifest.json"
+CANONICAL_DIR = "canonical"
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_RAW_EXPORT_NAME_RE = re.compile(r"^conversations(?:-[0-9]+)?\.json$")
+_ROLE_FALLBACK = "unknown"
+
+
+@dataclass(frozen=True)
+class ArchiveShard:
+    """One manifest-declared canonical shard."""
+
+    file: str
+    sha256: str
+    records: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "file": self.file,
+            "sha256": self.sha256,
+            "records": self.records,
+        }
+
+
+@dataclass(frozen=True)
+class ArchiveCitation:
+    """D7 archive citation: manifest path, shard sha256, record identifier.
+
+    The manifest path is archive-relative (``manifest.json`` by default), not
+    a host path, so core stays silo-portable.
+    """
+
+    manifest_path: str
+    manifest_sha256: str
+    shard_path: str
+    shard_sha256: str
+    record_id: str
+    turn_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.manifest_path:
+            raise ValueError("archive citation manifest_path is required")
+        if _HEX64_RE.fullmatch(self.manifest_sha256) is None:
+            raise ValueError("archive citation manifest_sha256 must be SHA-256")
+        if not self.shard_path:
+            raise ValueError("archive citation shard_path is required")
+        if _HEX64_RE.fullmatch(self.shard_sha256) is None:
+            raise ValueError("archive citation shard_sha256 must be SHA-256")
+        if not self.record_id:
+            raise ValueError("archive citation record_id is required")
+
+    def format(self) -> str:
+        parts = [
+            f"{self.manifest_path}#sha256={self.manifest_sha256}",
+            f"{self.shard_path}#sha256={self.shard_sha256}",
+            f"record={self.record_id}",
+        ]
+        if self.turn_id:
+            parts.append(f"turn={self.turn_id}")
+        return ";".join(parts)
+
+    def to_dict(self) -> dict[str, object]:
+        result: dict[str, object] = {
+            "manifest_path": self.manifest_path,
+            "manifest_sha256": self.manifest_sha256,
+            "shard_path": self.shard_path,
+            "shard_sha256": self.shard_sha256,
+            "record_id": self.record_id,
+        }
+        if self.turn_id is not None:
+            result["turn_id"] = self.turn_id
+        return result
+
+
+def _error(
+    reason: str,
+    message: str,
+    *,
+    field_name: str | None = None,
+    code: ErrorCode = ErrorCode.POLICY_VIOLATION,
+    source_instance: str | None = None,
+) -> CoreError:
+    return CoreError(
+        code,
+        message,
+        field_name=field_name,
+        reason=reason,
+        source_instance=source_instance,
+    )
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _valid_timestamp(value: object, *, field_name: str, source_instance: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise _error(
+            "ARCHIVE_RECORD_INVALID",
+            "archive record timestamp is invalid",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise _error(
+            "ARCHIVE_RECORD_INVALID",
+            "archive record timestamp is invalid",
+            field_name=field_name,
+            source_instance=source_instance,
+        ) from None
+    if parsed.tzinfo is None:
+        raise _error(
+            "ARCHIVE_RECORD_INVALID",
+            "archive record timestamp must include a timezone",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    return value
+
+
+def _raw_export_markers(root: Path) -> tuple[str, ...]:
+    markers: list[str] = []
+    try:
+        children = sorted(root.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return ()
+    for child in children:
+        if not child.is_file():
+            continue
+        if _RAW_EXPORT_NAME_RE.fullmatch(child.name) or child.suffix.lower() in {
+            ".zip",
+        }:
+            markers.append(child.name)
+    return tuple(markers)
+
+
+def _read_bounded(
+    path: Path,
+    *,
+    root: Path,
+    max_bytes: int,
+    source_instance: str,
+    field_name: str,
+) -> bytes:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        raise _error(
+            "MANIFEST_MISSING" if path.name == MANIFEST_NAME else "SHARD_MISSING",
+            "conversation archive file is missing",
+            field_name=field_name,
+            code=ErrorCode.SOURCE_UNAVAILABLE,
+            source_instance=source_instance,
+        ) from None
+    except OSError:
+        raise _error(
+            "SOURCE_UNAVAILABLE",
+            "conversation archive file is unreadable",
+            field_name=field_name,
+            code=ErrorCode.SOURCE_UNAVAILABLE,
+            source_instance=source_instance,
+        ) from None
+    if path.is_symlink():
+        raise _error(
+            "SOURCE_CONTAINMENT",
+            "conversation archive file must not be a symlink",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    if not path.is_file():
+        raise _error(
+            "SOURCE_CONTAINMENT",
+            "conversation archive file must be a regular file",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    resolved = path.resolve(strict=True)
+    if not _within(resolved, root):
+        raise _error(
+            "SOURCE_CONTAINMENT",
+            "conversation archive file escapes the configured source root",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    if info.st_size > max_bytes:
+        raise _error(
+            "FILE_TOO_LARGE",
+            "conversation archive file exceeds its size limit",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(max_bytes + 1)
+    except OSError:
+        raise _error(
+            "SOURCE_UNAVAILABLE",
+            "conversation archive file is unreadable",
+            field_name=field_name,
+            code=ErrorCode.SOURCE_UNAVAILABLE,
+            source_instance=source_instance,
+        ) from None
+    if len(data) > max_bytes:
+        raise _error(
+            "FILE_TOO_LARGE",
+            "conversation archive file exceeds its size limit",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    return data
+
+
+def _parse_manifest(
+    raw: bytes,
+    *,
+    source_instance: str,
+) -> tuple[dict[str, object], tuple[ArchiveShard, ...]]:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise _error(
+            "MANIFEST_INVALID",
+            "conversation archive manifest is not valid UTF-8 JSON",
+            field_name="manifest",
+            source_instance=source_instance,
+        ) from None
+    if not isinstance(payload, dict):
+        raise _error(
+            "MANIFEST_INVALID",
+            "conversation archive manifest must be a JSON object",
+            field_name="manifest",
+            source_instance=source_instance,
+        )
+    if payload.get("schema_version") != ARCHIVE_SCHEMA_VERSION:
+        raise _error(
+            "ARCHIVE_SCHEMA_UNSUPPORTED",
+            "conversation archive schema version is unsupported",
+            field_name="manifest.schema_version",
+            source_instance=source_instance,
+        )
+    raw_shards = payload.get("shards")
+    if not isinstance(raw_shards, list) or not raw_shards:
+        raise _error(
+            "MANIFEST_INVALID",
+            "conversation archive manifest must declare canonical shards",
+            field_name="manifest.shards",
+            source_instance=source_instance,
+        )
+    shards: list[ArchiveShard] = []
+    seen_files: set[str] = set()
+    shard_root = PurePosixPath(CANONICAL_DIR)
+    for index, item in enumerate(raw_shards):
+        field_name = f"manifest.shards[{index}]"
+        if not isinstance(item, Mapping):
+            raise _error(
+                "MANIFEST_INVALID",
+                "conversation archive shard entry must be an object",
+                field_name=field_name,
+                source_instance=source_instance,
+            )
+        file_value = item.get("file")
+        sha_value = item.get("sha256")
+        records_value = item.get("records")
+        if not isinstance(file_value, str) or not file_value:
+            raise _error(
+                "SHARD_PATH_INVALID",
+                "conversation archive shard path is missing",
+                field_name=f"{field_name}.file",
+                source_instance=source_instance,
+            )
+        if "\\" in file_value or file_value.startswith("/"):
+            raise _error(
+                "SHARD_PATH_INVALID",
+                "conversation archive shard path must be relative POSIX",
+                field_name=f"{field_name}.file",
+                source_instance=source_instance,
+            )
+        parts = PurePosixPath(file_value).parts
+        if (
+            not parts
+            or any(part in {"", ".", ".."} for part in parts)
+            or parts[0] != shard_root.parts[0]
+            or len(parts) < 2
+            or not parts[-1].endswith(".jsonl")
+        ):
+            raise _error(
+                "SHARD_PATH_INVALID",
+                "conversation archive shards must live under canonical/ as JSONL",
+                field_name=f"{field_name}.file",
+                source_instance=source_instance,
+            )
+        if PurePosixPath(*parts).as_posix() != file_value:
+            raise _error(
+                "SHARD_PATH_INVALID",
+                "conversation archive shard path is not canonical",
+                field_name=f"{field_name}.file",
+                source_instance=source_instance,
+            )
+        if file_value in seen_files:
+            raise _error(
+                "DUPLICATE_SHARD_PATH",
+                "conversation archive manifest lists a shard twice",
+                field_name=f"{field_name}.file",
+                source_instance=source_instance,
+            )
+        seen_files.add(file_value)
+        if not isinstance(sha_value, str) or _HEX64_RE.fullmatch(sha_value) is None:
+            raise _error(
+                "MANIFEST_INVALID",
+                "conversation archive shard sha256 is invalid",
+                field_name=f"{field_name}.sha256",
+                source_instance=source_instance,
+            )
+        if not _is_int(records_value) or int(records_value) < 0:
+            raise _error(
+                "MANIFEST_INVALID",
+                "conversation archive shard record count is invalid",
+                field_name=f"{field_name}.records",
+                source_instance=source_instance,
+            )
+        shards.append(
+            ArchiveShard(
+                file=file_value,
+                sha256=sha_value,
+                records=int(records_value),
+            )
+        )
+    counts = payload.get("counts")
+    if not isinstance(counts, Mapping):
+        raise _error(
+            "MANIFEST_INVALID",
+            "conversation archive manifest counts are missing",
+            field_name="manifest.counts",
+            source_instance=source_instance,
+        )
+    for key in ("canonical_conversations", "turns_total"):
+        value = counts.get(key)
+        if not _is_int(value) or int(value) < 0:
+            raise _error(
+                "MANIFEST_INVALID",
+                "conversation archive manifest count is invalid",
+                field_name=f"manifest.counts.{key}",
+                source_instance=source_instance,
+            )
+    declared_records = sum(shard.records for shard in shards)
+    if declared_records != int(counts["canonical_conversations"]):
+        raise _error(
+            "MANIFEST_COUNT_MISMATCH",
+            "conversation archive shard records disagree with manifest counts",
+            field_name="manifest.counts.canonical_conversations",
+            source_instance=source_instance,
+        )
+    return payload, tuple(shards)
+
+
+def _is_tombstoned(tombstones: object, silo: str, session_id: str) -> bool:
+    if tombstones is None:
+        return False
+    contains = getattr(tombstones, "contains", None)
+    if callable(contains):
+        try:
+            if bool(contains(silo, session_id)):
+                return True
+        except Exception:
+            pass
+    keys = getattr(tombstones, "keys", None)
+    if callable(keys):
+        try:
+            return (silo, session_id) in {tuple(item) for item in keys()}
+        except Exception:
+            return False
+    return False
+
+
+def _record_identifier(value: str, kind: str) -> Identifier:
+    return Identifier(value=value, kind=kind)
+
+
+class ConversationArchiveConnector:
+    """Read a ``conversation-archive-v1`` manifest and canonical shards."""
+
+    def __init__(self, connector_id: str = CONNECTOR_ID) -> None:
+        self.connector_id = connector_id
+
+    def describe(self) -> ConnectorDescriptor:
+        return ConnectorDescriptor(
+            id=self.connector_id,
+            version=CONNECTOR_VERSION,
+            source_kinds=("session",),
+            document_schema_versions=("1.0.0",),
+            turn_schema_versions=(TURN_SCHEMA_VERSION,),
+            capabilities=frozenset(
+                {
+                    "full_snapshot",
+                    "revision_pin",
+                    "manifest_mapping",
+                    "containment_safe_shards",
+                    "tombstone_filtered",
+                }
+            ),
+            network_access=False,
+            mutates_sources=False,
+        )
+
+    def collect(self, request: CollectRequest) -> ConnectorBatch:
+        descriptor = self.describe()
+        with network_guard(descriptor.network_access) as guard:
+            source = request.source
+            started_at = request.clock.now().isoformat()
+            options = dict(source.options)
+            mode = str(options.get("mode", FULL_SNAPSHOT))
+            if mode not in BUILD_MODES:
+                raise _error(
+                    "SOURCE_MODE_INVALID",
+                    "conversation archive source mode is invalid",
+                    field_name="source.options.mode",
+                    source_instance=source.id,
+                )
+            try:
+                root = Path(source.root).resolve(strict=True)
+            except (FileNotFoundError, OSError):
+                raise _error(
+                    "SOURCE_UNAVAILABLE",
+                    "conversation archive root is unavailable",
+                    field_name="root",
+                    code=ErrorCode.SOURCE_UNAVAILABLE,
+                    source_instance=source.id,
+                ) from None
+            if not root.is_dir():
+                raise _error(
+                    "SOURCE_UNAVAILABLE",
+                    "conversation archive root must be a directory",
+                    field_name="root",
+                    code=ErrorCode.SOURCE_UNAVAILABLE,
+                    source_instance=source.id,
+                )
+            max_file_bytes = int(
+                getattr(request.limits, "max_file_bytes", 10 * 1024 * 1024)
+            )
+            max_conversations = int(
+                getattr(request.limits, "max_documents_per_source", 100_000)
+            )
+            max_turns = int(
+                getattr(request.limits, "max_snapshot_records", 100_000)
+            )
+
+            manifest_path = root / MANIFEST_NAME
+            if not manifest_path.exists():
+                markers = _raw_export_markers(root)
+                if markers:
+                    raise _error(
+                        "RAW_EXPORT_REFUSED",
+                        "raw export directories are not a conversation archive",
+                        field_name="root",
+                        source_instance=source.id,
+                    )
+                raise _error(
+                    "MANIFEST_MISSING",
+                    "conversation archive manifest is missing",
+                    field_name="manifest",
+                    code=ErrorCode.SOURCE_UNAVAILABLE,
+                    source_instance=source.id,
+                )
+            manifest_raw = _read_bounded(
+                manifest_path,
+                root=root,
+                max_bytes=max_file_bytes,
+                source_instance=source.id,
+                field_name="manifest",
+            )
+            manifest_sha256 = hashlib.sha256(manifest_raw).hexdigest()
+            _manifest, shards = _parse_manifest(
+                manifest_raw, source_instance=source.id
+            )
+
+            canonical_root = (root / CANONICAL_DIR).resolve(strict=True) if (
+                root / CANONICAL_DIR
+            ).exists() else root / CANONICAL_DIR
+            if not canonical_root.is_dir() or not _within(canonical_root, root):
+                raise _error(
+                    "SOURCE_CONTAINMENT",
+                    "conversation archive canonical directory is invalid",
+                    field_name="canonical",
+                    source_instance=source.id,
+                )
+
+            turns_out: list[Turn] = []
+            states_out: list[SessionSourceState] = []
+            seen_conversations: set[str] = set()
+            conversation_count = 0
+            total_turns = 0
+            tombstoned_sessions = 0
+
+            for shard in shards:
+                request.cancellation.check()
+                parts = PurePosixPath(shard.file).parts
+                candidate = root.joinpath(*parts)
+                # Reject symlinked parents as well as a symlinked shard.
+                current = root
+                for part in parts:
+                    current = current / part
+                    if current.is_symlink():
+                        raise _error(
+                            "SOURCE_CONTAINMENT",
+                            "conversation archive shard path contains a symlink",
+                            field_name="shards.file",
+                            source_instance=source.id,
+                        )
+                if not candidate.exists():
+                    raise _error(
+                        "SHARD_MISSING",
+                        "conversation archive shard is missing",
+                        field_name="shards.file",
+                        code=ErrorCode.SOURCE_UNAVAILABLE,
+                        source_instance=source.id,
+                    )
+                resolved_shard = candidate.resolve(strict=True)
+                if not _within(resolved_shard, root) or not _within(
+                    resolved_shard, canonical_root
+                ):
+                    raise _error(
+                        "SOURCE_CONTAINMENT",
+                        "conversation archive shard escapes canonical/",
+                        field_name="shards.file",
+                        source_instance=source.id,
+                    )
+                shard_raw = _read_bounded(
+                    resolved_shard,
+                    root=root,
+                    max_bytes=max_file_bytes,
+                    source_instance=source.id,
+                    field_name="shards.file",
+                )
+                if hashlib.sha256(shard_raw).hexdigest() != shard.sha256:
+                    raise _error(
+                        "SHARD_HASH_MISMATCH",
+                        "conversation archive shard sha256 does not match manifest",
+                        field_name="shards.sha256",
+                        source_instance=source.id,
+                    )
+                try:
+                    text = shard_raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise _error(
+                        "ARCHIVE_RECORD_INVALID",
+                        "conversation archive shard is not valid UTF-8",
+                        field_name="shards.file",
+                        source_instance=source.id,
+                    ) from None
+                lines = [line for line in text.splitlines() if line.strip()]
+                if len(lines) != shard.records:
+                    raise _error(
+                        "SHARD_RECORD_COUNT_MISMATCH",
+                        "conversation archive shard record count does not match manifest",
+                        field_name="shards.records",
+                        source_instance=source.id,
+                    )
+                for line in lines:
+                    request.cancellation.check()
+                    try:
+                        record = json.loads(line)
+                    except json.JSONDecodeError:
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record is not valid JSON",
+                            field_name="records",
+                            source_instance=source.id,
+                        ) from None
+                    if not isinstance(record, Mapping):
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record must be an object",
+                            field_name="records",
+                            source_instance=source.id,
+                        )
+                    if record.get("schema_version") != ARCHIVE_SCHEMA_VERSION:
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record schema is invalid",
+                            field_name="records.schema_version",
+                            source_instance=source.id,
+                        )
+                    source_id = record.get("source_id")
+                    if not isinstance(source_id, str) or not source_id:
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record has no source_id",
+                            field_name="records.source_id",
+                            source_instance=source.id,
+                        )
+                    conversation_count += 1
+                    if conversation_count > max_conversations:
+                        raise _error(
+                            "DOCUMENT_LIMIT",
+                            "conversation archive exceeds its conversation limit",
+                            field_name="limits.max_documents_per_source",
+                            source_instance=source.id,
+                        )
+                    if source_id in seen_conversations:
+                        raise _error(
+                            "AMBIGUOUS_ARCHIVE_ID",
+                            "conversation archive contains a duplicate conversation id",
+                            field_name="records.source_id",
+                            source_instance=source.id,
+                        )
+                    seen_conversations.add(source_id)
+
+                    content_hash = record.get("content_hash")
+                    if (
+                        not isinstance(content_hash, str)
+                        or _HEX64_RE.fullmatch(content_hash) is None
+                    ):
+                        raise _error(
+                            "ARCHIVE_CONTENT_HASH_INVALID",
+                            "conversation archive record content_hash is invalid",
+                            field_name="records.content_hash",
+                            source_instance=source.id,
+                        )
+                    raw_turns = record.get("turns")
+                    if not isinstance(raw_turns, list):
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record turns must be an array",
+                            field_name="records.turns",
+                            source_instance=source.id,
+                        )
+                    total_turns += len(raw_turns)
+                    if total_turns > max_turns:
+                        raise _error(
+                            "DOCUMENT_LIMIT",
+                            "conversation archive exceeds its turn limit",
+                            field_name="limits.max_snapshot_records",
+                            source_instance=source.id,
+                        )
+                    title_value = record.get("title")
+                    if not isinstance(title_value, str):
+                        raise _error(
+                            "ARCHIVE_RECORD_INVALID",
+                            "conversation archive record title is invalid",
+                            field_name="records.title",
+                            source_instance=source.id,
+                        )
+                    title = title_value.strip() or "Untitled"
+                    record_time = _valid_timestamp(
+                        record.get("create_time"),
+                        field_name="records.create_time",
+                        source_instance=source.id,
+                    )
+
+                    if _is_tombstoned(request.tombstones, request.silo, source_id):
+                        tombstoned_sessions += 1
+                        continue
+
+                    conversation_turns: list[Turn] = []
+                    seen_turn_ids: set[str] = set()
+                    for index, raw_turn in enumerate(raw_turns):
+                        request.cancellation.check()
+                        field_name = f"records.turns[{index}]"
+                        if not isinstance(raw_turn, Mapping):
+                            raise _error(
+                                "ARCHIVE_RECORD_INVALID",
+                                "conversation archive turn must be an object",
+                                field_name=field_name,
+                                source_instance=source.id,
+                            )
+                        turn_id = raw_turn.get("turn_id")
+                        if not isinstance(turn_id, str) or not turn_id:
+                            raise _error(
+                                "ARCHIVE_RECORD_INVALID",
+                                "conversation archive turn has no turn_id",
+                                field_name=f"{field_name}.turn_id",
+                                source_instance=source.id,
+                            )
+                        if turn_id in seen_turn_ids:
+                            raise _error(
+                                "DUPLICATE_ARCHIVE_TURN_ID",
+                                "conversation archive contains a duplicate turn_id",
+                                field_name=f"{field_name}.turn_id",
+                                source_instance=source.id,
+                            )
+                        seen_turn_ids.add(turn_id)
+                        role = raw_turn.get("role")
+                        if not isinstance(role, str) or not role:
+                            role = _ROLE_FALLBACK
+                        text = raw_turn.get("text")
+                        if not isinstance(text, str):
+                            raise _error(
+                                "ARCHIVE_RECORD_INVALID",
+                                "conversation archive turn text is invalid",
+                                field_name=f"{field_name}.text",
+                                source_instance=source.id,
+                            )
+                        timestamp = _valid_timestamp(
+                            raw_turn.get("create_time"),
+                            field_name=f"{field_name}.create_time",
+                            source_instance=source.id,
+                        )
+                        if timestamp is None:
+                            timestamp = record_time
+                        citation = ArchiveCitation(
+                            manifest_path=MANIFEST_NAME,
+                            manifest_sha256=manifest_sha256,
+                            shard_path=shard.file,
+                            shard_sha256=shard.sha256,
+                            record_id=source_id,
+                            turn_id=turn_id,
+                        )
+                        if role == "user":
+                            prompt = text
+                            summary = ""
+                        else:
+                            prompt = ""
+                            summary = text
+                        identifiers = (
+                            _record_identifier(source_id, "archive_record_id"),
+                            _record_identifier(turn_id, "archive_turn_id"),
+                            _record_identifier(turn_id, "turn_id"),
+                            _record_identifier(citation.format(), "archive_citation"),
+                        )
+                        session_uri_value = session_uri(request.silo, source_id)
+                        conversation_turns.append(
+                            Turn(
+                                REDACTED,
+                                uri=turn_uri(request.silo, source_id, index),
+                                session_uri=session_uri_value,
+                                silo=request.silo,
+                                session_id=source_id,
+                                turn_index=index,
+                                timestamp=timestamp,
+                                title=title,
+                                prompt=prompt,
+                                summary=summary,
+                                files=(),
+                                artifacts=(),
+                                low_value=role not in {"user", "assistant"},
+                                interrupted=False,
+                                identifiers=identifiers,
+                                legacy_aliases=(),
+                                content_sha256=content_hash,
+                            )
+                        )
+                    turns_out.extend(conversation_turns)
+                    states_out.append(
+                        SessionSourceState(
+                            silo=request.silo,
+                            session_id=source_id,
+                            source_instance=source.id,
+                            producer_id=source.id,
+                            complete=True,
+                            turn_count=len(conversation_turns),
+                            content_sha256=content_hash,
+                            source_revision=manifest_sha256,
+                            observed_at=started_at,
+                        )
+                    )
+
+            if conversation_count != int(
+                _manifest["counts"]["canonical_conversations"]
+            ):
+                # Defensive reconciliation: shard records were already counted
+                # above, so this branch only fires if manifest counts drifted.
+                raise _error(
+                    "MANIFEST_COUNT_MISMATCH",
+                    "conversation archive conversation count disagrees with manifest",
+                    field_name="manifest.counts.canonical_conversations",
+                    source_instance=source.id,
+                )
+            if total_turns != int(_manifest["counts"]["turns_total"]):
+                raise _error(
+                    "MANIFEST_COUNT_MISMATCH",
+                    "conversation archive turn count disagrees with manifest",
+                    field_name="manifest.counts.turns_total",
+                    source_instance=source.id,
+                )
+
+            completed_at = request.clock.now().isoformat()
+            policy_fingerprint = request.policy.describe().fingerprint
+            counters = RunCounters(
+                scanned=conversation_count,
+                indexed=len(turns_out),
+                skipped=tombstoned_sessions,
+            )
+            completeness = Completeness(complete=True, coverage="full")
+            state = SourceState(
+                source_instance=source.id,
+                connector=descriptor.id,
+                connector_version=descriptor.version,
+                status="OK",
+                started_at=started_at,
+                completed_at=completed_at,
+                watermark=manifest_sha256,
+                checkpoint_fingerprint=fingerprint_json(
+                    {
+                        "source": source.id,
+                        "connector": descriptor.id,
+                        "connector_version": descriptor.version,
+                        "policy": policy_fingerprint,
+                        "root": str(root),
+                        "options": options,
+                        "manifest_sha256": manifest_sha256,
+                        "shards": [shard.to_dict() for shard in shards],
+                    }
+                ),
+                record_count=len(turns_out),
+                error_codes=(),
+                refresh_owner=None,
+                expected_refresh_seconds=source.expected_refresh_seconds,
+                freshness_deadline=None,
+                policy_fingerprint=policy_fingerprint,
+                resolved_revision=None,
+                dirty=False,
+                completeness=completeness,
+                counters=counters,
+                prune_outcome=PruneOutcome("NOT_REQUESTED"),
+            )
+            warnings = (
+                ("TOMBSTONED_SESSION_SKIPPED",) if tombstoned_sessions else ()
+            )
+            return ConnectorBatch(
+                documents=(),
+                turns=tuple(turns_out),
+                state=state,
+                warnings=warnings,
+                stats={
+                    "manifest_sha256": manifest_sha256,
+                    "shards": len(shards),
+                    "conversations_scanned": conversation_count,
+                    "conversations": len(states_out),
+                    "turns": len(turns_out),
+                    "tombstoned_sessions": tombstoned_sessions,
+                    "network_attempts": guard.attempts,
+                    "required": 1 if source.required else 0,
+                },
+                completeness=completeness,
+                counters=counters,
+                prune=PruneOutcome("NOT_REQUESTED"),
+                mode=mode,
+                session_states=tuple(states_out),
+            )
+
+
+__all__ = [
+    "ARCHIVE_SCHEMA_VERSION",
+    "CONNECTOR_ID",
+    "CONNECTOR_VERSION",
+    "ArchiveCitation",
+    "ArchiveShard",
+    "ConversationArchiveConnector",
+]

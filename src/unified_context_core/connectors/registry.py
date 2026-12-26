@@ -8,6 +8,7 @@ from typing import Callable, Mapping
 from ..errors import CoreError, ErrorCode
 from ..models import ConnectorDescriptor
 from .base import CollectRequest, PolicyPack
+from .conversation_archive import ConversationArchiveConnector
 from .git import GitConnector
 from .markdown_kb import MarkdownKBConnector
 from .workstream import WorkstreamConnector
@@ -88,6 +89,9 @@ def builtin_connector_registry() -> ConnectorRegistry:
     registry.register("builtin.markdown-kb", MarkdownKBConnector)
     registry.register("builtin.git", GitConnector)
     registry.register("builtin.workstream", WorkstreamConnector)
+    registry.register(
+        "builtin.conversation-archive", ConversationArchiveConnector
+    )
     return registry
 
 

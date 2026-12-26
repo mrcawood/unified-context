@@ -96,6 +96,44 @@ exposes `chunks_for_document` and `chunk_candidates`; RRF dedupe remains by
 parent document URI. Indexes built with storage schema 3.0.0 lack the chunk
 tables and must be rebuilt; readers raise `INDEX_SCHEMA_UNSUPPORTED`.
 
+## Conversation archive connector
+
+`builtin.conversation-archive` (`kind=session`) projects a local
+`conversation-archive-v1` canonical archive into normalized session turns.
+It reads only `manifest.json` and the JSONL shards declared under
+`canonical/`; raw export directories, export zips, and unlisted paths are
+never opened and raw export layouts fail closed with `RAW_EXPORT_REFUSED`.
+The connector declares `network_access=false` and `mutates_sources=false`.
+
+U-02 mapping:
+
+- `ucsession:v1:<silo>:<conversation-id>` binds the silo plus the canonical
+  archive `source_id`; `ucturn:v1` binds that session plus the contract
+  `turn_index`, with the canonical `turn_id` preserved as a `turn_id` and
+  `archive_turn_id` identifier.
+- `content_sha256` on turns and session source states is the canonical
+  record `content_hash`.
+- No legacy `session://` alias is emitted; sessions remain
+  `sessions.enabled=false` in WP-C.
+- The manifest sha256 is the revision pin in `SourceState.watermark` and
+  `checkpoint_fingerprint`; session states also record it as
+  `source_revision`.
+- D7 citations are archive-relative and fielded: manifest path, manifest
+  sha256, shard path and sha256, and record identifier (`source_id`, plus
+  `turn_id` on turns). Each turn carries an `archive_citation` identifier
+  built from `ArchiveCitation`.
+
+Manifest and shard validation fails closed on missing or invalid manifests,
+unsupported schema versions, shard path traversal or symlink escape, shard
+sha256 or record-count mismatch, manifest count mismatch, duplicate
+conversation or turn IDs, and invalid content hashes. Tombstoned sessions
+are filtered before turns and session states are emitted.
+
+Committed synthetic fixtures live in `conformance/fixtures/archive/` and
+exercise fixture projection, revision pinning, manifest/shard
+reconciliation, generation rollback, and the tombstone canary. WP-C is
+fixtures-only: no production archive is built and no session is enabled.
+
 ## Tests and offline use
 
 The committed suite lives under `tests/`; run it with

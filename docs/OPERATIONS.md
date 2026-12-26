@@ -69,6 +69,11 @@ The adapter wheel must not be added to the handover to satisfy a sub-check.
 - Snapshot v2 is a retrieval projection, not a canonical archive.
   Canonical archives are a local prerequisite with independent fidelity,
   retention, backup, and deletion design.
+- The `builtin.conversation-archive` source kind `session` reads only a
+  `conversation-archive-v1` manifest and its `canonical/` JSONL shards;
+  raw export directories are refused. WP-C rehearses on synthetic fixtures
+  only, with `sessions.enabled=false` and no production archive projection.
+  D7 citations use manifest path plus shard sha256 plus record identifier.
 
 ## Migration rehearsal and parallel adoption (WP-11)
 

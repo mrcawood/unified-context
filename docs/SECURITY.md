@@ -141,5 +141,8 @@ replace, those test results.
 - Backup erasure without a configured adapter is `UNSUPPORTED/UNVERIFIED`
   and is delegated to local acceptance; it is not claimed as erased.
 - Snapshots are projections, not canonical full-fidelity archives.
+- The conversation archive connector reads only `manifest.json` and
+  `canonical/` shards, refuses raw export layouts, and declares
+  `network_access=false`/`mutates_sources=false`.
 - No Postgres backend, canonical archive implementation, production
   signer, or live endpoint is part of this campaign.
