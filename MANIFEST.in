@@ -8,3 +8,5 @@ recursive-include conformance *
 recursive-include contracts *
 recursive-include examples *
 recursive-include .github *
+global-exclude *.pyc *.pyo
+recursive-exclude * __pycache__
