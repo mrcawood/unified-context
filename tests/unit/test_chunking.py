@@ -164,6 +164,33 @@ def test_min_tokens_floor_residue_sizes() -> None:
     ]
 
 
+def test_min_tokens_floor_non_default_policy_bounds() -> None:
+    for size in (660, 700, 970):
+        body = "# One\n" + " ".join(
+            f"nondefault{size}_{index}" for index in range(size)
+        )
+        chunks = chunk_document(
+            _document(body=body),
+            policy=ChunkingPolicy(min_tokens=300, max_tokens=400),
+        )
+        assert all(300 <= chunk.token_count <= 400 for chunk in chunks), (
+            size,
+            [chunk.token_count for chunk in chunks],
+        )
+    for size in (490, 500):
+        body = "# One\n" + " ".join(
+            f"lowmax{size}_{index}" for index in range(size)
+        )
+        chunks = chunk_document(
+            _document(body=body),
+            policy=ChunkingPolicy(min_tokens=200, max_tokens=300),
+        )
+        assert all(200 <= chunk.token_count <= 300 for chunk in chunks), (
+            size,
+            [chunk.token_count for chunk in chunks],
+        )
+
+
 def test_chunking_module_has_no_model_or_embedding_imports() -> None:
     import unified_context_core.chunking as chunking_module
 

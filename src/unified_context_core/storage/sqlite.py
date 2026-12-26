@@ -1874,8 +1874,13 @@ class SQLiteIndexReader:
                 "ORDER BY bm25(context_fts), kb_docs.id LIMIT ?",
                 (fts_query, limit),
             ).fetchall()
-        except sqlite3.Error:
-            return []
+        except sqlite3.Error as exc:
+            raise CoreError(
+                ErrorCode.INDEX_CORRUPT,
+                "document FTS query failed",
+                field_name="index",
+                reason="INDEX_CORRUPT",
+            ) from exc
         return [str(row[0]) for row in rows]
 
     def phrase_candidates(

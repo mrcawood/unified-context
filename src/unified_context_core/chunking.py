@@ -433,15 +433,15 @@ def _try_partition_atoms(
     groups: list[list[str]] = []
     start = 0
     for group_index in range(count):
-        cap = first_capacity if group_index == 0 else max_body
+        cap = first_capacity
         if group_index == count - 1:
             if total - cumulative[start] > cap:
                 return None
             groups.append(list(atoms[start:]))
             break
         remaining_groups = count - group_index - 1
-        remaining_capacity = remaining_groups * max_body
-        desired = total * (group_index + 1) / count
+        remaining_capacity = remaining_groups * first_capacity
+        desired = total / count
         max_index = len(atoms) - remaining_groups
         best_index: int | None = None
         best_difference: float | None = None
@@ -479,8 +479,7 @@ def _partition_atoms(
     first_capacity = max(first_max_body or max_body, max_body)
     if total <= first_capacity:
         return [list(atoms)]
-    minimum_count = max(2, math.ceil(total / max_body))
-    for count in range(minimum_count, len(atoms) + 1):
+    for count in range(2, len(atoms) + 1):
         candidate = _try_partition_atoms(
             atoms,
             cumulative,
@@ -626,7 +625,7 @@ def chunk_document(
         prefix_tokens = _count_tokens(prefix)
         max_body = max(1, chunking.max_tokens - prefix_tokens - max_overlap_cap)
         first_max_body = max(max_body, chunking.max_tokens - prefix_tokens)
-        atom_size = max(5, min(10, max_body // 30))
+        atom_size = 1
         pieces: list[str] = []
         for text in texts:
             if _is_fence_block(text):
