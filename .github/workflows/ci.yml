@@ -52,7 +52,7 @@ jobs:
           import json
           report = json.load(open("build/backend-report.json"))
           assert report["status"] == "PASS"
-          assert len(report["cases"]) == 18
+          assert len(report["cases"]) == 19
           assert all(case["status"] == "PASS" for case in report["cases"])
           PY
       - name: Verify pinned release artifacts

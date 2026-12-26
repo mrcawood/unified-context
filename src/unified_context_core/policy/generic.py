@@ -12,6 +12,7 @@ import json
 import re
 from typing import Mapping
 
+from ..chunking import ChunkingPolicy
 from ..identity import TOKEN_RE
 from ..models import Identifier
 from .base import (
@@ -151,6 +152,10 @@ class GenericPolicy:
     scorer_version: str = "1.0.0"
     tokenizer_id: str = "core-lexemes-v1"
     text_search_config: str = "english"
+    chunker_version: str = "chunker-v1"
+    chunk_min_tokens: int = 200
+    chunk_max_tokens: int = 400
+    chunk_overlap_tokens: int = 60
     ranking_policy: RankingPolicy = field(default_factory=RankingPolicy)
     presentation_policy: PresentationPolicy = field(default_factory=PresentationPolicy)
     collection_keys: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -170,6 +175,16 @@ class GenericPolicy:
         if not TOKEN_PATTERN.fullmatch(self.policy_id):
             raise ValueError("policy_id must be a policy token")
         validate_text_search_config(self.text_search_config)
+        self.chunking_profile()
+
+    def chunking_profile(self) -> ChunkingPolicy:
+        return ChunkingPolicy(
+            chunker_version=self.chunker_version,
+            tokenizer_id=self.tokenizer_id,
+            min_tokens=self.chunk_min_tokens,
+            max_tokens=self.chunk_max_tokens,
+            overlap_tokens=self.chunk_overlap_tokens,
+        )
 
     # -- descriptors -----------------------------------------------------
     def describe(self) -> PolicyDescriptor:
@@ -182,6 +197,7 @@ class GenericPolicy:
             "scorer_version": self.scorer_version,
             "tokenizer_id": self.tokenizer_id,
             "text_search_config": self.text_search_config,
+            "chunking": self.chunking_profile().to_dict(),
             "ranking": self.ranking_policy.to_dict(),
             "presentation": self.presentation_policy.to_dict(),
             "collection_keys": {

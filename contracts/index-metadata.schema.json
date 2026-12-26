@@ -26,6 +26,14 @@
       "minLength": 1,
       "type": "string"
     },
+    "chunk_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "chunker_version": {
+      "minLength": 1,
+      "type": "string"
+    },
     "config_fingerprint": {
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
@@ -367,6 +375,10 @@
       "const": "3.0.0",
       "type": "string"
     },
+    "tokenizer_id": {
+      "minLength": 1,
+      "type": "string"
+    },
     "warnings": {
       "items": {
         "minLength": 1,
@@ -401,7 +413,10 @@
     "degraded",
     "warnings",
     "source_requirements",
-    "source_completeness"
+    "source_completeness",
+    "chunk_count",
+    "chunker_version",
+    "tokenizer_id"
   ],
   "title": "IndexMetadata",
   "type": "object"

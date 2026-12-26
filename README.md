@@ -74,13 +74,28 @@ descriptor, restore receipt, error envelope, and identity map.  Connector
 descriptor schemas require explicit `network_access` and `mutates_sources`
 fields even though the Python constructor has safe `False` defaults.
 
+## Chunk layer
+
+Documents are chunked deterministically by the core chunker
+(`chunker-v1`): split on markdown headings and fenced code blocks, packed
+into 200-400 token windows with roughly 15 percent overlap, and prefixed
+with repo, path, title, heading, and commit metadata. Chunk policy lives on
+`GenericPolicy` (`chunker_version`, `chunk_min_tokens`, `chunk_max_tokens`,
+`chunk_overlap_tokens`) and is included in `policy_fingerprint`.
+`IndexWriter.build` accepts an optional `chunks=` sequence or generates
+chunks from documents; `IndexMetadata` records `chunk_count`,
+`chunker_version`, and `tokenizer_id`. `IndexReader` exposes
+`chunks_for_document` and `chunk_candidates`; RRF dedupe remains by parent
+document URI.
+
 ## Tests and offline use
 
 The committed suite lives under `tests/`; run it with
 `python -m pytest -q --junitxml=build/pytest-junit.xml`. CI then runs
 `unified-context-core conformance run --suite retrieval --test-results
 build/pytest-junit.xml` and requires all 41 requirement entries to be PASS
-with no NOT_RUN or PENDING entries, plus the 18-case SQLite backend suite.
+with no NOT_RUN or PENDING entries, plus the 19-case SQLite backend suite
+(including the chunk layer case).
 
 The workspace root is a virtual uv workspace with exactly
 `packages/unified-context-core` and `packages/unified-context-mcp`.  The root

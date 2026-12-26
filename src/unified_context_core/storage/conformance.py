@@ -152,6 +152,7 @@ def _build_generation(
     turns: Sequence[Turn] = (),
     session_states: Sequence[SessionSourceState] = (),
     session_conflicts: Sequence[SessionConflict] = (),
+    chunks: Sequence[object] | None = None,
 ) -> tuple[Path, BuildPlan, IndexMetadata, object]:
     planner = StorageBuildPlanner(silo="silo-a")
     plan = planner.plan(active, tuple(batches))
@@ -175,9 +176,14 @@ def _build_generation(
     writer = _backend_tuple(
         backend_factory, config, profile.policy, work
     )[1]
-    receipt = writer.build(  # type: ignore[attr-defined]
-        plan, plan.documents, plan.turns, metadata, generation
-    )
+    if chunks is None:
+        receipt = writer.build(  # type: ignore[attr-defined]
+            plan, plan.documents, plan.turns, metadata, generation
+        )
+    else:
+        receipt = writer.build(  # type: ignore[attr-defined]
+            plan, plan.documents, plan.turns, metadata, generation, chunks=chunks
+        )
     stored_reader = _reader_for(
         backend_factory, config, profile.policy, receipt.index_path
     )
@@ -1109,10 +1115,50 @@ def run_backend_suite(
                 "old_binary_hash_unchanged": old_binary_hash_unchanged,
             }
 
+        def chunk_layer() -> Mapping[str, object]:
+            stored_metadata = reader.metadata()
+            assert stored_metadata.chunk_count > 0
+            assert stored_metadata.chunker_version == profile.policy.chunker_version
+            assert stored_metadata.tokenizer_id == profile.policy.tokenizer_id
+            total = 0
+            for document in documents:
+                chunks = reader.chunks_for_document(document.uri)
+                assert chunks
+                for index, chunk in enumerate(chunks):
+                    assert chunk.document_uri == document.uri
+                    assert chunk.ordinal == index
+                    assert chunk.chunk_id == f"{document.uri}#chunk-{index}"
+                    assert 0 < chunk.token_count <= 400
+                    assert chunk.content_sha256 == hashlib.sha256(
+                        chunk.text.encode()
+                    ).hexdigest()
+                    assert chunk.text.count("```") % 2 == 0
+                total += len(chunks)
+            assert stored_metadata.chunk_count == total
+            title_terms = profile.policy.tokenize(documents[0].title)[:3]
+            query_text = " ".join(title_terms) or "synthetic"
+            query = build_lexical_query(query_text, profile.policy)
+            candidates = reader.chunk_candidates(query, 5)
+            assert candidates
+            valid_uris = {document.uri for document in documents}
+            assert all(candidate.document_uri in valid_uris for candidate in candidates)
+            response = RetrievalPipeline(
+                policy=profile.policy, repository=reader
+            ).search(query_text, 10)
+            result_uris = [result.uri for result in response.results]
+            assert len(result_uris) == len(set(result_uris))
+            return {
+                "chunk_count": total,
+                "chunker_version": stored_metadata.chunker_version,
+                "tokenizer_id": stored_metadata.tokenizer_id,
+                "chunk_candidates": len(candidates),
+            }
+
         run_case("normalized_records", normalized_records)
         run_case("identity_aliases", identity_aliases)
         run_case("lexical_ast", lexical_ast)
         run_case("lexical_features", lexical_features)
+        run_case("chunk_layer", chunk_layer)
         run_case("lexical_scorers", lexical_scorers)
         run_case("rrf_ranking", rrf_ranking)
         run_case("freshness_completeness", freshness_completeness)

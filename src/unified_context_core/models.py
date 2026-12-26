@@ -1662,6 +1662,9 @@ class IndexMetadata:
     warnings: tuple[str, ...] = ()
     source_requirements: Mapping[str, bool] = field(default_factory=dict)
     source_completeness: Mapping[str, Completeness] = field(default_factory=dict)
+    chunk_count: int = 0
+    chunker_version: str = "chunker-v1"
+    tokenizer_id: str = "core-lexemes-v1"
 
     def __post_init__(self) -> None:
         _string(self.index_build_id, "index_metadata.index_build_id")
@@ -1781,6 +1784,9 @@ class IndexMetadata:
                     "must contain Completeness values",
                 )
             completeness_by_source[source_id] = completeness
+        _integer(self.chunk_count, "index_metadata.chunk_count", minimum=0)
+        _string(self.chunker_version, "index_metadata.chunker_version")
+        _string(self.tokenizer_id, "index_metadata.tokenizer_id")
         object.__setattr__(self, "source_states", states)
         object.__setattr__(self, "embedder_bindings", bindings)
         object.__setattr__(self, "build_modes", MappingProxyType(modes))
@@ -1827,6 +1833,9 @@ class IndexMetadata:
                 source_id: completeness.to_dict()
                 for source_id, completeness in self.source_completeness.items()
             },
+            "chunk_count": self.chunk_count,
+            "chunker_version": self.chunker_version,
+            "tokenizer_id": self.tokenizer_id,
         }
 
 
@@ -2521,6 +2530,9 @@ def record_schemas() -> dict[str, dict[str, Any]]:
             "warnings",
             "source_requirements",
             "source_completeness",
+            "chunk_count",
+            "chunker_version",
+            "tokenizer_id",
         ],
         "properties": {
             "index_build_id": _string_schema(),
@@ -2573,6 +2585,9 @@ def record_schemas() -> dict[str, dict[str, Any]]:
                 "propertyNames": _id_schema(),
                 "additionalProperties": _completeness_schema(),
             },
+            "chunk_count": {"type": "integer", "minimum": 0},
+            "chunker_version": _string_schema(),
+            "tokenizer_id": _string_schema(),
         },
     }
 
