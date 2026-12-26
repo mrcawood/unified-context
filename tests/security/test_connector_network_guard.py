@@ -9,6 +9,9 @@ from unittest.mock import patch
 import pytest
 
 from unified_context_core.connectors import base
+from unified_context_core.connectors.conversation_archive import (
+    ConversationArchiveConnector,
+)
 from unified_context_core.connectors.git import GitConnector
 from unified_context_core.connectors.markdown_kb import MarkdownKBConnector
 from unified_context_core.connectors.workstream import WorkstreamConnector
@@ -20,6 +23,7 @@ def test_guard_rejects_false_declared_network_attempt_even_when_caught() -> None
         MarkdownKBConnector(),
         GitConnector(),
         WorkstreamConnector(),
+        ConversationArchiveConnector(),
     ):
         descriptor = connector.describe()
         assert descriptor.network_access is False

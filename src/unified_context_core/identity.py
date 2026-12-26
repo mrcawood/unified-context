@@ -9,11 +9,16 @@ source-id     = [a-z0-9][a-z0-9._-]{0,62}
 extension-kind= "x-" [a-z0-9][a-z0-9._-]{0,60}
 encoded       = UTF-8 NFC, then percent-encode every octet except A-Z a-z 0-9 - . _ ~
 turn-index    = "0" / positive-decimal-without-leading-zeroes
+turn-key      = turn-index / ("id=" encoded(turn-id))
 
 document-uri  = "ucdoc:v1:" silo ":" source-kind ":" source-id ":" encoded(native-id)
 session-uri   = "ucsession:v1:" silo ":" encoded(session-id)
-turn-uri      = "ucturn:v1:" silo ":" encoded(session-id) ":" turn-index
+turn-uri      = "ucturn:v1:" silo ":" encoded(session-id) ":" turn-key
 ```
+
+A numeric ``turn-key`` remains the positional contract identity.  A canonical
+string turn identifier is carried in the ``id=`` form, where ``=`` is never
+part of the percent-encoded turn id payload, so the two forms cannot collide.
 
 Resolution is exact-URI first, then a unique legacy alias.  Both lookups are
 constant-time dictionary operations; no filesystem, substring, or installed
@@ -43,6 +48,7 @@ _PERCENT_RE = re.compile(r"^(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*$")
 MAX_URI_CHARS = 8_192
 MAX_NATIVE_ID_CHARS = 2_048
 MAX_SESSION_ID_CHARS = 512
+MAX_TURN_ID_CHARS = 2_048
 MAX_TURN_INDEX = 1_000_000
 MAX_ALIAS_CHARS = 8_192
 
@@ -226,8 +232,9 @@ def session_uri(silo: str, session_id: str, *, field_name: str = "session_uri") 
 def turn_uri(
     silo: str,
     session_id: str,
-    turn_index: int,
+    turn_index: int | None = None,
     *,
+    turn_id: str | None = None,
     field_name: str = "turn_uri",
 ) -> str:
     validate_silo(silo, field_name=f"{field_name}.silo")
@@ -236,20 +243,41 @@ def turn_uri(
         field_name=f"{field_name}.session_id",
         max_chars=MAX_SESSION_ID_CHARS,
     )
-    if isinstance(turn_index, bool) or not isinstance(turn_index, int):
-        raise IdentityError(
-            "turn index must be an integer",
-            field_name=f"{field_name}.turn_index",
-            reason="TURN_INDEX_INVALID",
+    if turn_id is not None:
+        if turn_index is not None:
+            raise IdentityError(
+                "turn identity must be either an index or a turn id",
+                field_name=field_name,
+                reason="TURN_IDENTITY_CONFLICT",
+            )
+        encoded_turn_id = encode_native_id(
+            turn_id,
+            field_name=f"{field_name}.turn_id",
+            max_chars=MAX_TURN_ID_CHARS,
         )
-    if not 0 <= turn_index <= MAX_TURN_INDEX:
-        raise IdentityError(
-            "turn index is outside the contract range",
-            field_name=f"{field_name}.turn_index",
-            reason="TURN_INDEX_RANGE",
-        )
+        segment = f"id={encoded_turn_id}"
+    else:
+        if turn_index is None:
+            raise IdentityError(
+                "turn identity is required",
+                field_name=field_name,
+                reason="TURN_IDENTITY_REQUIRED",
+            )
+        if isinstance(turn_index, bool) or not isinstance(turn_index, int):
+            raise IdentityError(
+                "turn index must be an integer",
+                field_name=f"{field_name}.turn_index",
+                reason="TURN_INDEX_INVALID",
+            )
+        if not 0 <= turn_index <= MAX_TURN_INDEX:
+            raise IdentityError(
+                "turn index is outside the contract range",
+                field_name=f"{field_name}.turn_index",
+                reason="TURN_INDEX_RANGE",
+            )
+        segment = str(turn_index)
     return _validate_uri_length(
-        f"ucturn:v1:{silo}:{encoded}:{turn_index}",
+        f"ucturn:v1:{silo}:{encoded}:{segment}",
         field_name=field_name,
     )
 
@@ -280,9 +308,20 @@ class SessionURI:
 class TurnURI:
     silo: str
     session_id: str
-    turn_index: int
+    turn_index: int | None = None
+    turn_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.turn_index is None) == (self.turn_id is None):
+            raise IdentityError(
+                "turn URI must carry exactly one of turn_index or turn_id",
+                field_name="turn_uri",
+                reason="TURN_IDENTITY_CONFLICT",
+            )
 
     def __str__(self) -> str:
+        if self.turn_id is not None:
+            return turn_uri(self.silo, self.session_id, turn_id=self.turn_id)
         return turn_uri(self.silo, self.session_id, self.turn_index)
 
 
@@ -351,20 +390,29 @@ def parse_uri(value: str, *, field_name: str = "uri") -> ParsedURI:
             field_name=f"{field_name}.session_id",
             max_chars=MAX_SESSION_ID_CHARS,
         )
-        if not re.fullmatch(r"0|[1-9][0-9]*", index_text):
-            raise IdentityError(
-                "turn index is not canonical",
-                field_name=f"{field_name}.turn_index",
-                reason="TURN_INDEX_INVALID",
+        if re.fullmatch(r"0|[1-9][0-9]*", index_text):
+            turn_index = int(index_text)
+            if turn_index > MAX_TURN_INDEX:
+                raise IdentityError(
+                    "turn index is outside the contract range",
+                    field_name=f"{field_name}.turn_index",
+                    reason="TURN_INDEX_RANGE",
+                )
+            return TurnURI(
+                silo=silo, session_id=session_id, turn_index=turn_index
             )
-        turn_index = int(index_text)
-        if turn_index > MAX_TURN_INDEX:
-            raise IdentityError(
-                "turn index is outside the contract range",
-                field_name=f"{field_name}.turn_index",
-                reason="TURN_INDEX_RANGE",
+        if index_text.startswith("id="):
+            turn_id = decode_native_id(
+                index_text[len("id=") :],
+                field_name=f"{field_name}.turn_id",
+                max_chars=MAX_TURN_ID_CHARS,
             )
-        return TurnURI(silo=silo, session_id=session_id, turn_index=turn_index)
+            return TurnURI(silo=silo, session_id=session_id, turn_id=turn_id)
+        raise IdentityError(
+            "turn identity is not canonical",
+            field_name=f"{field_name}.turn_index",
+            reason="TURN_INDEX_INVALID",
+        )
 
     raise IdentityError(
         "URI scheme or version is not supported",
@@ -614,6 +662,7 @@ __all__ = [
     "MAX_ALIAS_CHARS",
     "MAX_NATIVE_ID_CHARS",
     "MAX_SESSION_ID_CHARS",
+    "MAX_TURN_ID_CHARS",
     "MAX_TURN_INDEX",
     "MAX_URI_CHARS",
     "PRESERVED_SILO_IDS",
