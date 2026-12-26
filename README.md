@@ -104,6 +104,23 @@ exposes `chunks_for_document` and `chunk_candidates`; RRF dedupe remains by
 parent document URI. Indexes built with storage schema 3.0.0 lack the chunk
 tables and must be rebuilt; readers raise `INDEX_SCHEMA_UNSUPPORTED`.
 
+## Golden harness and tool parity
+
+WP-D adds a committed seed golden set at
+`examples/homelab/golden/homelab-golden-v1.json` with an enforced 50
+comparable plus 10 new-capability (5 session, 5 archive) split and per-query
+provenance. `examples/homelab/golden/tool-disposition-v1.json` records the 7
+incumbent and 9 core MCP tool dispositions. The `golden` CLI group exposes
+`validate`, `run` (wall-clock harness), `score`, `compare`, `dual-run-status`,
+and `tool-parity`; `scripts/run_golden_harness.py` and `scripts/tool_parity.py`
+are operator wrappers. The harness records per-query fusion tax, recall@10,
+MRR, nDCG@10, latency p95, negative false positives, and prompt-injection
+leaks; reports are content-safe. Lexical-first is the default route, hybrid
+comparisons follow WP-B, and session/archive queries gate after WP-C/WP-H
+against absolute criteria rather than incumbent parity. See
+`docs/GOLDEN-HARNESS-RUNBOOK.md` for the production-to-production runbook,
+thresholds, and rollback config flip.
+
 ## Conversation archive connector
 
 `builtin.conversation-archive` (`kind=session`) projects a local
