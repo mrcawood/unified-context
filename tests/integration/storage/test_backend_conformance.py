@@ -18,6 +18,6 @@ def test_sqlite_backend_conformance_contract(
     assert report["backend"] == "sqlite"
     assert report["contract"] == "storage-retrieval-v1"
     assert report["status"] == "PASS", report.get("failures")
-    assert len(report["cases"]) == 18
+    assert len(report["cases"]) == 19
     assert all(case["status"] == "PASS" for case in report["cases"])
     assert report["failures"] == []

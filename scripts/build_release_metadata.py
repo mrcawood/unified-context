@@ -64,9 +64,30 @@ def _git(args: list[str], cwd: Path) -> str | None:
 def _package_version(repo_root: Path) -> str:
     text = (repo_root / "src" / "unified_context_core" / "_version.py").read_text()
     match = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
-    if match is None:
+    assert match
+    if not match:
         raise RuntimeError("could not read package __version__")
     return match.group(1)
+
+
+def _contract_versions(repo_root: Path) -> dict[str, str]:
+    path = repo_root / "src" / "unified_context_core" / "_version.py"
+    spec = importlib.util.spec_from_file_location("uc_release_version", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    names = (
+        "BACKEND_CONTRACT_VERSION",
+        "CONFIG_SCHEMA_VERSION",
+        "DOCUMENT_SCHEMA_VERSION",
+        "IDENTITY_MAP_VERSION",
+        "MCP_CONTRACT_VERSION",
+        "POLICY_SCHEMA_VERSION",
+        "SNAPSHOT_SCHEMA_VERSION",
+        "STORAGE_SCHEMA_VERSION",
+        "TURN_SCHEMA_VERSION",
+    )
+    return {name: str(getattr(module, name)) for name in names}
 
 
 def _update_sbom(
@@ -191,17 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         test_report_hashes[Path(args.test_report).name] = _sha256(
             Path(args.test_report)
         )
-    contract_versions = {
-        "BACKEND_CONTRACT_VERSION": "storage-retrieval-v1",
-        "CONFIG_SCHEMA_VERSION": "1.0.0",
-        "DOCUMENT_SCHEMA_VERSION": "1.0.0",
-        "IDENTITY_MAP_VERSION": "1.0.0",
-        "MCP_CONTRACT_VERSION": "1.0.0",
-        "POLICY_SCHEMA_VERSION": "1.0.0",
-        "SNAPSHOT_SCHEMA_VERSION": "2.0.0",
-        "STORAGE_SCHEMA_VERSION": "3.0.0",
-        "TURN_SCHEMA_VERSION": "1.0.0",
-    }
+    contract_versions = _contract_versions(repo_root)
     runtime_matrix = {
         "python": platform.python_version(),
         "python_implementation": platform.python_implementation(),

@@ -18,6 +18,7 @@ import tempfile
 from typing import Mapping, Sequence
 
 from .._version import __version__ as CORE_VERSION
+from ..chunking import chunk_document as _chunk_document
 from ..config import GIT_PIN_CONFLICT_OPTIONS
 from ..connectors.base import (
     DELTA,
@@ -577,7 +578,7 @@ def _make_index_metadata(
         built_at=FIXED_BUILT_AT,
         core_version=CORE_VERSION,
         contract_version="1.0.0",
-        storage_schema_version="3.0.0",
+        storage_schema_version="3.1.0",
         backend_id="sqlite",
         config_fingerprint=empty_hash,
         policy_fingerprint=policy_fingerprint,
@@ -825,6 +826,77 @@ def _check_text_search_config(policy: GenericPolicy) -> bool:
     except ValueError:
         return True
     return False
+
+
+def _check_chunking(policy: GenericPolicy) -> bool:
+    """Prove the core chunk layer is structure-aware, bounded, and metadata-bound."""
+
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    chunking = policy.chunking_profile()
+    if chunking.chunker_version != "chunker-v1":
+        return False
+    if chunking.tokenizer_id != policy.tokenizer_id:
+        return False
+    if chunking.min_tokens < 200 or chunking.max_tokens > 400:
+        return False
+    if chunking.overlap_tokens <= 0:
+        return False
+    section = " ".join(f"token{index}" for index in range(240))
+    code = "```python\n" + "\n".join(
+        f"value_{index} = {index}" for index in range(12)
+    ) + "\n```"
+    body = (
+        "# Section One\n" + section + "\n\n"
+        "# Section Two\n" + section + "\n\n"
+        "# Section Three\n" + section + "\n\n" + code + "\n"
+    )
+    document = SimpleNamespace(
+        uri="ucdoc:v1:silo-a:kb:kb-main:chunk-test",
+        body=body,
+        metadata={
+            "repository": "repo",
+            "commit_sha": "a" * 40,
+        },
+        source_instance="kb-main",
+        display_path="chunk-test.md",
+        native_id="chunk-test",
+        title="Chunk Test",
+    )
+    chunks = _chunk_document(document, policy=policy)
+    if len(chunks) < 3:
+        return False
+    if tuple(chunk.ordinal for chunk in chunks) != tuple(range(len(chunks))):
+        return False
+    if len({chunk.chunk_id for chunk in chunks}) != len(chunks):
+        return False
+    for chunk in chunks:
+        if chunk.document_uri != document.uri:
+            return False
+        if chunk.token_count <= 0 or chunk.token_count > 400:
+            return False
+        if chunk.token_count < 200:
+            return False
+        for label in (
+            "repo: repo",
+            "path: chunk-test.md",
+            "title: Chunk Test",
+            "heading:",
+            "commit: " + "a" * 40,
+        ):
+            if label not in chunk.text:
+                return False
+        if chunk.text.count("```") % 2 != 0:
+            return False
+    if len({chunk.heading for chunk in chunks}) < 3:
+        return False
+    if _chunk_document(document, policy=policy) != chunks:
+        return False
+    altered = replace(policy, chunker_version="chunker-v2")
+    if altered.describe().fingerprint == policy.describe().fingerprint:
+        return False
+    return True
 
 
 def _check_lexical_features(
@@ -1578,6 +1650,7 @@ def run_retrieval_suite(
         checks: dict[str, object] = {}
         checks["lexical_ast"] = _check_lexical_ast(profile.policy)
         checks["text_search_config"] = _check_text_search_config(profile.policy)
+        checks["chunking"] = _check_chunking(profile.policy)
         checks["lexical_features"] = _check_lexical_features(
             documents, profile.policy
         )
@@ -1648,6 +1721,7 @@ def run_retrieval_suite(
         expected = {
             "lexical_ast": True,
             "text_search_config": True,
+            "chunking": True,
             "lexical_features": True,
             "portable_bm25_v1": True,
             "sqlite_bm25_v1": True,

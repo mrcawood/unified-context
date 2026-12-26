@@ -27,6 +27,14 @@ from .._version import (
     IDENTITY_MAP_VERSION,
     STORAGE_SCHEMA_VERSION,
 )
+from ..chunking import (
+    Chunk,
+    ChunkCandidate,
+    ChunkingPolicy,
+    chunk_document,
+    chunk_id as _chunk_id,
+    count_tokens as _count_chunk_tokens,
+)
 from ..connectors.base import (
     DELTA,
     FULL_SNAPSHOT,
@@ -241,6 +249,38 @@ CREATE TRIGGER session_turns_au AFTER UPDATE ON session_turns BEGIN
     INSERT INTO session_fts(rowid, title, prompt, summary, files)
     VALUES (new.id, new.title, new.prompt, new.summary, new.files);
 END;
+CREATE TABLE uc_chunks (
+    id INTEGER PRIMARY KEY,
+    chunk_id TEXT NOT NULL UNIQUE,
+    document_uri TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    heading TEXT NOT NULL,
+    token_count INTEGER NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    UNIQUE (document_uri, ordinal)
+);
+CREATE INDEX uc_chunks_document ON uc_chunks(document_uri);
+CREATE VIRTUAL TABLE chunk_fts USING fts5(
+    text,
+    heading,
+    content='uc_chunks',
+    content_rowid='id'
+);
+CREATE TRIGGER uc_chunks_ai AFTER INSERT ON uc_chunks BEGIN
+    INSERT INTO chunk_fts(rowid, text, heading)
+    VALUES (new.id, new.text, new.heading);
+END;
+CREATE TRIGGER uc_chunks_ad AFTER DELETE ON uc_chunks BEGIN
+    INSERT INTO chunk_fts(chunk_fts, rowid, text, heading)
+    VALUES ('delete', old.id, old.text, old.heading);
+END;
+CREATE TRIGGER uc_chunks_au AFTER UPDATE ON uc_chunks BEGIN
+    INSERT INTO chunk_fts(chunk_fts, rowid, text, heading)
+    VALUES ('delete', old.id, old.text, old.heading);
+    INSERT INTO chunk_fts(rowid, text, heading)
+    VALUES (new.id, new.text, new.heading);
+END;
 """
 
 DDL_CHECKSUM = hashlib.sha256(DDL.encode("utf-8")).hexdigest()
@@ -256,6 +296,21 @@ _TURN_COLUMNS = (
     "timestamp, title, prompt, summary, files, artifacts, low_value, "
     "interrupted, identifiers, legacy_aliases, content_sha256"
 )
+_CHUNK_COLUMNS = (
+    "chunk_id, document_uri, ordinal, text, heading, token_count, "
+    "content_sha256"
+)
+
+
+def _resolve_chunking_policy(policy: object | None) -> ChunkingPolicy:
+    if policy is None:
+        return ChunkingPolicy()
+    getter = getattr(policy, "chunking_profile", None)
+    if callable(getter):
+        value = getter()
+        if isinstance(value, ChunkingPolicy):
+            return value
+    return ChunkingPolicy()
 
 
 def _json(value: object) -> str:
@@ -351,6 +406,18 @@ def _reduction(value: Mapping[str, Any] | None) -> ReductionDecision | None:
         policy_id=value["policy_id"],
         policy_version=value["policy_version"],
         policy_fingerprint=value["policy_fingerprint"],
+    )
+
+
+def _chunk_from_row(row: sqlite3.Row) -> Chunk:
+    return Chunk(
+        chunk_id=str(row["chunk_id"]),
+        document_uri=str(row["document_uri"]),
+        ordinal=int(row["ordinal"]),
+        text=str(row["text"]),
+        heading=str(row["heading"]),
+        token_count=int(row["token_count"]),
+        content_sha256=str(row["content_sha256"]),
     )
 
 
@@ -577,6 +644,9 @@ def _metadata_from_dict(value: Mapping[str, Any]) -> IndexMetadata:
             str(source_id): _completeness(item)
             for source_id, item in value["source_completeness"].items()
         },
+        chunk_count=int(value.get("chunk_count", 0)),
+        chunker_version=str(value.get("chunker_version", "chunker-v1")),
+        tokenizer_id=str(value.get("tokenizer_id", "core-lexemes-v1")),
     )
 
 
@@ -592,6 +662,9 @@ def _index_metadata_values(metadata: IndexMetadata) -> dict[str, str]:
         "policy_fingerprint": metadata.policy_fingerprint,
         "document_count": str(metadata.document_count),
         "session_turn_count": str(metadata.session_turn_count),
+        "chunk_count": str(metadata.chunk_count),
+        "chunker_version": metadata.chunker_version,
+        "tokenizer_id": metadata.tokenizer_id,
         "redaction_count": str(metadata.redaction_count),
         "identity_map_version": metadata.identity_map_version,
         "retrieval_legs": _json(metadata.retrieval_legs.to_dict()),
@@ -628,6 +701,27 @@ def _connect_read_only(path: Path) -> sqlite3.Connection:
     return connection
 
 
+_REQUIRED_TABLES = frozenset(
+    {
+        "schema_migrations",
+        "index_meta",
+        "kb_docs",
+        "context_fts",
+        "document_aliases",
+        "identifiers",
+        "session_turns",
+        "session_fts",
+        "session_identifiers",
+        "session_source_state",
+        "session_conflicts",
+        "source_state",
+        "identity_map",
+        "uc_chunks",
+        "chunk_fts",
+    }
+)
+
+
 def _schema_version(connection: sqlite3.Connection) -> str | None:
     try:
         row = connection.execute(
@@ -651,6 +745,8 @@ class SQLiteIndexWriter:
         turns: Sequence[Turn],
         metadata: IndexMetadata,
         destination: str | Path,
+        *,
+        chunks: Sequence[Chunk] | None = None,
     ) -> BuildReceipt:
         destination = Path(destination)
         if destination.suffix == ".db":
@@ -688,10 +784,148 @@ class SQLiteIndexWriter:
             for turn in turns
             if (turn.silo, turn.session_id) not in conflict_keys
         )
+        chunking_policy = _resolve_chunking_policy(self.policy)
+        if chunks is None:
+            generated_chunks: list[Chunk] = []
+            for document in eligible_documents:
+                generated_chunks.extend(
+                    chunk_document(document, policy=self.policy)
+                )
+            chunk_records = tuple(generated_chunks)
+        else:
+            chunk_records = tuple(chunks)
+            eligible_uris = {document.uri for document in eligible_documents}
+            documents_with_chunks: set[str] = set()
+            exempt_short_documents: set[str] = set()
+            for document in eligible_documents:
+                generated = chunk_document(document, policy=self.policy)
+                if generated:
+                    documents_with_chunks.add(document.uri)
+                if not generated or any(
+                    generated_chunk.token_count < chunking_policy.min_tokens
+                    for generated_chunk in generated
+                ):
+                    exempt_short_documents.add(document.uri)
+            seen_chunk_ids: set[str] = set()
+            ordinals_by_document: dict[str, list[int]] = {}
+            for chunk in chunk_records:
+                if not isinstance(chunk, Chunk):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunks must contain Chunk values",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if chunk.document_uri not in eligible_uris:
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk parent document is not eligible for this build",
+                        field_name="chunks",
+                        reason="CHUNK_PARENT_INVALID",
+                    )
+                if not isinstance(chunk.text, str) or not chunk.text.strip():
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk text must be non-empty",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if not isinstance(chunk.heading, str):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk heading must be a string",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if (
+                    isinstance(chunk.ordinal, bool)
+                    or not isinstance(chunk.ordinal, int)
+                    or chunk.ordinal < 0
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk ordinal must be a non-negative integer",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                expected_chunk_id = _chunk_id(chunk.document_uri, chunk.ordinal)
+                if chunk.chunk_id != expected_chunk_id:
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk_id must match document_uri and ordinal",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if (
+                    chunk.content_sha256
+                    != hashlib.sha256(chunk.text.encode()).hexdigest()
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk content_sha256 does not match text",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if chunk.token_count != _count_chunk_tokens(
+                    chunk.text,
+                    tokenizer_id=chunking_policy.tokenizer_id,
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk token_count does not match tokenizer",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if chunk.token_count > chunking_policy.max_tokens or (
+                    chunk.token_count < chunking_policy.min_tokens
+                    and chunk.document_uri not in exempt_short_documents
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk token_count is outside min_tokens/max_tokens",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+                if chunk.chunk_id in seen_chunk_ids or chunk.ordinal in ordinals_by_document.get(
+                    chunk.document_uri, []
+                ):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "duplicate chunk identity or ordinal",
+                        field_name="chunks",
+                        reason="CHUNK_IDENTITY_DUPLICATE",
+                    )
+                seen_chunk_ids.add(chunk.chunk_id)
+                ordinals_by_document.setdefault(chunk.document_uri, []).append(
+                    chunk.ordinal
+                )
+            for ordinals in ordinals_by_document.values():
+                if sorted(ordinals) != list(range(len(ordinals))):
+                    raise CoreError(
+                        ErrorCode.POLICY_VIOLATION,
+                        "chunk ordinals must be contiguous from zero",
+                        field_name="chunks",
+                        reason="CHUNK_INPUT_INVALID",
+                    )
+            missing_documents = sorted(
+                uri
+                for uri in documents_with_chunks
+                if uri not in ordinals_by_document
+            )
+            if missing_documents:
+                raise CoreError(
+                    ErrorCode.POLICY_VIOLATION,
+                    "explicit chunks must cover every eligible document",
+                    field_name="chunks",
+                    reason="CHUNK_INPUT_INVALID",
+                )
         metadata = replace(
             metadata,
             document_count=len(eligible_documents),
             session_turn_count=len(eligible_turns),
+            chunk_count=len(chunk_records),
+            chunker_version=chunking_policy.chunker_version,
+            tokenizer_id=chunking_policy.tokenizer_id,
             redaction_count=sum(
                 document.redaction_count for document in eligible_documents
             ),
@@ -723,6 +957,8 @@ class SQLiteIndexWriter:
                 self._insert_document(connection, document)
             for turn in eligible_turns:
                 self._insert_turn(connection, turn)
+            for chunk in chunk_records:
+                self._insert_chunk(connection, chunk)
             for session_state in getattr(plan, "session_states", ()):
                 connection.execute(
                     "INSERT INTO session_source_state(silo, session_id, "
@@ -758,7 +994,7 @@ class SQLiteIndexWriter:
                 )
             connection.commit()
             self._post_build_checks(
-                connection, eligible_documents, eligible_turns
+                connection, eligible_documents, eligible_turns, chunk_records
             )
         except Exception:
             connection.close()
@@ -793,6 +1029,9 @@ class SQLiteIndexWriter:
             "source_modes": dict(metadata.build_modes),
             "document_count": metadata.document_count,
             "session_turn_count": metadata.session_turn_count,
+            "chunk_count": metadata.chunk_count,
+            "chunker_version": metadata.chunker_version,
+            "tokenizer_id": metadata.tokenizer_id,
             "redaction_count": metadata.redaction_count,
             "additions": plan.additions,
             "updates": plan.updates,
@@ -997,11 +1236,30 @@ class SQLiteIndexWriter:
             ),
         )
 
+    def _insert_chunk(
+        self, connection: sqlite3.Connection, chunk: Chunk
+    ) -> None:
+        connection.execute(
+            "INSERT INTO uc_chunks(chunk_id, document_uri, ordinal, text, "
+            "heading, token_count, content_sha256) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                chunk.chunk_id,
+                chunk.document_uri,
+                chunk.ordinal,
+                chunk.text,
+                chunk.heading,
+                chunk.token_count,
+                chunk.content_sha256,
+            ),
+        )
+
     def _post_build_checks(
         self,
         connection: sqlite3.Connection,
         documents: Sequence[Document],
         turns: Sequence[Turn],
+        chunks: Sequence[Chunk],
     ) -> None:
         quick = connection.execute("PRAGMA quick_check").fetchone()
         if quick is None or str(quick[0]).lower() != "ok":
@@ -1030,6 +1288,19 @@ class SQLiteIndexWriter:
         session_fts_count = int(
             connection.execute("SELECT count(*) FROM session_fts").fetchone()[0]
         )
+        chunk_count = int(
+            connection.execute("SELECT count(*) FROM uc_chunks").fetchone()[0]
+        )
+        chunk_fts_count = int(
+            connection.execute("SELECT count(*) FROM chunk_fts").fetchone()[0]
+        )
+        if (chunk_count, chunk_fts_count) != (len(chunks), len(chunks)):
+            raise CoreError(
+                ErrorCode.INDEX_CORRUPT,
+                "chunk/FTS counts disagree",
+                field_name="index",
+                reason="CHUNK_FTS_COUNT_MISMATCH",
+            )
         if (document_count, fts_count) != (len(documents), len(documents)):
             raise CoreError(
                 ErrorCode.INDEX_CORRUPT,
@@ -1185,6 +1456,9 @@ class SQLiteIndexReader:
         self._connection: sqlite3.Connection | None = None
         self._metadata: IndexMetadata | None = None
         self._documents: tuple[Document, ...] | None = None
+        self._chunks: tuple[Chunk, ...] | None = None
+        self._chunk_tokens_by_id: dict[str, tuple[str, ...]] | None = None
+        self._chunk_token_index: _TokenIndex | None = None
         self._resolved_silo: str | None = silo
         self._silo_resolved = silo is not None
         self._lazy_documents = _LazyDocuments(self)
@@ -1218,6 +1492,19 @@ class SQLiteIndexReader:
                 field_name="index",
                 reason="INDEX_SCHEMA_UNSUPPORTED",
             )
+        present = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+            ).fetchall()
+        }
+        if not _REQUIRED_TABLES <= present:
+            raise CoreError(
+                ErrorCode.INDEX_CORRUPT,
+                "index schema is missing required tables",
+                field_name="index",
+                reason="INDEX_CORRUPT",
+            )
         return connection
 
     def all_documents(self) -> tuple[Document, ...]:
@@ -1228,6 +1515,180 @@ class SQLiteIndexReader:
             ).fetchall()
             self._documents = tuple(_document_from_row(row) for row in rows)
         return self._documents
+
+    def all_chunks(self) -> tuple[Chunk, ...]:
+        if self._chunks is None:
+            connection = self._require_v3()
+            rows = connection.execute(
+                f"SELECT {_CHUNK_COLUMNS} FROM uc_chunks ORDER BY id"
+            ).fetchall()
+            self._chunks = tuple(_chunk_from_row(row) for row in rows)
+        return self._chunks
+
+    def chunks_for_document(self, document_uri: str) -> tuple[Chunk, ...]:
+        if not isinstance(document_uri, str) or not document_uri:
+            return ()
+        connection = self._require_v3()
+        rows = connection.execute(
+            f"SELECT {_CHUNK_COLUMNS} FROM uc_chunks "
+            "WHERE document_uri = ? ORDER BY ordinal",
+            (document_uri,),
+        ).fetchall()
+        return tuple(_chunk_from_row(row) for row in rows)
+
+    def _chunk_fts_candidate_ids(
+        self, query_terms: set[str], limit: int
+    ) -> list[str]:
+        if not query_terms:
+            return []
+        fts_query = " OR ".join(
+            f'"{term.replace(chr(34), chr(34) * 2)}"'
+            for term in sorted(query_terms)
+        )
+        try:
+            connection = self._require_v3()
+            rows = connection.execute(
+                "SELECT uc_chunks.chunk_id FROM uc_chunks "
+                "JOIN chunk_fts ON uc_chunks.id = chunk_fts.rowid "
+                "WHERE chunk_fts MATCH ? "
+                "ORDER BY bm25(chunk_fts), uc_chunks.id LIMIT ?",
+                (fts_query, limit),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise CoreError(
+                ErrorCode.INDEX_CORRUPT,
+                "chunk FTS query failed",
+                field_name="index",
+                reason="INDEX_CORRUPT",
+            ) from exc
+        return [str(row[0]) for row in rows]
+
+    def _chunk_token_data(self) -> tuple[_TokenIndex, dict[str, tuple[str, ...]]]:
+        if self._chunk_token_index is None or self._chunk_tokens_by_id is None:
+            chunks = self.all_chunks()
+            tokenize = getattr(self.policy, "tokenize", None)
+            tokens_by_id = {
+                chunk.chunk_id: (
+                    tuple(tokenize(chunk.text))
+                    if callable(tokenize)
+                    else tokenize_text(chunk.text)
+                )
+                for chunk in chunks
+            }
+            self._chunk_tokens_by_id = tokens_by_id
+            self._chunk_token_index = _build_token_index(tokens_by_id)
+        return self._chunk_token_index, self._chunk_tokens_by_id
+
+    def chunk_candidates(
+        self, query: object, limit: int
+    ) -> tuple[ChunkCandidate, ...]:
+        from ..retrieval.lexical import scorer_for
+
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("chunk limit must be a positive integer")
+        self._require_v3()
+        query_terms = set(getattr(query, "term_values", ()) or ())
+        if not query_terms:
+            return ()
+        chunks = self.all_chunks()
+        if not chunks:
+            return ()
+        by_id = {chunk.chunk_id: chunk for chunk in chunks}
+        token_index, _tokens_by_id = self._chunk_token_data()
+        unique_terms = tuple(sorted(query_terms))
+        stats = CorpusStatistics(
+            document_count=token_index.document_count,
+            average_document_length=token_index.average_document_length,
+            document_frequency=tuple(
+                TermFrequency(
+                    term=term,
+                    frequency=token_index.document_frequency.get(term, 0),
+                )
+                for term in unique_terms
+            ),
+            collection_frequency=tuple(
+                TermFrequency(
+                    term=term,
+                    frequency=token_index.collection_frequency.get(term, 0),
+                )
+                for term in unique_terms
+            ),
+        )
+        all_ids: set[str] = set()
+        for term in query_terms:
+            all_ids.update(token_index.postings.get(term, ()))
+        valid_ids = set(token_index.uri_index)
+        all_ids &= valid_ids
+        candidate_ids = [
+            chunk_id_value
+            for chunk_id_value in self._chunk_fts_candidate_ids(
+                query_terms, limit
+            )
+            if chunk_id_value in valid_ids
+        ]
+        if len(candidate_ids) < limit:
+            seen = set(candidate_ids)
+            for chunk_id_value in sorted(
+                all_ids, key=token_index.uri_index.__getitem__
+            ):
+                if chunk_id_value in seen:
+                    continue
+                candidate_ids.append(chunk_id_value)
+                if len(candidate_ids) >= limit:
+                    break
+        candidate_ids.sort(key=token_index.uri_index.__getitem__)
+        lexical_candidates: list[LexicalCandidate] = []
+        for chunk_id_value in candidate_ids:
+            tokens = token_index.tokens.get(chunk_id_value)
+            if tokens is None:
+                continue
+            lexical_candidates.append(
+                LexicalCandidate(
+                    uri=chunk_id_value,
+                    features=LexicalFeatures(
+                        term_frequencies=token_index.term_frequencies[
+                            chunk_id_value
+                        ],
+                        document_length=len(tokens),
+                        phrase_offsets=phrase_offsets(
+                            tokens, getattr(query, "phrases", ())
+                        ),
+                        corpus_statistics=stats,
+                    ),
+                )
+            )
+            if len(lexical_candidates) >= limit:
+                break
+        lexical_profile = None
+        profile_getter = getattr(self.policy, "lexical_profile", None)
+        if callable(profile_getter):
+            lexical_profile = profile_getter()
+        scorer_id = getattr(
+            lexical_profile, "scorer_id", "portable-bm25-v1"
+        )
+        ordered_ids = scorer_for(scorer_id).score(
+            query, tuple(lexical_candidates), lexical_profile
+        )
+        features_by_id = {
+            candidate.uri: candidate.features
+            for candidate in lexical_candidates
+        }
+        result: list[ChunkCandidate] = []
+        for chunk_id_value in ordered_ids:
+            chunk = by_id.get(chunk_id_value)
+            if chunk is None:
+                continue
+            result.append(
+                ChunkCandidate(
+                    chunk_id=chunk.chunk_id,
+                    document_uri=chunk.document_uri,
+                    ordinal=chunk.ordinal,
+                    features=features_by_id[chunk_id_value],
+                )
+            )
+            if len(result) >= limit:
+                break
+        return tuple(result)
 
     def get_document(self, uri: str) -> Document | None:
         return self.get_document_by_uri(uri)
@@ -1413,8 +1874,13 @@ class SQLiteIndexReader:
                 "ORDER BY bm25(context_fts), kb_docs.id LIMIT ?",
                 (fts_query, limit),
             ).fetchall()
-        except sqlite3.Error:
-            return []
+        except sqlite3.Error as exc:
+            raise CoreError(
+                ErrorCode.INDEX_CORRUPT,
+                "document FTS query failed",
+                field_name="index",
+                reason="INDEX_CORRUPT",
+            ) from exc
         return [str(row[0]) for row in rows]
 
     def phrase_candidates(
@@ -1687,6 +2153,7 @@ class SQLiteIndexAdmin:
         source_modes: dict[str, str] = {}
         build_modes: dict[str, str] = {}
         document_count = fts_count = turn_count = session_fts_count = 0
+        chunk_count = chunk_fts_count = 0
         alias_count = 0
         integrity = "FAIL"
         foreign_keys = "FAIL"
@@ -1711,13 +2178,27 @@ class SQLiteIndexAdmin:
             except OSError:
                 errors.append("STAT_FAILED")
         connection: sqlite3.Connection | None = None
+        schema_error = False
         try:
             connection = _connect_read_only(resolved)
             schema_version = _schema_version(connection)
             checks["schema_version_3"] = schema_version == SCHEMA_VERSION
             if schema_version != SCHEMA_VERSION:
                 errors.append("INDEX_SCHEMA_UNSUPPORTED")
+                schema_error = True
                 raise ValueError("unsupported schema")
+            present = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type IN ('table', 'view')"
+                ).fetchall()
+            }
+            checks["schema_tables"] = _REQUIRED_TABLES <= present
+            if not _REQUIRED_TABLES <= present:
+                errors.append("INDEX_CORRUPT")
+                schema_error = True
+                raise ValueError("missing required tables")
             quick = connection.execute("PRAGMA quick_check").fetchone()
             integrity = str(quick[0]) if quick else "FAIL"
             checks["quick_check"] = integrity.lower() == "ok"
@@ -1747,6 +2228,12 @@ class SQLiteIndexAdmin:
             session_fts_count = int(
                 connection.execute("SELECT count(*) FROM session_fts").fetchone()[0]
             )
+            chunk_count = int(
+                connection.execute("SELECT count(*) FROM uc_chunks").fetchone()[0]
+            )
+            chunk_fts_count = int(
+                connection.execute("SELECT count(*) FROM chunk_fts").fetchone()[0]
+            )
             alias_count = int(
                 connection.execute(
                     "SELECT count(*) FROM document_aliases"
@@ -1754,10 +2241,13 @@ class SQLiteIndexAdmin:
             )
             checks["document_fts_count"] = document_count == fts_count
             checks["session_fts_count"] = turn_count == session_fts_count
+            checks["chunk_fts_count"] = chunk_count == chunk_fts_count
             if not checks["document_fts_count"]:
                 errors.append("FTS_COUNT_MISMATCH")
             if not checks["session_fts_count"]:
                 errors.append("SESSION_FTS_COUNT_MISMATCH")
+            if not checks["chunk_fts_count"]:
+                errors.append("CHUNK_FTS_COUNT_MISMATCH")
             dangling_aliases = int(
                 connection.execute(
                     "SELECT count(*) FROM document_aliases a "
@@ -1821,6 +2311,7 @@ class SQLiteIndexAdmin:
                     checks["metadata_counts"] = (
                         metadata.document_count == document_count
                         and metadata.session_turn_count == turn_count
+                        and metadata.chunk_count == chunk_count
                     )
                     if not checks["build_modes_complete"]:
                         errors.append("BUILD_MODES_INCOMPLETE")
@@ -1839,7 +2330,8 @@ class SQLiteIndexAdmin:
             if not checks["no_wal_shm"]:
                 errors.append("TRANSIENT_SIDECAR_PRESENT")
         except ValueError:
-            errors.append("INDEX_CORRUPT")
+            if not schema_error:
+                errors.append("INDEX_CORRUPT")
             checks["readable"] = False
         except (sqlite3.DatabaseError, CoreError, KeyError, TypeError):
             errors.append("INDEX_CORRUPT")
@@ -1861,6 +2353,9 @@ class SQLiteIndexAdmin:
                     "publishable",
                     "source_requirements",
                     "source_completeness",
+                    "chunk_count",
+                    "chunker_version",
+                    "tokenizer_id",
                 }
                 missing_manifest = required_manifest - set(manifest)
                 checks["manifest_fields"] = not missing_manifest

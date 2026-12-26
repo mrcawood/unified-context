@@ -252,6 +252,10 @@ class IndexReader(Protocol):
 
     def lexical_candidates(self, query: object, limit: int) -> tuple[object, ...]: ...
 
+    def chunks_for_document(self, document_uri: str) -> tuple[object, ...]: ...
+
+    def chunk_candidates(self, query: object, limit: int) -> tuple[object, ...]: ...
+
     def get_session(
         self, silo: str, session_id: str, turn_index: int | None = None
     ) -> tuple[Turn, ...]: ...
@@ -270,6 +274,8 @@ class IndexWriter(Protocol):
         turns: Sequence[Turn],
         metadata: IndexMetadata,
         destination: str | Path,
+        *,
+        chunks: Sequence[object] | None = None,
     ) -> BuildReceipt: ...
 
 

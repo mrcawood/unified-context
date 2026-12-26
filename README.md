@@ -14,7 +14,7 @@ silo adapter and it does not open or create an index.
 - Console entry: `unified-context-core = unified_context_core.cli:main`
 - Config/policy schema: `1.0.0`
 - Document/turn schema: `1.0.0`
-- Storage schema: `3.0.0` (the SQLite implementation is a later package)
+- Storage schema: `3.1.0` (the SQLite implementation is a later package)
 - Snapshot envelope: `2.0.0`
 - Backend contract: `storage-retrieval-v1`
 
@@ -74,6 +74,28 @@ descriptor, restore receipt, error envelope, and identity map.  Connector
 descriptor schemas require explicit `network_access` and `mutates_sources`
 fields even though the Python constructor has safe `False` defaults.
 
+## Chunk layer
+
+Documents are chunked deterministically by the core chunker
+(`chunker-v1`): split on markdown headings and fenced code blocks, packed
+into 200-400 token windows with roughly 15 percent overlap, and prefixed
+with repo, path, title, heading, and commit metadata. Chunk policy lives on
+`GenericPolicy` (`chunker_version`, `chunk_min_tokens`, `chunk_max_tokens`,
+`chunk_overlap_tokens`) and is included in `policy_fingerprint`.
+`IndexWriter.build` accepts an optional `chunks=` sequence or generates
+chunks from documents; explicit chunks must cover every eligible document
+that produces chunks and stay within the 200-400 token bounds, except
+documents whose generated chunks include a short section (whole-document
+exemption matching the chunker) and empty-body documents. Sections shorter
+than the minimum yield shorter chunks. A single code line longer than the token budget is split at token
+boundaries as a last resort and wrapped in balanced fences. Sections that
+are shorter than `min_tokens`, or whose size cannot be partitioned into
+chunks between `min_tokens` and `max_tokens`, may yield shorter chunks. `IndexMetadata`
+records `chunk_count`, `chunker_version`, and `tokenizer_id`. `IndexReader`
+exposes `chunks_for_document` and `chunk_candidates`; RRF dedupe remains by
+parent document URI. Indexes built with storage schema 3.0.0 lack the chunk
+tables and must be rebuilt; readers raise `INDEX_SCHEMA_UNSUPPORTED`.
+
 ## Tests and offline use
 
 The committed suite lives under `tests/`; run it with
@@ -85,7 +107,8 @@ extracted sdist suite to verify that the source suite passes standalone.
 CI then runs
 `unified-context-core conformance run --suite retrieval --test-results
 build/pytest-junit.xml` and requires all 41 requirement entries to be PASS
-with no NOT_RUN or PENDING entries, plus the 18-case SQLite backend suite.
+with no NOT_RUN or PENDING entries, plus the 19-case SQLite backend suite
+(including the chunk layer case).
 
 The workspace root is a virtual uv workspace with exactly
 `packages/unified-context-core` and `packages/unified-context-mcp`.  The root
