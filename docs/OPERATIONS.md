@@ -60,6 +60,24 @@ The adapter wheel must not be added to the handover to satisfy a sub-check.
 
 - Generic defaults use `sessions.enabled=false`, stdio transport, and the
   SQLite reference backend.
+- `builtin:postgres` is the homelab Postgres/pgvector backend; it implements
+  the same storage/retrieval SPI and the current core storage schema `3.1.0`.
+  The proposal's earlier "schema 3.0.0 only" wording is reconciled to `3.1.0`
+  after the WP-J chunk layer; legacy v1/v2 migration sources are rejected with
+  `LEGACY_MIGRATION_UNSUPPORTED`. Connection settings live in
+  `index.backend_options` (`dsn_env`, `schema`, `embedding_dimensions`) or the
+  environment; no endpoint or DSN credential is embedded in core code.
+- Postgres generations are rows keyed by `generation_id` (the leading key on
+  every generation-scoped table). `uc_activation` is the only cross-generation
+  data table and activation/rollback flips its active build pointer
+  atomically; prune gates match the SQLite SPI. Per-generation partial HNSW
+  indexes over `embedding vector_cosine_ops` are created during build and
+  dropped on retire.
+- Offline Postgres conformance uses an injectable in-memory tagged-SQL test
+  double and labels the report `execution_mode=offline-in-memory-fake`. Live
+  connectivity tests skip unless `UNIFIED_CONTEXT_POSTGRES_DSN` is configured;
+  live HNSW presence and 65,000-chunk/production-scale latency measurements
+  remain operator-run acceptance gates.
 - Read-only commands do not create directories or mutate sources.
 - Index builds publish side-by-side generations; activation is an explicit
   symlink operation. Never let an older binary open a newer index.

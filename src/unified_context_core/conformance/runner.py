@@ -2437,10 +2437,14 @@ def _wp07_backend_registry_probe() -> bool:
     from ..storage.registry import builtin_registry
 
     registry = builtin_registry()
-    if registry.ids() != ("sqlite",):
+    if registry.ids() != ("postgres", "sqlite"):
         return False
     try:
         registry.resolve("postgres")
+    except Exception:
+        return False
+    try:
+        registry.resolve("not-registered")
     except Exception as exc:
         return getattr(exc, "reason", None) == "BACKEND_NOT_REGISTERED"
     return False

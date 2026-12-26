@@ -1,8 +1,8 @@
 """SQLite reference backend conformance suite.
 
 The suite exercises the backend-neutral storage/retrieval contract from
-``02-spec.md`` §13.1 against the SQLite realization.  A backend that cannot
-prove a case fails; the case IDs are stable across backends.
+``02-spec.md`` §13.1 against a backend.  A backend that cannot prove a case
+fails; the case IDs are stable across backends.
 """
 
 from __future__ import annotations
@@ -45,10 +45,15 @@ from ..models import (
 )
 from ..retrieval.lexical import (
     PORTABLE_BM25,
+    POSTGRES_BM25,
     SQLITE_BM25,
     build_lexical_query,
+    lexical_index_config,
+    lexical_query_config,
+    profile_fingerprint,
     scorer_for,
 )
+from ..retrieval.pgvector import validate_vector_index_contract
 from ..retrieval.pipeline import InMemoryRepository, RetrievalPipeline
 from ..chunking import chunk_document_uris
 from ..retrieval.rrf import rrf_scores
@@ -311,6 +316,10 @@ def run_backend_suite(
     capabilities: Sequence[str] | None = None,
 ) -> dict[str, object]:
     profile = load_profile(profile_name)
+    if backend_id == "postgres":
+        from .conformance_postgres import run_postgres_suite
+
+        return run_postgres_suite(profile_name, fixtures=fixtures)
     if backend_factory is None:
         if registry is None:
             from .registry import builtin_registry
@@ -805,6 +814,164 @@ def run_backend_suite(
                 raise AssertionError("embedder mismatch was accepted")
             return {"list_position_only": True, "binding": "VECTOR_MODEL_MISMATCH"}
 
+        def text_search_config_equality() -> Mapping[str, object]:
+            lexical_profile = profile.policy.lexical_profile()
+            index_config = lexical_index_config(lexical_profile)
+            assert index_config["text_search_config"] == (
+                lexical_profile.text_search_config
+            )
+            assert metadata.policy_fingerprint == (
+                profile.policy.describe().fingerprint
+            )
+            probes = [
+                " ".join(profile.policy.tokenize(documents[0].title)[:3])
+                or "synthetic",
+                "portable lexical contract",
+            ]
+            seen_configs: list[str] = []
+            for text in probes:
+                query = build_lexical_query(text, profile.policy)
+                query_config = lexical_query_config(query)
+                assert query_config == index_config["text_search_config"]
+                assert query.text_search_config == (
+                    lexical_profile.text_search_config
+                )
+                candidates = reader.lexical_candidates(query, 50)
+                if candidates:
+                    seen_configs.append(query_config)
+                last_index = getattr(reader, "last_index_config", None)
+                last_query = getattr(reader, "last_query_config", None)
+                if isinstance(last_index, Mapping):
+                    assert last_index["text_search_config"] == query_config
+                if last_query is not None:
+                    assert last_query == query_config
+                if sqlite_specific:
+                    # SQLite has no tsvector config, but the core projection
+                    # and policy fingerprint must still pin one config value.
+                    assert query.profile_fingerprint == profile_fingerprint(
+                        lexical_profile
+                    )
+            assert seen_configs, "no lexical candidates for config probe"
+            return {
+                "text_search_config": index_config["text_search_config"],
+                "index_equals_query": True,
+                "policy_pinned": True,
+            }
+
+        def lexical_scorer_postgres_bm25() -> Mapping[str, object]:
+            memory = InMemoryRepository(documents, profile.policy)
+            scorer = scorer_for(POSTGRES_BM25)
+            descriptor = scorer.describe()
+            assert descriptor.id == POSTGRES_BM25
+            assert descriptor.version == "1.0.0"
+            assert descriptor.feature_schema_version == "1.0.0"
+            checked = 0
+            for text in ("synthetic retrieval", "portable lexical contract phrase"):
+                query = build_lexical_query(text, profile.policy)
+                backend_candidates = reader.lexical_candidates(query, 50)
+                memory_candidates = memory.lexical_candidates(query, 50)
+                backend_order = scorer.score(
+                    query, backend_candidates, profile.policy.lexical_profile()
+                )
+                memory_order = scorer.score(
+                    query, memory_candidates, profile.policy.lexical_profile()
+                )
+                assert backend_order == memory_order
+                diagnostics = getattr(scorer, "score_diagnostics", None)
+                if callable(diagnostics):
+                    backend_scores = diagnostics(
+                        query,
+                        backend_candidates,
+                        profile.policy.lexical_profile(),
+                    )
+                    memory_scores = diagnostics(
+                        query,
+                        memory_candidates,
+                        profile.policy.lexical_profile(),
+                    )
+                    assert set(backend_scores) == set(memory_scores)
+                    for uri, value in backend_scores.items():
+                        assert math.isclose(
+                            float(value),
+                            float(memory_scores[uri]),
+                            rel_tol=REFERENCE_SCORE_RTOL,
+                            abs_tol=REFERENCE_SCORE_ATOL,
+                        )
+                checked += 1
+            return {
+                "scorer": descriptor.id,
+                "feature_schema_version": descriptor.feature_schema_version,
+                "queries_checked": checked,
+            }
+
+        def vector_contract_degradation() -> Mapping[str, object]:
+            docs = list(documents[:3])
+            assert len(docs) == 3
+            embedder, provider, binding = _fake_vector_stack(
+                docs, score_scale=1.0
+            )
+            require_matching_binding(embedder.describe().binding(), binding)
+            assert validate_vector_index_contract((binding,), embedder.describe()) == binding
+            mismatch_fields = (
+                "id",
+                "version",
+                "fingerprint",
+                "dimensions",
+                "normalization",
+            )
+            mismatches: list[str] = []
+            for field in mismatch_fields:
+                if field == "dimensions":
+                    changed = replace(binding, dimensions=binding.dimensions + 1)
+                elif field == "fingerprint":
+                    changed = replace(binding, fingerprint="1" * 64)
+                else:
+                    changed = replace(binding, **{field: f"x-{field}"})
+                try:
+                    require_matching_binding(changed, binding)
+                    validate_vector_index_contract((binding,), changed)
+                except CoreError as exc:
+                    assert exc.code == ErrorCode.VECTOR_MODEL_MISMATCH
+                    mismatches.append(field)
+                else:
+                    raise AssertionError(f"{field} mismatch was accepted")
+            assert mismatches == list(mismatch_fields)
+            try:
+                validate_vector_index_contract((), embedder.describe())
+            except CoreError as exc:
+                assert exc.code == ErrorCode.VECTOR_MODEL_MISMATCH
+            else:
+                raise AssertionError("missing vector binding was accepted")
+            baseline = RetrievalPipeline(
+                policy=profile.policy, repository=reader
+            ).search("synthetic retrieval", 5)
+            degraded_responses = []
+            for failing_embedder, failing_provider in (
+                (replace(embedder, fail=True), provider),
+                (embedder, replace(provider, fail=True)),
+            ):
+                response = RetrievalPipeline(
+                    policy=profile.policy,
+                    repository=reader,
+                    embedder=failing_embedder,
+                    vector_provider=failing_provider,
+                    actual_embedder_binding=binding,
+                    optional_vector=True,
+                ).search("synthetic retrieval", 5)
+                assert response.degraded is True
+                assert response.warnings == ("VECTOR_UNAVAILABLE", "LEXICAL_ONLY")
+                assert response.freshness_status == "DEGRADED"
+                assert response.optional_legs == ("vector",)
+                assert tuple(r.uri for r in response.results) == tuple(
+                    r.uri for r in baseline.results
+                )
+                degraded_responses.append(response.warnings)
+            return {
+                "binding_fields_checked": list(mismatch_fields),
+                "lexical_only_warnings": list(degraded_responses[0]),
+                "lexical_results_preserved": True,
+            }
+
         def session_conflicts() -> Mapping[str, object]:
             first = _turn("silo-a", "session-x", 0, "collector-a")
             second = _turn("silo-a", "session-x", 0, "collector-b")
@@ -1166,6 +1333,8 @@ def run_backend_suite(
         run_case("lexical_features", lexical_features)
         run_case("chunk_layer", chunk_layer)
         run_case("lexical_scorers", lexical_scorers)
+        run_case("text_search_config_equality", text_search_config_equality)
+        run_case("lexical_scorer_postgres_bm25", lexical_scorer_postgres_bm25)
         run_case("rrf_ranking", rrf_ranking)
         run_case("freshness_completeness", freshness_completeness)
         run_case("freshness_unknown", freshness_unknown)
@@ -1174,6 +1343,7 @@ def run_backend_suite(
         run_case("mixed_mode_manifest", mixed_mode_manifest)
         run_case("prune_gate", prune_gate)
         run_case("vector_order_binding", vector_order_binding)
+        run_case("vector_contract_degradation", vector_contract_degradation)
         run_case("session_conflicts", session_conflicts)
         run_case("reduction", reduction)
         run_case("security", security)

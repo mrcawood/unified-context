@@ -12,7 +12,11 @@ unified-context-core conformance run --suite backend --backend sqlite --fixtures
 ```
 
 The command must produce `suite=backend`, `backend=sqlite`,
-`contract=storage-retrieval-v1`, and `status=PASS`. The handover contains
+`contract=storage-retrieval-v1`, and `status=PASS`. The current SQLite suite
+has 22 cases (19 storage/retrieval cases plus chunk layer, text-search-config
+equality, Postgres BM25 scorer, and vector contract/degradation cases); the
+offline Postgres suite has 25 cases and reports
+`execution_mode=offline-in-memory-fake`. The handover contains
 only the core wheel, so the backend suite runs core activation/rollback and
 reports the legacy-adapter old-binary sub-check as `NOT_RUN`
 (`adapter_status=NOT_INSTALLED`) when the Dell adapter is absent; no adapter

@@ -52,7 +52,21 @@ jobs:
           import json
           report = json.load(open("build/backend-report.json"))
           assert report["status"] == "PASS"
-          assert len(report["cases"]) == 19
+          assert len(report["cases"]) == 22
+          assert all(case["status"] == "PASS" for case in report["cases"])
+          PY
+      - name: Postgres backend conformance (offline fake)
+        run: |
+          python -m unified_context_core.cli conformance run \
+            --profile generic-v1 --suite backend --backend postgres \
+            --fixtures conformance/fixtures \
+            --json-report build/postgres-backend-report.json
+          python - <<'PY'
+          import json
+          report = json.load(open("build/postgres-backend-report.json"))
+          assert report["status"] == "PASS"
+          assert report["execution_mode"] == "offline-in-memory-fake"
+          assert len(report["cases"]) == 25
           assert all(case["status"] == "PASS" for case in report["cases"])
           PY
       - name: Verify pinned release artifacts

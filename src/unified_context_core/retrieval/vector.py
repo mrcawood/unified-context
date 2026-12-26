@@ -186,6 +186,19 @@ class FakeQueryEmbedder:
             query.text, self.binding.dimensions, self.binding.normalization
         )
 
+    def embed_texts(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
+        if self.fail:
+            raise EmbedderUnavailable("EMBEDDER_UNAVAILABLE")
+        return tuple(
+            deterministic_embedding(
+                text, self.binding.dimensions, self.binding.normalization
+            )
+            for text in texts
+        )
+
+    def embed_text(self, text: str) -> tuple[float, ...]:
+        return self.embed_texts((text,))[0]
+
 
 @dataclass(frozen=True)
 class FakeVectorProvider:

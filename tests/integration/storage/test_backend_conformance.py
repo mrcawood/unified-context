@@ -18,6 +18,34 @@ def test_sqlite_backend_conformance_contract(
     assert report["backend"] == "sqlite"
     assert report["contract"] == "storage-retrieval-v1"
     assert report["status"] == "PASS", report.get("failures")
-    assert len(report["cases"]) == 19
+    assert len(report["cases"]) == 22
     assert all(case["status"] == "PASS" for case in report["cases"])
     assert report["failures"] == []
+
+
+def test_postgres_backend_conformance_contract_offline(
+    conformance_fixtures: Path, tmp_path: Path
+) -> None:
+    report = run_backend_suite(
+        "generic-v1", backend_id="postgres", fixtures=conformance_fixtures
+    )
+    assert report["suite"] == "backend"
+    assert report["backend"] == "postgres"
+    assert report["contract"] == "storage-retrieval-v1"
+    assert report["execution_mode"] == "offline-in-memory-fake"
+    assert report["status"] == "PASS", report.get("failures")
+    assert len(report["cases"]) == 25
+    assert all(case["status"] == "PASS" for case in report["cases"])
+    assert report["failures"] == []
+    case_ids = {case["id"] for case in report["cases"]}
+    for required in (
+        "text_search_config_equality",
+        "lexical_scorer_postgres_bm25",
+        "vector_order_binding",
+        "vector_contract_degradation",
+        "postgres_schema_contract",
+        "postgres_hnsw_index",
+        "postgres_legacy_migration_rejected",
+        "activation_rollback",
+    ):
+        assert required in case_ids
