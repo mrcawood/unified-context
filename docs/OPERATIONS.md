@@ -2,80 +2,59 @@
 
 ## Verified release build
 
-The implementation worktree may be dirty; the release may not be built
-directly from it. Use the verified staging export:
+Build release artifacts only from a clean committed source tree. The
+implementation worktree may be dirty during development, but
+`build_release_metadata.py` refuses to generate release metadata while
+tracked or untracked source files differ from the commit (the `artifacts/`
+output directory is excluded because the script writes it).
+
+On the release commit, with the test environment active:
 
 ```bash
-export WHEELHOUSE=/path/to/approved/wheelhouse
-export REDACTED
-python scripts/check_wheelhouse.py --lock uv.lock --wheelhouse "$WHEELHOUSE" --json
-python scripts/stage_release.py \
-  --base-commit BASE_COMMIT \
-  --source "$PWD" \
-  --plan /path/to/planning/03-implementation-plan.md \
-  --output "$STAGING" --json > staging-report.json
+git status --porcelain
+PYTHONDONTWRITEBYTECODE=1 python -m pytest -q --junitxml="$TMPDIR/uc-junit.xml"
+python -m build --wheel --sdist --outdir "$TMPDIR/uc-dist"
+python scripts/build_release_metadata.py \
+  --dist "$TMPDIR/uc-dist" --output artifacts \
+  --test-report "$TMPDIR/uc-junit.xml"
+python scripts/verify_release.py --artifacts artifacts
 ```
 
-`stage_release.py` exports the base commit, applies the reviewed binary
-diff, copies only plan-allowlisted untracked files, and compares the full
-result to the reviewed worktree manifest. Extra, missing, changed, or
-unallowlisted files fail. `staging_tree_dirty=false` describes only the
-verified export; it never claims the source worktree was clean.
-
-Build and validate only inside that staging export:
-
-```bash
-cd "$STAGING/packages/unified-context-core"
-uv build --offline --out-dir "$EVIDENCE/wp08/dist"
-cd "$STAGING/packages/unified-context-mcp"
-uv build --offline --out-dir "$EVIDENCE/wp08/dist"
-uv run --offline --project "$STAGING/packages/unified-context-core" \
-  python "$STAGING/packages/unified-context-core/scripts/build_release_metadata.py" \
-  --dist "$EVIDENCE/wp08/dist" --source "$AT" --staging "$STAGING" \
-  --base-commit BASE_COMMIT --output "$EVIDENCE/wp08" --json
-```
-
-`build_release_metadata.py` refuses to run without the verified staging
-report, rejects a changed source diff or staging tree, checks archive
-members and package data, scans archives for private data, and writes
-`provenance.json`, `sbom.spdx.json`, `release-manifest.json`,
-`SHA256SUMS`, and the version/runtime gates. A direct build from an
-unverified dirty tree is not a release.
+The metadata script derives the version from
+`src/unified_context_core/_version.py`, verifies artifact filenames, records
+the source commit/tree, source diff hash, sanitizer report hash and test
+report hash, updates `sbom.spdx.json` for the release version, and writes
+`release-manifest.json`, `provenance.json` and `SHA256SUMS`. It never
+publishes and leaves all publication gates false. `verify_release.py`
+checks artifact hashes/sizes, `SHA256SUMS`, the clean-source provenance,
+publication gates and SBOM version/purl consistency.
 
 ## Offline installation
 
 Use `--no-index --find-links "$WHEELHOUSE"` plus the built `dist`
 directory. Clean virtual environments must pass `pip check` and run from
 outside the checkout. The Dell adapter wheel is Dell-local and is never
-copied into the handover. The handover contains only the core wheel/sdist,
+copied into the handover. The handover contains the core wheel/sdist,
 contracts, synthetic conformance assets, examples, adapter skeleton,
-documentation, and release metadata.
+documentation, and release metadata. The sdist includes the committed `tests/`, `scripts/`, `docs/`, `conformance/`,
+`contracts/`, `examples/` and `.github/` trees via `MANIFEST.in`. Release
+artifacts and provenance are repository/handover-level files and are not
+embedded in the sdist (self-referential); release-only tests skip when run
+from an extracted sdist, and CI runs the extracted sdist suite.
 
-## Handover generation
+## Handover verification
 
-`export_handover.py` writes the allowlisted tree and marks
-`conformance/backend-conformance.json` as generated after export. It does
-not fabricate that report. WP-10 generates the SQLite report from the
-core-only handover install, copies it to evidence, and runs:
-
-```bash
-python scripts/export_handover.py --output "$HANDOVER" \
-  --finalize-generated conformance/backend-conformance.json --json
-```
-
-The backend report command is
+`scripts/scan_sanitized.py --handover <tree>` scans a release or handover
+tree for private paths, hostnames, credentials and raw WP-00 baseline
+material; `.git` and build caches are skipped. `scripts/verify_release.py`
+verifies the committed artifacts and metadata. The backend report command is
 `unified-context-core conformance run --suite backend --backend sqlite
---fixtures "$HANDOVER/conformance/fixtures"`. It
-produces `suite=backend`, `backend=sqlite`, and
-`contract=storage-retrieval-v1`. Core activation/rollback runs in the
-core-only install; the legacy adapter old-binary sub-check is `NOT_RUN` with
-`adapter_status=NOT_INSTALLED` when the Dell adapter is absent, and the
-suite remains `PASS`. The adapter wheel must not be added to the handover
-to satisfy that sub-check.
-
-Finalization rejects any non-allowlisted file and refreshes
-`manifest.json` and `SHA256SUMS`. Documented smoke output belongs in a
-temporary/evidence directory, never inside the finalized handover.
+--fixtures conformance/fixtures`. It produces `suite=backend`,
+`backend=sqlite`, and `contract=storage-retrieval-v1`. The adapter
+old-binary sub-check is `NOT_RUN` with `adapter_version_under_test=
+NOT_INSTALLED` when the Dell adapter is absent; core contract tests remain
+`core_contract.status=PASS` and `adapter_compatibility.status=NOT_RUN`.
+The adapter wheel must not be added to the handover to satisfy a sub-check.
 
 ## Runtime operation
 
@@ -99,7 +78,7 @@ any production claim. The rehearsal tooling and runbooks live under
 `migration-runbook.md` and `rollback-runbook.md`.
 
 ```bash
-export EVIDENCE=/path/to/planning/evidence
+export EVIDENCE="$PWD/evidence/wp11"
 export UV_PROJECT_ENVIRONMENT="$EVIDENCE/wp11/uv-env"
 cd packages/unified-context-core
 uv run --offline --extra test pytest -q \

@@ -1,0 +1,12 @@
+include README.md
+include pyproject.toml
+include .gitignore
+recursive-include tests *
+recursive-include scripts *
+recursive-include docs *
+recursive-include conformance *
+recursive-include contracts *
+recursive-include examples *
+recursive-include .github *
+global-exclude *.pyc *.pyo
+recursive-exclude * __pycache__

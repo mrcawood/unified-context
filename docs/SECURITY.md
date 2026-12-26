@@ -1,7 +1,7 @@
 # Unified Context Core security profile
 
 This document describes the security contract for `unified-context-core`
-1.0.0 and the adapter-local controls that surround it. All examples are
+1.1.0 and the adapter-local controls that surround it. All examples are
 synthetic. No production endpoint, credential, homelab identifier, or
 personal path is part of this profile.
 
@@ -133,10 +133,11 @@ replace, those test results.
 
 ## Residual security decisions
 
-- Core 1.0.0 is an initial release; N/N-1 compatibility is
-  `N/A — INITIAL RELEASE`. The initial compatibility suite covers legacy
-  adapter 0.2.2 with core 1.0.0/adapter 0.3.0 and the explicit remote
-  negotiation matrix.
+- Core 1.1.0 keeps the 1.0.0 generation as a rollback-only previous
+  release; adapter compatibility for legacy adapter 0.2.2 with core
+  1.1.0/adapter 0.3.0 is `NOT_RUN` until an adapter compatibility test is
+  installed. The explicit remote negotiation matrix is covered by core
+  tests.
 - Backup erasure without a configured adapter is `UNSUPPORTED/UNVERIFIED`
   and is delegated to local acceptance; it is not claimed as erased.
 - Snapshots are projections, not canonical full-fidelity archives.

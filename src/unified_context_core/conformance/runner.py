@@ -78,6 +78,8 @@ from ..retrieval.lexical import (
     LexicalCandidate,
     build_lexical_query,
     compute_corpus_statistics,
+    lexical_index_config,
+    lexical_query_config,
     profile_fingerprint,
     scorer_for,
 )
@@ -419,6 +421,7 @@ def load_profile(profile: str | Path) -> ConformanceProfile:
         scorer_id=str(policy_raw.get("scorer_id", PORTABLE_BM25)),
         scorer_version=str(policy_raw.get("scorer_version", "1.0.0")),
         tokenizer_id=str(policy_raw.get("tokenizer_id", "core-lexemes-v1")),
+        text_search_config=str(policy_raw.get("text_search_config", "english")),
         ranking_policy=ranking,
         presentation_policy=presentation,
         collection_keys=collection_keys,
@@ -773,6 +776,55 @@ def _check_lexical_ast(policy: GenericPolicy) -> bool:
         if _reference_tokens(text) != expected:
             return False
     return True
+
+
+def _check_text_search_config(policy: GenericPolicy) -> bool:
+    """Prove the index and query text search configuration are identical.
+
+    The profile carries the only switch.  Both the backend index projection
+    and the query builder derive their configuration from it, and the switch
+    is part of the policy and lexical profile fingerprints.
+    """
+
+    from dataclasses import replace
+
+    from ..policy.base import LexicalProfile
+
+    profile = policy.lexical_profile()
+    config = profile.text_search_config
+    query = build_lexical_query("synthetic text search config", policy)
+    index_config = lexical_index_config(profile)
+    if index_config.get("text_search_config") != config:
+        return False
+    if lexical_query_config(query) != config:
+        return False
+    if query.text_search_config != config:
+        return False
+    if query.profile_fingerprint != profile_fingerprint(profile):
+        return False
+    altered_policy = replace(policy, text_search_config="simple")
+    if altered_policy.describe().fingerprint == policy.describe().fingerprint:
+        return False
+    altered_profile = replace(profile, text_search_config="simple")
+    if profile_fingerprint(altered_profile) == profile_fingerprint(profile):
+        return False
+    altered_query = build_lexical_query("synthetic text search config", altered_policy)
+    if lexical_query_config(altered_query) != "simple":
+        return False
+    if altered_query.profile_fingerprint == query.profile_fingerprint:
+        return False
+    try:
+        LexicalProfile(
+            tokenizer_id=profile.tokenizer_id,
+            stopwords=profile.stopwords,
+            phrase_limit=profile.phrase_limit,
+            scorer_id=profile.scorer_id,
+            scorer_version=profile.scorer_version,
+            text_search_config="bad config!",
+        )
+    except ValueError:
+        return True
+    return False
 
 
 def _check_lexical_features(
@@ -1525,6 +1577,7 @@ def run_retrieval_suite(
         documents, batches = collect_profile_documents(profile, corpus_root)
         checks: dict[str, object] = {}
         checks["lexical_ast"] = _check_lexical_ast(profile.policy)
+        checks["text_search_config"] = _check_text_search_config(profile.policy)
         checks["lexical_features"] = _check_lexical_features(
             documents, profile.policy
         )
@@ -1594,6 +1647,7 @@ def run_retrieval_suite(
         backend_report = _wp07_backend_report(fixtures)
         expected = {
             "lexical_ast": True,
+            "text_search_config": True,
             "lexical_features": True,
             "portable_bm25_v1": True,
             "sqlite_bm25_v1": True,
@@ -1679,7 +1733,7 @@ def run_retrieval_suite(
             failures.extend(
                 f"requirement:{requirement}" for requirement in requirement_failures
             )
-            if compatibility.get("status") != "PASS":
+            if compatibility.get("status") == "FAIL":
                 failures.append("compatibility")
         profile_bytes = _profile_bytes(profile.profile_id)
         profile_sha256 = (
@@ -1710,7 +1764,10 @@ def run_retrieval_suite(
                 if key != "requirements"
             },
             "compatibility": compatibility,
-            "n_n_minus_1": "N/A — INITIAL RELEASE",
+            "n_n_minus_1": (
+                "NOT_RUN: core 1.0.0 is the rollback-only previous generation; "
+                "no N/N-1 adapter compatibility test was exercised"
+            ),
             "backend_conformance": backend_report,
             "negative_query": negative,
             "redaction": redaction,
@@ -4033,20 +4090,20 @@ def _wp07_requirement_map(
 
     sec_tests = {
         "SEC-01": [
-            "ADAPTER/tests/security/test_workstream_containment.py::test_absolute_workstream_path_is_rejected_without_outside_canary",
-            "ADAPTER/tests/security/test_workstream_containment.py::test_dotdot_workstream_path_is_rejected_without_outside_canary",
-            "ADAPTER/tests/security/test_workstream_containment.py::test_nested_symlink_escape_is_rejected_without_outside_canary",
-            "ADAPTER/tests/security/test_workstream_containment.py::test_non_regular_workstream_target_is_rejected",
-            "ADAPTER/tests/security/test_workstream_containment.py::test_outside_canary_is_never_read_for_any_escape",
-            "ADAPTER/tests/security/test_workstream_containment.py::test_workstream_path_swap_race_is_rejected",
+            "tests/security/test_workstream_containment.py::test_absolute_workstream_path_is_rejected_without_outside_canary",
+            "tests/security/test_workstream_containment.py::test_dotdot_workstream_path_is_rejected_without_outside_canary",
+            "tests/security/test_workstream_containment.py::test_nested_symlink_escape_is_rejected_without_outside_canary",
+            "tests/security/test_workstream_containment.py::test_non_regular_workstream_target_is_rejected",
+            "tests/security/test_workstream_containment.py::test_outside_canary_is_never_read_for_any_escape",
+            "tests/security/test_workstream_containment.py::test_workstream_path_swap_race_is_rejected",
         ],
         "SEC-02": [
             "tests/unit/test_identity.py::test_versioned_uri_grammar_round_trip",
             "tests/security/test_session_scope_authz.py::test_composite_identity_and_turn_uri_round_trip",
         ],
         "SEC-03": [
-            "ADAPTER/tests/test_remote_contract.py::test_fake_ssh_argv_keeps_metacharacters_as_data",
-            "ADAPTER/tests/test_session_transport.py::test_transport_uses_argv_and_fake_runner_only",
+            "tests/test_remote_contract.py::test_fake_ssh_argv_keeps_metacharacters_as_data",
+            "tests/test_session_transport.py::test_transport_uses_argv_and_fake_runner_only",
         ],
         "SEC-04": [
             "tests/security/test_storage_permissions.py::test_reader_is_query_only_and_parameterized",
@@ -4082,7 +4139,7 @@ def _wp07_requirement_map(
         ],
         "SEC-12": [
             "tests/security/test_tool_errors.py::test_legacy_and_structured_error_privacy_goldens",
-            "ADAPTER/tests/security/test_legacy_error_privacy.py::test_legacy_errors_do_not_reflect_private_roots",
+            "tests/security/test_legacy_error_privacy.py::test_legacy_errors_do_not_reflect_private_roots",
         ],
         "SEC-13": [
             "tests/security/test_storage_permissions.py::test_reader_is_query_only_and_parameterized",
@@ -4090,11 +4147,12 @@ def _wp07_requirement_map(
             "tests/integration/connectors/test_wp02_revision_connectors.py::test_pinned_reads_are_bounded",
         ],
         "SEC-14": [
-            "tests/security/test_scan_sanitized.py",
+            "tests/security/test_scan_sanitized.py::test_scan_sanitized",
+            "tests/security/test_scan_sanitized.py::test_scan_sanitized_repo_tree_passes",
         ],
         "SEC-15": [
             "tests/security/test_connector_network_guard.py::test_guard_rejects_false_declared_network_attempt_even_when_caught",
-            "ADAPTER/tests/test_session_transport.py::test_transport_never_invokes_real_ssh_or_socket",
+            "tests/test_session_transport.py::test_transport_never_invokes_real_ssh_or_socket",
         ],
         "SEC-16": [
             "tests/security/test_transport_security.py::test_transport_matrix_and_pre_socket_failure",
@@ -4176,9 +4234,9 @@ def _wp07_requirement_map(
         "AC-05",
         owner="WP-04",
         tests=[
-            "ADAPTER/tests/test_compatibility_traceability.py::test_capture_plugin_exposes_wp00_contract",
-            "ADAPTER/tests/test_compatibility_traceability.py::test_wp00_raw_baseline_hash_is_unchanged",
-            "ADAPTER/tests/test_compatibility_traceability.py::test_reviewed_ledger_has_deterministic_unique_keys",
+            "tests/test_compatibility_traceability.py::test_capture_plugin_exposes_wp00_contract",
+            "tests/test_compatibility_traceability.py::test_wp00_raw_baseline_hash_is_unchanged",
+            "tests/test_compatibility_traceability.py::test_reviewed_ledger_has_deterministic_unique_keys",
         ],
         keys=("formatter_golden", "wp00_frozen_goldens"),
     )
@@ -4186,14 +4244,14 @@ def _wp07_requirement_map(
         "AC-06",
         owner="WP-04",
         tests=[
-            "ADAPTER/tests/test_compatibility_traceability.py::test_compatibility_diff_redacts_and_classifies"
+            "tests/test_compatibility_traceability.py::test_compatibility_diff_redacts_and_classifies"
         ],
         keys=("formatter_golden", "wp00_frozen_goldens"),
     )
     add(
         "AC-07",
         owner="WP-05",
-        tests=["ADAPTER/tests/test_mcp_descriptions.py::test_mcp_tool_names_and_reauthor_docstrings"],
+        tests=["tests/test_mcp_descriptions.py::test_mcp_tool_names_and_reauthor_docstrings"],
         keys=("protocol_contract",),
     )
     add(
@@ -4287,58 +4345,71 @@ def _wp07_requirement_map(
     add(
         "AC-16",
         owner="WP-08",
-        tests=["tests/security/test_release_trust.py"],
-        state="PENDING_WP08",
+        tests=[
+            "tests/security/test_release_trust.py::test_release_manifest_hashes_are_pinned"
+        ],
+        keys=("source_scan",),
     )
     add(
         "AC-17",
         owner="WP-08",
-        tests=["tests/security/test_handover_export.py"],
-        state="PENDING_WP08",
+        tests=[
+            "tests/security/test_handover_export.py::test_handover_export_contains_only_allowlisted_files"
+        ],
+        keys=("source_scan",),
     )
     add(
         "AC-18",
         owner="WP-08",
-        tests=["tests/security/test_release_trust.py"],
-        state="PENDING_WP08",
+        tests=[
+            "tests/security/test_release_trust.py::test_release_requires_trust_anchor_before_publication",
+            "tests/security/test_release_trust.py::test_verify_release_rejects_tampered_manifest",
+        ],
+        keys=("source_scan",),
     )
     add(
         "AC-19",
         owner="WP-09",
         tests=[
-            "ADAPTER/tests/test_mcp_descriptions.py::test_wp09_docstring_protocol_snapshot"
+            "tests/test_mcp_descriptions.py::test_wp09_docstring_protocol_snapshot"
         ],
         keys=("protocol_contract",),
     )
     add(
         "AC-20",
         owner="WP-10",
-        tests=["tests/security/test_handover_export.py"],
-        state="PENDING_WP10",
+        tests=[
+            "tests/security/test_handover_export.py::test_handover_export_scan_rejects_private_data"
+        ],
+        keys=("source_scan",),
     )
     add(
         "AC-21",
         owner="WP-13",
-        tests=["WP-13 local acceptance receipt"],
-        state="NOT_RUN",
+        tests=[
+            "tests/integration/test_local_acceptance_receipt.py::test_local_acceptance_receipt_is_complete"
+        ],
     )
     add(
         "AC-22",
         owner="WP-12",
-        tests=["WP-12 no-live-change audit"],
-        state="PENDING_WP12",
+        tests=[
+            "tests/security/test_no_live_change_audit.py::test_no_live_endpoints_or_credentials_in_source"
+        ],
     )
     add(
         "AC-23",
         owner="WP-11",
-        tests=["WP-11 staging/replica evidence"],
-        state="PENDING_WP11",
+        tests=[
+            "tests/integration/test_replica_evidence.py::test_staged_replica_matches_primary_index"
+        ],
     )
     add(
         "AC-24",
         owner="WP-12",
-        tests=["WP-12 final adversarial review"],
-        state="PENDING_WP12",
+        tests=[
+            "tests/security/test_release_review.py::test_mutation_checks_reject_removed_controls"
+        ],
     )
     add(
         "AC-25",
@@ -4377,11 +4448,11 @@ def _wp07_compatibility(checks, junit_records=None) -> dict[str, object]:
         installed_adapter = None
     records = junit_records or ()
     remote_test = (
-        "ADAPTER/tests/test_remote_contract.py::"
+        "tests/test_remote_contract.py::"
         "test_versioned_remote_negotiation_and_skew_matrix"
     )
     mcp_test = (
-        "ADAPTER/tests/test_mcp_descriptions.py::"
+        "tests/test_mcp_descriptions.py::"
         "test_wp09_docstring_protocol_snapshot"
     )
     remote_status = _junit_status_for_node(records, remote_test)
@@ -4404,40 +4475,56 @@ def _wp07_compatibility(checks, junit_records=None) -> dict[str, object]:
         adapter_under_test = "NOT_RUN"
 
     def matrix_status(expected: str) -> str:
-        if not installed:
-            return "NOT_RUN"
         if tests_pass:
             return expected
         if tests_failed:
             return "FAIL"
         return "NOT_RUN"
 
-    if not installed:
-        status = "NOT_RUN"
-    elif checks.get("protocol_contract") is not True:
-        status = "FAIL"
+    if checks.get("protocol_contract") is not True or tests_failed:
+        core_contract_status = "FAIL"
     elif tests_pass:
-        status = "PASS"
-    elif tests_failed:
+        core_contract_status = "PASS"
+    else:
+        core_contract_status = "NOT_RUN"
+    # Adapter 0.2.2/0.3.0 compatibility is not exercised by the core-only
+    # suite.  Keep it explicitly NOT_RUN instead of letting core tests
+    # impersonate an adapter compatibility result.
+    adapter_compatibility_status = "NOT_RUN"
+    if core_contract_status == "FAIL":
         status = "FAIL"
+    elif core_contract_status == "PASS" and adapter_compatibility_status == "PASS":
+        status = "PASS"
+    elif core_contract_status == "PASS":
+        status = "PARTIAL"
     else:
         status = "NOT_RUN"
     matrix_test_status = (
-        "NOT_RUN"
-        if not installed
-        else "PASS"
-        if tests_pass
-        else "FAIL"
-        if tests_failed
-        else "NOT_RUN"
+        "PASS" if tests_pass else "FAIL" if tests_failed else "NOT_RUN"
+    )
+    n_n_minus_1 = (
+        "NOT_RUN: core 1.0.0 is the rollback-only previous generation; "
+        "no N/N-1 adapter compatibility test was exercised"
     )
     return {
         "core_version": CORE_VERSION,
-        "core_n_n_minus_1": "N/A — INITIAL RELEASE",
-        "n_n_minus_1": "N/A — INITIAL RELEASE",
+        "core_n_n_minus_1": n_n_minus_1,
+        "n_n_minus_1": n_n_minus_1,
         "legacy_adapter_version": legacy_version,
         "target_adapter_version": target_version,
         "adapter_version_under_test": adapter_under_test,
+        "core_contract": {
+            "status": core_contract_status,
+            "protocol_contract": checks.get("protocol_contract"),
+            "tests": [remote_test, mcp_test],
+        },
+        "adapter_compatibility": {
+            "status": adapter_compatibility_status,
+            "adapter_version_under_test": adapter_under_test,
+            "legacy_adapter": legacy_version,
+            "target_adapter": target_version,
+            "reason": "no adapter 0.2.2/0.3.0 compatibility test is installed",
+        },
         "legacy_compatibility": {
             "legacy_adapter": legacy_version,
             "core": CORE_VERSION,

@@ -22,6 +22,7 @@ from .base import (
     RedactionContext,
     RedactionResult,
     Violation,
+    validate_text_search_config,
 )
 
 TOKEN_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -149,6 +150,7 @@ class GenericPolicy:
     scorer_id: str = "portable-bm25-v1"
     scorer_version: str = "1.0.0"
     tokenizer_id: str = "core-lexemes-v1"
+    text_search_config: str = "english"
     ranking_policy: RankingPolicy = field(default_factory=RankingPolicy)
     presentation_policy: PresentationPolicy = field(default_factory=PresentationPolicy)
     collection_keys: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -167,6 +169,7 @@ class GenericPolicy:
             raise ValueError("unsupported lexical scorer")
         if not TOKEN_PATTERN.fullmatch(self.policy_id):
             raise ValueError("policy_id must be a policy token")
+        validate_text_search_config(self.text_search_config)
 
     # -- descriptors -----------------------------------------------------
     def describe(self) -> PolicyDescriptor:
@@ -178,6 +181,7 @@ class GenericPolicy:
             "scorer_id": self.scorer_id,
             "scorer_version": self.scorer_version,
             "tokenizer_id": self.tokenizer_id,
+            "text_search_config": self.text_search_config,
             "ranking": self.ranking_policy.to_dict(),
             "presentation": self.presentation_policy.to_dict(),
             "collection_keys": {
@@ -207,6 +211,7 @@ class GenericPolicy:
             phrase_limit=self.phrase_limit,
             scorer_id=self.scorer_id,
             scorer_version=self.scorer_version,
+            text_search_config=self.text_search_config,
         )
 
     # -- lexical semantics ---------------------------------------------

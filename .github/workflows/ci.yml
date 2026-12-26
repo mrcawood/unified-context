@@ -1,0 +1,91 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core-conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install core and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+      - name: Prepare synthetic git fixtures
+        run: python scripts/setup_fixtures.py
+      - name: Run committed pytest suite
+        run: python -m pytest -q --junitxml=build/pytest-junit.xml
+      - name: Retrieval conformance with requirement map
+        run: |
+          python -m unified_context_core.cli conformance run \
+            --profile generic-v1 --suite retrieval \
+            --fixtures conformance/fixtures \
+            --test-results build/pytest-junit.xml \
+            --junit build/retrieval-junit.xml \
+            --json-report build/retrieval-report.json
+          python - <<'PY'
+          import json
+          report = json.load(open("build/retrieval-report.json"))
+          assert report["status"] == "PASS", report.get("failures")
+          statuses = {entry["status"] for entry in report["requirement_cases"]}
+          assert statuses == {"PASS"}, statuses
+          assert len(report["requirement_cases"]) == 41
+          assert report["compatibility"]["core_contract"]["status"] == "PASS"
+          assert report["compatibility"]["adapter_compatibility"]["status"] == "NOT_RUN"
+          assert report["compatibility"]["n_n_minus_1"].startswith("NOT_RUN")
+          assert len(report["checks"]) >= 65
+          assert all(report["mutation_checks"].values())
+          PY
+      - name: Backend conformance
+        run: |
+          python -m unified_context_core.cli conformance run \
+            --profile generic-v1 --suite backend --backend sqlite \
+            --fixtures conformance/fixtures \
+            --json-report build/backend-report.json
+          python - <<'PY'
+          import json
+          report = json.load(open("build/backend-report.json"))
+          assert report["status"] == "PASS"
+          assert len(report["cases"]) == 18
+          assert all(case["status"] == "PASS" for case in report["cases"])
+          PY
+      - name: Verify pinned release artifacts
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path(".")
+          manifest = json.loads((root / "artifacts" / "release-manifest.json").read_text())
+          assert manifest["release"]["core_version"] == "1.1.0"
+          for name, entry in manifest["artifacts"].items():
+              path = root / "artifacts" / name
+              data = path.read_bytes()
+              assert hashlib.sha256(data).hexdigest() == entry["sha256"], name
+              assert len(data) == entry["size"], name
+          PY
+      - name: Verify sdist standalone suite
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys, tarfile, tempfile
+          from pathlib import Path
+          sdist = Path("artifacts/unified_context_core-1.1.0.tar.gz")
+          with tempfile.TemporaryDirectory() as temporary:
+              with tarfile.open(sdist, "r:gz") as archive:
+                  archive.extractall(temporary)
+              root = Path(temporary) / "unified_context_core-1.1.0"
+              env = os.environ.copy()
+              env["PYTHONPATH"] = str(root / "src")
+              env["PYTHONDONTWRITEBYTECODE"] = "1"
+              completed = subprocess.run(
+                  [sys.executable, "-m", "pytest", "-q"],
+                  cwd=root,
+                  env=env,
+              )
+              raise SystemExit(completed.returncode)
+          PY

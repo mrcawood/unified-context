@@ -4,7 +4,7 @@
 
 | Component | Version |
 |---|---|
-| `unified-context-core` | `1.0.0` |
+| `unified-context-core` | `1.1.0` |
 | `unified-context-mcp` (Dell adapter) | `0.3.0` |
 | MCP contract | `1.0.0` |
 | Config/policy schema | `1.0.0` |
@@ -15,7 +15,7 @@
 | Identity map | `1.0.0` |
 
 The adapter's published runtime dependency is the exact pin
-`unified-context-core==1.0.0`. The uv workspace source mapping is
+`unified-context-core==1.1.0`. The uv workspace source mapping is
 development metadata only; it is not a substitute for the published pin.
 `packages/unified-context-mcp/uv.lock` is retired, and the root `uv.lock`
 is the only workspace lock.
@@ -33,10 +33,13 @@ is the only workspace lock.
 
 ## Initial-release compatibility
 
-Core N/N-1 compatibility is `N/A — INITIAL RELEASE` for core 1.0.0. The
-initial compatibility suite instead covers legacy adapter `0.2.2` against
-core `1.0.0` / adapter `0.3.0`, plus the explicit remote contract
-negotiation matrix. N/N-1 becomes mandatory from the next minor/major.
+Core N/N-1 compatibility is the rollback-only previous generation `1.0.0`
+for core 1.1.0. Adapter compatibility for legacy adapter `0.2.2` against
+core `1.1.0` / adapter `0.3.0` is `NOT_RUN` until an adapter compatibility
+test is installed; the report records `core_contract.status=PASS` and
+`adapter_compatibility.status=NOT_RUN`. The explicit remote contract
+negotiation matrix is covered by core tests. N/N-1 is mandatory from this
+minor onwards.
 
 Within a major contract version:
 
@@ -53,7 +56,8 @@ Within a major contract version:
 
 `release-manifest.json` maps the contract/config/document/turn/storage/
 snapshot versions to the exact wheel and sdist hashes. `provenance.json`
-binds those artifacts to the verified staging export. A checksum provides
-integrity only; release trust additionally requires an operator-configured
-signer/trust anchor before any publication. No production signing identity
-or artifact-store endpoint is embedded in these artifacts.
+binds those artifacts to the clean committed source tree (source commit,
+tree, and source diff hash). A checksum provides integrity only; release
+trust additionally requires an operator-configured signer/trust anchor
+before any publication. No production signing identity or artifact-store
+endpoint is embedded in these artifacts.

@@ -38,4 +38,5 @@ version = {attr = "unified_context_core._version.__version__"}
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
