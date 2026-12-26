@@ -383,13 +383,12 @@ environment or `PGPASSFILE`, never argv.
 Homelab deployment (REDACTED): `unified_context` runs in the standalone
 `unified-context-postgres` stack on REDACTED, container
 `unified_context_postgres`, loopback `127.0.0.1:5433`, dedicated volume
-`unified_context_postgres_data`, compose directory
-`REDACTED/compose/unified-context-postgres`, dump staging
-`REDACTED/appdata/unified-context/backups/unified-context-latest.dump`, and restic
-tag `uc-postgres-REDACTED` (recorded in `examples/homelab/ops/ops-config.json`
-and passed by the wrapper). REDACTED stages that dump and compose directory
-without sharing legacy `rag_postgres`. The portable core default tag is
-`unified-context`.
+`unified_context_postgres_data`, compose directory `$UC_COMPOSE_DIR`, dump
+staging `$UC_DUMP_OUTPUT`, and restic tag `uc-postgres-REDACTED` (recorded in
+`examples/homelab/ops/ops-config.json` and passed by the wrapper). REDACTED
+stages that dump and compose directory without sharing legacy `rag_postgres`.
+Concrete homelab paths live in `homelab/docs/backup-recovery.md`; the portable
+core default tag is `unified-context`.
 
 ```bash
 unified-context-core ops dump \

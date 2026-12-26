@@ -100,6 +100,15 @@ DEFAULT_POSTGRES_DSN_ENV = "UNIFIED_CONTEXT_POSTGRES_DSN"
 _GENERATION_LOCATOR_PREFIX = "postgres:generation/"
 
 
+def _is_undefined_table_error(exc: Exception) -> bool:
+    if getattr(exc, "sqlstate", None) == "42P01":
+        return True
+    diag = getattr(exc, "diag", None)
+    if getattr(diag, "sqlstate", None) == "42P01":
+        return True
+    return exc.__class__.__name__ == "UndefinedTable"
+
+
 def _json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -159,12 +168,14 @@ class DBAPIClient:
         self._connection = psycopg.connect(dsn)
         self._connection.autocommit = False
         self._snapshot_started = False
+        self._transaction_active = False
         self._lock = threading.RLock()
 
     def _reset_after_failure(self) -> None:
         """Roll back an aborted transaction and clear snapshot state."""
 
         self._snapshot_started = False
+        self._transaction_active = False
         rollback = getattr(self._connection, "rollback", None)
         if callable(rollback):
             try:
@@ -177,6 +188,11 @@ class DBAPIClient:
             if self._snapshot_started:
                 return
             try:
+                if self._transaction_active:
+                    # Queries before the snapshot opened an implicit psycopg
+                    # transaction; end it before setting the snapshot mode.
+                    self._connection.rollback()
+                    self._transaction_active = False
                 with self._connection.cursor() as cursor:
                     cursor.execute(
                         "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
@@ -185,6 +201,7 @@ class DBAPIClient:
                 self._reset_after_failure()
                 raise
             self._snapshot_started = True
+            self._transaction_active = True
 
     def end_read_snapshot(self) -> None:
         """End any pinned read snapshot so a shared connection sees new commits."""
@@ -193,6 +210,7 @@ class DBAPIClient:
             if not self._snapshot_started:
                 return
             self._snapshot_started = False
+            self._transaction_active = False
             rollback = getattr(self._connection, "rollback", None)
             if callable(rollback):
                 try:
@@ -208,6 +226,7 @@ class DBAPIClient:
             except Exception:
                 self._reset_after_failure()
                 raise
+            self._transaction_active = True
 
     def fetchall(
         self, sql: str, params: Sequence[Any] = ()
@@ -217,12 +236,14 @@ class DBAPIClient:
                 with self._connection.cursor() as cursor:
                     cursor.execute(sql, tuple(params))
                     columns = [column.name for column in cursor.description or ()]
-                    return [
+                    rows = [
                         dict(zip(columns, row)) for row in cursor.fetchall()
                     ]
             except Exception:
                 self._reset_after_failure()
                 raise
+            self._transaction_active = True
+            return rows
 
     def fetchone(
         self, sql: str, params: Sequence[Any] = ()
@@ -232,7 +253,12 @@ class DBAPIClient:
 
     def begin(self) -> None:
         with self._lock:
-            self._connection.autocommit = False
+            if self._snapshot_started or self._transaction_active:
+                self._connection.rollback()
+                self._snapshot_started = False
+                self._transaction_active = False
+            if self._connection.autocommit:
+                self._connection.autocommit = False
 
     def commit(self) -> None:
         with self._lock:
@@ -240,6 +266,7 @@ class DBAPIClient:
                 self._connection.commit()
             finally:
                 self._snapshot_started = False
+                self._transaction_active = False
 
     def rollback(self) -> None:
         with self._lock:
@@ -247,6 +274,7 @@ class DBAPIClient:
                 self._connection.rollback()
             finally:
                 self._snapshot_started = False
+                self._transaction_active = False
 
     def close(self) -> None:
         with self._lock:
@@ -1607,7 +1635,17 @@ class PostgresIndexReader:
         if self._explicit_generation is not None:
             return self._explicit_generation
         self._end_read_snapshot()
-        row = self._fetchone(SQL_SELECT_ACTIVATION, ())
+        try:
+            row = self._fetchone(SQL_SELECT_ACTIVATION, ())
+        except Exception as exc:
+            if _is_undefined_table_error(exc):
+                raise CoreError(
+                    ErrorCode.INDEX_UNAVAILABLE,
+                    "no active postgres generation",
+                    field_name="index",
+                    reason="INDEX_UNAVAILABLE",
+                ) from exc
+            raise
         if row is None or not row.get("active_build_id"):
             self._resolved_generation = None
             self._metadata = None
@@ -1657,7 +1695,17 @@ class PostgresIndexReader:
     def _generation_id(self) -> str:
         if self._resolved_generation is not None:
             return self._resolved_generation
-        row = self._fetchone(SQL_SELECT_ACTIVATION, ())
+        try:
+            row = self._fetchone(SQL_SELECT_ACTIVATION, ())
+        except Exception as exc:
+            if _is_undefined_table_error(exc):
+                raise CoreError(
+                    ErrorCode.INDEX_UNAVAILABLE,
+                    "no active postgres generation",
+                    field_name="index",
+                    reason="INDEX_UNAVAILABLE",
+                ) from exc
+            raise
         if row is None or not row.get("active_build_id"):
             raise CoreError(
                 ErrorCode.INDEX_UNAVAILABLE,
@@ -1670,7 +1718,17 @@ class PostgresIndexReader:
         return generation_id
 
     def _generation_row(self) -> Mapping[str, Any]:
-        rows = self._fetchall(SQL_SELECT_GENERATION, (self._generation_id(),))
+        try:
+            rows = self._fetchall(SQL_SELECT_GENERATION, (self._generation_id(),))
+        except Exception as exc:
+            if _is_undefined_table_error(exc):
+                raise CoreError(
+                    ErrorCode.INDEX_UNAVAILABLE,
+                    "postgres generation is not available",
+                    field_name="index",
+                    reason="INDEX_UNAVAILABLE",
+                ) from exc
+            raise
         if not rows:
             raise CoreError(
                 ErrorCode.INDEX_UNAVAILABLE,
