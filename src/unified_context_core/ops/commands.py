@@ -192,6 +192,201 @@ def add_ops_parser(subparsers) -> None:
     retire.add_argument("--output")
     retire.add_argument("--json", action="store_true")
 
+    raw = ops_sub.add_parser(
+        "raw-chatgpt", help="reduced raw ChatGPT export preflight/plan/review/ingest"
+    )
+    raw_sub = raw.add_subparsers(dest="raw_command", required=True)
+    raw_preflight = raw_sub.add_parser(
+        "preflight", help="classify a raw export root without opening excluded paths"
+    )
+    raw_preflight.add_argument("--root", required=True)
+    raw_preflight.add_argument("--policy", required=True)
+    raw_preflight.add_argument("--json", action="store_true")
+
+    raw_plan = raw_sub.add_parser(
+        "plan", help="content-safe dry-run reduction plan for a raw export root"
+    )
+    raw_plan.add_argument("--root", required=True)
+    raw_plan.add_argument("--policy", required=True)
+    raw_plan.add_argument(
+        "--max-reason-samples", type=int, default=16
+    )
+    raw_plan.add_argument(
+        "--synthetic-only",
+        action="store_true",
+        help="label the dry-run input as synthetic fixtures",
+    )
+    raw_plan.add_argument("--live-dry-run", help="provenance label for an approved-sample plan")
+    raw_plan.add_argument("--json", action="store_true")
+
+    raw_review = raw_sub.add_parser(
+        "review-record", help="create a signed PII review artifact for a plan"
+    )
+    raw_review.add_argument("--report", required=True)
+    raw_review.add_argument("--output", required=True)
+    raw_review.add_argument("--operator", required=True)
+    raw_review.add_argument(
+        "--approval",
+        choices=("PENDING_OPERATOR_REVIEW", "APPROVED"),
+        required=True,
+    )
+    raw_review.add_argument("--key-file", required=True)
+    raw_review.add_argument("--ttl-seconds", type=int, default=86400)
+    raw_review.add_argument("--note", default="")
+    raw_review.add_argument(
+        "--input-provenance",
+        choices=("synthetic", "live"),
+        default=None,
+        help="override report provenance as synthetic or live input",
+    )
+    raw_review.add_argument("--live-dry-run", default=None)
+    raw_review.add_argument("--json", action="store_true")
+
+    raw_ingest = raw_sub.add_parser(
+        "ingest", help="dry-run or signed-review-gated reduced archive ingest"
+    )
+    raw_ingest.add_argument("--root", required=True)
+    raw_ingest.add_argument("--policy", required=True)
+    raw_ingest.add_argument("--output", required=True)
+    raw_ingest.add_argument("--pii-review")
+    raw_ingest.add_argument("--key-file")
+    raw_ingest.add_argument("--apply", action="store_true")
+    raw_ingest.add_argument("--max-reason-samples", type=int, default=16)
+    raw_ingest.add_argument("--synthetic-only", action="store_true")
+    raw_ingest.add_argument("--live-dry-run")
+    raw_ingest.add_argument("--json", action="store_true")
+
+    raw_verify = raw_sub.add_parser(
+        "verify-citations", help="verify D7 archive citations on a reduced archive"
+    )
+    raw_verify.add_argument("--archive", required=True)
+    raw_verify.add_argument("--json", action="store_true")
+
+    archive = ops_sub.add_parser(
+        "archive", help="canonical archive projection preflight/build/rollback/canary"
+    )
+    archive_sub = archive.add_subparsers(dest="archive_command", required=True)
+    for name, help_text in (
+        ("preflight", "read-only archive projection preflight/dry-run"),
+        ("build", "build a deterministic reduced archive projection generation"),
+        ("rollback", "roll back the active archive projection generation"),
+        ("drop", "drop a non-active archive projection generation"),
+        ("canary", "run the isolated tombstone canary"),
+    ):
+        sub = archive_sub.add_parser(name, help=help_text)
+        if name in {"preflight", "build", "canary"}:
+            sub.add_argument("--config", required=True)
+            sub.add_argument("--archive-root", required=True)
+            sub.add_argument("--reduction-policy", required=True)
+            sub.add_argument("--d7-record", required=True)
+            sub.add_argument("--source-id", default="archive-main")
+            sub.add_argument("--synthetic-only", action="store_true")
+        if name == "preflight":
+            sub.add_argument("--expected-conversations", type=int)
+            sub.add_argument("--expected-turns", type=int)
+        if name == "build":
+            sub.add_argument("--work-dir", required=True)
+            sub.add_argument("--build-id", required=True)
+            sub.add_argument("--authorize-reduction", action="store_true")
+            sub.add_argument("--activate", action="store_true")
+            sub.add_argument("--built-at")
+            sub.add_argument("--expected-conversations", type=int)
+            sub.add_argument("--expected-turns", type=int)
+        if name == "canary":
+            sub.add_argument("--work-dir", required=True)
+            sub.add_argument("--authorize-reduction", action="store_true")
+            sub.add_argument("--canary-session-id")
+            sub.add_argument("--built-at")
+        if name in {"rollback", "drop"}:
+            sub.add_argument("--config", required=True)
+            sub.add_argument("--work-dir", required=True)
+            sub.add_argument("--build-id", required=True)
+            sub.add_argument("--synthetic-only", action="store_true")
+        if name == "drop":
+            sub.add_argument("--confirm-drop", action="store_true")
+        sub.add_argument("--key-file", required=True)
+        sub.add_argument("--json", action="store_true")
+
+    enable = ops_sub.add_parser(
+        "session-enablement",
+        help="session enablement gates, approval, config apply, and rollback",
+    )
+    enable_sub = enable.add_subparsers(
+        dest="session_enablement_command", required=True
+    )
+    gates = enable_sub.add_parser(
+        "gates", help="evaluate session enablement gates from evidence reports"
+    )
+    gates.add_argument("--config", required=True)
+    gates.add_argument("--d7-record", required=True)
+    gates.add_argument("--preflight-report", required=True)
+    gates.add_argument("--projection-report", required=True)
+    gates.add_argument("--rollback-report", required=True)
+    gates.add_argument("--canary-report", required=True)
+    gates.add_argument("--erasure-probe")
+    gates.add_argument("--waiver")
+    gates.add_argument("--key-file", required=True)
+    gates.add_argument("--json", action="store_true")
+    approve = enable_sub.add_parser(
+        "approve", help="record an operator approval for READY gates"
+    )
+    approve.add_argument("--gate-report", required=True)
+    approve.add_argument("--output", required=True)
+    approve.add_argument("--operator", required=True)
+    approve.add_argument("--wp-e-parity-verified", action="store_true")
+    approve.add_argument("--note", default="")
+    approve.add_argument("--timestamp")
+    approve.add_argument("--key-file", required=True)
+    approve.add_argument("--json", action="store_true")
+    apply_cmd = enable_sub.add_parser(
+        "apply", help="write a validated config with sessions enabled"
+    )
+    apply_cmd.add_argument("--config", required=True)
+    apply_cmd.add_argument("--settings", required=True)
+    apply_cmd.add_argument("--gate-report", required=True)
+    apply_cmd.add_argument("--approval", required=True)
+    apply_cmd.add_argument("--output", required=True)
+    apply_cmd.add_argument("--key-file", required=True)
+    apply_cmd.add_argument("--json", action="store_true")
+    rollback_cmd = enable_sub.add_parser(
+        "rollback", help="write a validated config with sessions disabled"
+    )
+    rollback_cmd.add_argument("--config", required=True)
+    rollback_cmd.add_argument("--output", required=True)
+    rollback_cmd.add_argument("--previous-config")
+    rollback_cmd.add_argument("--json", action="store_true")
+    _ = (gates, approve, apply_cmd, rollback_cmd)
+
+    adapter_probe = ops_sub.add_parser(
+        "backup-adapter", help="probe the configured managed backup erasure adapter"
+    )
+    adapter_sub = adapter_probe.add_subparsers(
+        dest="backup_adapter_command", required=True
+    )
+    probe_cmd = adapter_sub.add_parser("probe", help="probe adapter readiness")
+    probe_cmd.add_argument("--config", required=True)
+    probe_cmd.add_argument("--key-file", required=True)
+    probe_cmd.add_argument("--json", action="store_true")
+
+    waiver = ops_sub.add_parser(
+        "erasure-waiver", help="record an explicit backup-erasure operator waiver"
+    )
+    waiver_sub = waiver.add_subparsers(dest="erasure_waiver_command", required=True)
+    waiver_record = waiver_sub.add_parser(
+        "record", help="persist an explicit WAIVE_BACKUP_ERASURE decision"
+    )
+    waiver_record.add_argument("--output", required=True)
+    waiver_record.add_argument("--operator", required=True)
+    waiver_record.add_argument(
+        "--decision", required=True, choices=("WAIVE_BACKUP_ERASURE",)
+    )
+    waiver_record.add_argument("--scope", default="managed-backups")
+    waiver_record.add_argument("--note", default="")
+    waiver_record.add_argument("--recorded-at")
+    waiver_record.add_argument("--acknowledge-unsupported", action="store_true")
+    waiver_record.add_argument("--key-file", required=True)
+    waiver_record.add_argument("--json", action="store_true")
+
 
 def _emit(payload: object) -> None:
     sys.stdout.write(json.dumps(payload, sort_keys=True, default=str) + "\n")
@@ -440,6 +635,245 @@ def _dispatch(args: argparse.Namespace) -> int:
             )
         _emit(report)
         return 0 if report.get("status") == "READY" else 1
+    if command == "raw-chatgpt":
+        return _dispatch_raw_chatgpt(args)
+    return _dispatch_archive_ops(args)
+
+
+def _dispatch_raw_chatgpt(args: argparse.Namespace) -> int:
+    from .raw_chatgpt import (
+        ingest_raw_chatgpt_export,
+        plan_raw_chatgpt_ingest,
+        preflight_raw_chatgpt_export,
+        record_raw_chatgpt_pii_review,
+        verify_archive_citations,
+    )
+
+    subcommand = args.raw_command
+    if subcommand == "preflight":
+        result = preflight_raw_chatgpt_export(args.root, policy_path=args.policy)
+        _emit(result)
+        return 0 if result.get("status") == "OK" else 1
+    if subcommand == "plan":
+        result = plan_raw_chatgpt_ingest(
+            args.root,
+            args.policy,
+            max_reason_samples=args.max_reason_samples,
+            synthetic_only=bool(args.synthetic_only),
+            live_dry_run=args.live_dry_run,
+        )
+        _emit(result)
+        return 0
+    if subcommand == "review-record":
+        report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+        if not isinstance(report, Mapping):
+            raise ValueError("report file must be a JSON object")
+        result = record_raw_chatgpt_pii_review(
+            report,
+            args.output,
+            operator=args.operator,
+            approval=args.approval,
+            key_file=args.key_file,
+            ttl_seconds=args.ttl_seconds,
+            note=args.note,
+            synthetic_only=(
+                None
+                if args.input_provenance is None
+                else args.input_provenance == "synthetic"
+            ),
+            live_dry_run=args.live_dry_run,
+        )
+        _emit(result)
+        return 0
+    if subcommand == "ingest":
+        result = ingest_raw_chatgpt_export(
+            args.root,
+            args.policy,
+            args.output,
+            apply=bool(args.apply),
+            pii_review_path=args.pii_review,
+            key_file=args.key_file,
+            max_reason_samples=args.max_reason_samples,
+            synthetic_only=bool(args.synthetic_only),
+            live_dry_run=args.live_dry_run,
+        )
+        _emit(result)
+        return 0 if result.get("status") in {"DRY_RUN", "WRITTEN"} else 1
+    if subcommand == "verify-citations":
+        result = verify_archive_citations(args.archive)
+        _emit(result)
+        return 0 if result.get("status") == "PASS" else 1
+
+
+def _dispatch_archive_ops(args: argparse.Namespace) -> int:
+    command = args.ops_command
+    if command == "archive":
+        from .archive_projection import (
+            build_archive_projection,
+            drop_archive_generation,
+            preflight_archive_projection,
+            rollback_archive_generation,
+            run_tombstone_canary,
+        )
+
+        action = args.archive_command
+        if action == "preflight":
+            report = preflight_archive_projection(
+                args.config,
+                archive_root=args.archive_root,
+                reduction_policy_path=args.reduction_policy,
+                d7_record_path=args.d7_record,
+                source_id=args.source_id,
+                expected_conversations=args.expected_conversations,
+                expected_turns=args.expected_turns,
+                synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0 if report.get("status") == "PASS" else 1
+        if action == "build":
+            report = build_archive_projection(
+                args.config,
+                archive_root=args.archive_root,
+                reduction_policy_path=args.reduction_policy,
+                d7_record_path=args.d7_record,
+                work_dir=args.work_dir,
+                build_id=args.build_id,
+                authorize_reduction=bool(args.authorize_reduction),
+                activate=bool(args.activate),
+                built_at=args.built_at,
+                source_id=args.source_id,
+                expected_conversations=args.expected_conversations,
+                expected_turns=args.expected_turns,
+                synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0 if report.get("status") in {"BUILT", "ACTIVATED"} else 1
+        if action == "canary":
+            report = run_tombstone_canary(
+                args.config,
+                archive_root=args.archive_root,
+                reduction_policy_path=args.reduction_policy,
+                d7_record_path=args.d7_record,
+                work_dir=args.work_dir,
+                authorize_reduction=bool(args.authorize_reduction),
+                canary_session_id=args.canary_session_id,
+                built_at=args.built_at,
+                source_id=args.source_id,
+                synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0 if report.get("status") == "PASS" else 1
+        if action == "rollback":
+            report = rollback_archive_generation(
+                args.config,
+                work_dir=args.work_dir,
+                build_id=args.build_id,
+                synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0 if report.get("status") == "ROLLED_BACK" else 1
+        if action == "drop":
+            report = drop_archive_generation(
+                args.config,
+                work_dir=args.work_dir,
+                build_id=args.build_id,
+                confirm_drop=bool(args.confirm_drop),
+                synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0 if report.get("status") == "DROPPED" else 1
+        return 2
+    if command == "session-enablement":
+        from .session_enablement import (
+            apply_session_enablement,
+            evaluate_session_enablement_gates,
+            record_session_enablement_approval,
+            rollback_session_enablement,
+        )
+
+        action = args.session_enablement_command
+        if action == "gates":
+            report = evaluate_session_enablement_gates(
+                args.config,
+                d7_record_path=args.d7_record,
+                preflight_report_path=args.preflight_report,
+                projection_report_path=args.projection_report,
+                rollback_report_path=args.rollback_report,
+                canary_report_path=args.canary_report,
+                erasure_probe_path=args.erasure_probe,
+                waiver_path=args.waiver,
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0 if report.get("ready_for_operator_approval") else 1
+        if action == "approve":
+            report = record_session_enablement_approval(
+                args.gate_report,
+                args.output,
+                operator=args.operator,
+                wp_e_parity_verified=bool(args.wp_e_parity_verified),
+                note=args.note,
+                timestamp=args.timestamp,
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0
+        if action == "apply":
+            report = apply_session_enablement(
+                args.config,
+                settings=args.settings,
+                gate_report_path=args.gate_report,
+                approval_path=args.approval,
+                output_path=args.output,
+                key_file=args.key_file,
+            )
+            _emit(report)
+            return 0
+        if action == "rollback":
+            report = rollback_session_enablement(
+                args.config,
+                output_path=args.output,
+                previous_config_path=args.previous_config,
+            )
+            _emit(report)
+            return 0
+        return 2
+    if command == "backup-adapter":
+        from ..config import load_config
+        from ..sessions.backup import probe_backup_adapter
+
+        if args.backup_adapter_command != "probe":
+            return 2
+        config = load_config(args.config).config
+        report = probe_backup_adapter(
+            config.sessions.backup_adapter,
+            config.sessions.backup_adapter_options,
+            key_file=args.key_file,
+        )
+        _emit(report)
+        return 0 if report.get("status") == "READY" else 1
+    if command == "erasure-waiver":
+        from ..sessions.backup import record_backup_erasure_waiver
+
+        if args.erasure_waiver_command != "record":
+            return 2
+        report = record_backup_erasure_waiver(
+            args.output,
+            operator=args.operator,
+            decision=args.decision,
+            note=args.note,
+            scope=args.scope,
+            recorded_at=args.recorded_at,
+            acknowledge_unsupported=bool(args.acknowledge_unsupported),
+            key_file=args.key_file,
+        )
+        _emit(report)
+        return 0
     return 2
 
 

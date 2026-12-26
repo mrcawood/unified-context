@@ -189,5 +189,16 @@ replace, those test results.
   identifiers, maps attachment refs to turn artifacts, and declares
   `network_access=false`/`mutates_sources=false`. Tombstone-store load
   failures abort collection fail-closed.
+- WP-F raw ChatGPT reduce tooling reads only root-level conversation JSON
+  files; raw zips and `User Online Activity`, `Financial`, and `User Profile`
+  are excluded without being opened, zip/archive magic bytes fail closed, and
+  symlinks/non-regular entries fail containment. Dry-run plans and review
+  records are content-safe. Any write requires a signed `APPROVED`
+  non-synthetic PII review artifact bound to the policy fingerprint and plan
+  digest, verified with an operator-owned mode `0600`/`0400` key; pending,
+  unsigned, tampered, expired, wrong-policy, synthetic-only, or exclusion-
+  altered artifacts are rejected. Apply emits only reduction-eligible records
+  to a private atomic reduced archive and verifies D7 citations resolve; raw
+  zips are never indexed. Live raw ingest remains operator-blocked.
 - No Postgres backend, canonical archive implementation, production
   signer, or live endpoint is part of this campaign.

@@ -34,6 +34,8 @@ unified_context_core = [
     "conformance/fixtures/roots/*/.gitkeep",
     "conformance/fixtures/archive/*.json",
     "conformance/fixtures/archive/canonical/*.jsonl",
+    "conformance/fixtures/raw_chatgpt/*.json",
+    "conformance/fixtures/raw_chatgpt/*/*.json",
 ]
 
 [tool.setuptools.dynamic]

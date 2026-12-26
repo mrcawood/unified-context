@@ -291,9 +291,15 @@ class JsonRuleReductionPolicy:
     default_content_class: str = "unspecified"
     default_risk_class: str = "unspecified"
     default_reasons: tuple[str, ...] = ()
+    # Full policy document as loaded (thresholds, risk_patterns, tier/indexing
+    # tables, metadata).  The rule engine only evaluates ``rules``/defaults,
+    # but the fingerprint commits to every policy field so edits to any
+    # configured section change the descriptor fingerprint.
+    policy_document: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rules", tuple(self.rules))
+        object.__setattr__(self, "policy_document", dict(self.policy_document))
         _token(self.default_artifact_class, "reduction.artifact_class")
         _token(self.default_content_class, "reduction.content_class")
         _token(self.default_risk_class, "reduction.risk_class")
@@ -331,6 +337,7 @@ class JsonRuleReductionPolicy:
             "default_content_class": self.default_content_class,
             "default_risk_class": self.default_risk_class,
             "default_reasons": list(self.default_reasons),
+            "policy_document": self.policy_document,
         }
         digest = hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()

@@ -16,7 +16,12 @@ import uuid
 
 from ..identity import MAX_SESSION_ID_CHARS, validate_native_id, validate_silo
 from ..errors import CoreError
-from .backup import BackupStore, erase_backup_sessions
+from .backup import (
+    UNVERIFIED,
+    BackupStore,
+    erase_backup_sessions,
+    resolve_backup_store,
+)
 from .models import filter_session_turns
 from .reconciliation import TombstoneReconciler
 from .snapshot import (
@@ -146,7 +151,14 @@ class SessionAdmin:
         self.tombstones = tombstones or TombstoneStore(
             getattr(self.sessions, "tombstones_path", None)
         )
-        self.backup_store = backup_store
+        self.backup_store = (
+            backup_store
+            if backup_store is not None
+            else resolve_backup_store(
+                getattr(self.sessions, "backup_adapter", None),
+                getattr(self.sessions, "backup_adapter_options", None) or {},
+            )
+        )
         self.legacy_codec = legacy_codec
         self.leak_scanner = leak_scanner
 
@@ -482,10 +494,24 @@ class SessionAdmin:
         backup_report = erase_backup_sessions(
             self.backup_store, ((silo, session_id),)
         )
+        backup_failures: list[str] = []
+        if backup_report.deletion.verified is not True:
+            backup_failures.append(
+                "backup:deletion:"
+                f"{backup_report.deletion.status}:"
+                f"{backup_report.deletion.detail or UNVERIFIED}"
+            )
+        if backup_report.verification.verified is not True:
+            backup_failures.append(
+                "backup:verification:"
+                f"{backup_report.verification.status}:"
+                f"{backup_report.verification.detail or UNVERIFIED}"
+            )
         failures = [
             *cache_report.get("failures", []),
             *snapshot_report.get("failures", []),
             *generation_report.get("failures", []),
+            *backup_failures,
         ]
         return {
             "operation": "delete",

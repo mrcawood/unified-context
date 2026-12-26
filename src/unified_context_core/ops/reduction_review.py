@@ -71,6 +71,7 @@ def load_reduction_rule_pack(path: str | Path) -> JsonRuleReductionPolicy:
         default_content_class=str(raw.get("default_content_class", "unspecified")),
         default_risk_class=str(raw.get("default_risk_class", "unspecified")),
         default_reasons=tuple(raw.get("default_reasons", ())),
+        policy_document=raw,
     )
 
 
