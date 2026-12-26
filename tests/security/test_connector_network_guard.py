@@ -41,16 +41,16 @@ def test_guard_rejects_false_declared_network_attempt_even_when_caught() -> None
 
 
 def test_subprocess_network_commands_are_rejected() -> None:
-    for command in (
+    commands = (
         ["curl", "http://example.invalid/"],
         ["ssh", "host", "true"],
         "wget http://example.invalid/",
         ["git", "fetch", "origin"],
         ["bash", "-c", "curl http://example.invalid/"],
         ["python3", "-c", "import socket"],
-    ):
-        with base.network_guard(False):
+    )
+    with base.network_guard(False) as guard:
+        for command in commands:
             with pytest.raises((base.NetworkAccessViolation, CoreError)):
                 subprocess.run(command, check=False, timeout=1)
-    with base.network_guard(False) as guard:
-        assert guard.attempts == 0
+        assert guard.attempts == len(commands)

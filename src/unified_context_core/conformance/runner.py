@@ -4436,7 +4436,8 @@ def _wp07_requirement_map(
         "AC-18",
         owner="WP-08",
         tests=[
-            "tests/security/test_release_trust.py::test_release_requires_trust_anchor_before_publication"
+            "tests/security/test_release_trust.py::test_release_requires_trust_anchor_before_publication",
+            "tests/security/test_release_trust.py::test_verify_release_rejects_tampered_manifest",
         ],
         keys=("source_scan",),
     )
