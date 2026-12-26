@@ -328,6 +328,28 @@ def test_dbapi_client_rolls_back_failed_statement_and_resets_snapshot(
     assert connection.closed is True
 
 
+def test_dbapi_client_ends_implicit_transaction_before_read_snapshot(
+    monkeypatch,
+) -> None:
+    connection = _FakePsycopgConnection()
+    monkeypatch.setitem(
+        sys.modules,
+        "psycopg",
+        SimpleNamespace(connect=lambda dsn: connection),
+    )
+    client = DBAPIClient("postgresql://example.invalid/unified_context")
+    assert client.fetchall("/* uc:pre_snapshot */ SELECT 1") == []
+    assert client._transaction_active is True
+    client.begin_read_snapshot()
+    assert connection.rollback_calls == 1
+    assert connection.begin_count == 1
+    assert client._snapshot_started is True
+    client.begin()
+    assert connection.rollback_calls == 2
+    assert client._snapshot_started is False
+    client.close()
+
+
 def test_reader_recovers_shared_client_after_failed_statement(tmp_path: Path) -> None:
     class _FailOnceClient(MemoryPostgresClient):
         def __init__(self) -> None:
@@ -381,3 +403,30 @@ def test_retrieval_exports_optional_adapters() -> None:
         "validate_vector_index_contract",
     ):
         assert hasattr(retrieval, name), name
+
+
+def test_reader_missing_schema_maps_to_index_unavailable(tmp_path: Path) -> None:
+    class UndefinedTable(Exception):
+        sqlstate = "42P01"
+
+    class MissingSchemaClient:
+        def fetchone(self, sql, params=()):
+            raise UndefinedTable("relation public.uc_activation does not exist")
+
+        def fetchall(self, sql, params=()):
+            raise UndefinedTable("relation public.uc_generation does not exist")
+
+        def rollback(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    reader = PostgresIndexReader(None, config=_config(tmp_path), client=MissingSchemaClient())
+    with pytest.raises(CoreError) as excinfo:
+        reader.metadata()
+    assert excinfo.value.code == ErrorCode.INDEX_UNAVAILABLE
+    with pytest.raises(CoreError) as excinfo:
+        reader.refresh_active_generation()
+    assert excinfo.value.code == ErrorCode.INDEX_UNAVAILABLE
+    reader.close()
