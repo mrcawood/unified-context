@@ -878,7 +878,7 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
                 kept_dirnames.append(name)
             dirnames[:] = kept_dirnames
             for filename in sorted(filenames):
-                if filename.endswith((".pyc", ".pyo")):
+                if filename in {".git"} or filename.endswith((".pyc", ".pyo")):
                     continue
                 path = Path(dirpath) / filename
                 relative = path.relative_to(root).as_posix()

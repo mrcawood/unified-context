@@ -12,11 +12,11 @@ On the release commit, with the test environment active:
 
 ```bash
 git status --porcelain
-PYTHONDONTWRITEBYTECODE=1 python -m pytest -q --junitxml=/tmp/uc-junit.xml
-python -m build --wheel --sdist --outdir /tmp/uc-dist
+PYTHONDONTWRITEBYTECODE=1 python -m pytest -q --junitxml="$TMPDIR/uc-junit.xml"
+python -m build --wheel --sdist --outdir "$TMPDIR/uc-dist"
 python scripts/build_release_metadata.py \
-  --dist /tmp/uc-dist --output artifacts \
-  --test-report /tmp/uc-junit.xml
+  --dist "$TMPDIR/uc-dist" --output artifacts \
+  --test-report "$TMPDIR/uc-junit.xml"
 python scripts/verify_release.py --artifacts artifacts
 ```
 
@@ -76,7 +76,7 @@ any production claim. The rehearsal tooling and runbooks live under
 `migration-runbook.md` and `rollback-runbook.md`.
 
 ```bash
-export EVIDENCE=/path/to/planning/evidence
+export EVIDENCE="$PWD/evidence/wp11"
 export UV_PROJECT_ENVIRONMENT="$EVIDENCE/wp11/uv-env"
 cd packages/unified-context-core
 uv run --offline --extra test pytest -q \

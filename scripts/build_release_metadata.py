@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     if not copied:
         sys.stderr.write("no core artifacts found in dist directory\n")
         return 1
-    rollback_prefix = f"unified_context_core-{args.rollback_version}-"
+    rollback_prefix = f"unified_context_core-{args.rollback_version}"
     for path in sorted(output.glob(rollback_prefix + "*")):
         if path.is_file() and path.name not in artifacts:
             artifacts[path.name] = _artifact_entry(path)
