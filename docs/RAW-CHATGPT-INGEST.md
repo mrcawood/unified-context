@@ -30,12 +30,17 @@ entries fail closed.
    ChatGPT rule pack as a content-safe dry run. Counts, tokens, fingerprints,
    and citation shape only; no titles, prompts, bodies, identifiers, or paths.
 3. **Review record** creates a signed PII review artifact tied to the policy
-   fingerprint, plan digest, exclusions, operator, approval status, and expiry.
+   fingerprint, plan digest, input commitment, counts, exclusions, operator,
+   approval status, and expiry.
 4. **Ingest** defaults to dry run. `--apply` requires a signed `APPROVED`
-   non-synthetic review artifact and a valid operator key, then enforces the
+   non-synthetic review artifact and a valid operator key, then recomputes the
+   plan from the current export and rejects any policy, input commitment,
+   count, exclusion, or plan-digest mismatch before writing. It enforces the
    reduction policy and writes a reduced `conversation-archive-v1` archive
    atomically (owner-only private modes). Only `index_eligible` records are
    written; raw zips and excluded categories never enter the archive.
+   There is no CLI clock override; expiry is always evaluated against the
+   real clock (the Python API keeps explicit `now` injection for tests only).
 5. **Citation verification** checks every D7 citation
    (`manifest.json#sha256=<manifest_sha256>;canonical/<shard>.jsonl#sha256=<shard_sha256>;record=<source_id>;turn=<turn_id>`)
    resolves to a manifest-listed shard, matching shard sha256, record ID, and
@@ -47,17 +52,30 @@ The artifact kind is `raw-chatgpt-pii-review`. Required controls:
 
 - `status`: `APPROVED` (pending records are rejected at ingest);
 - signed `signature: hmac-sha256:<hex>` over canonical JSON of all fields;
-- operator-owned key file mode `0600`/`0400`, at least 16 bytes, never in git;
+- operator-owned key file mode exactly `0600` or `0400` (owner-execute modes
+  such as `0700`/`0500` are rejected), at least 16 bytes, never in git;
 - `policy_id`, `policy_version`, and `policy_fingerprint` match the loaded
   `chatgpt-default-v1` pack;
-- `excluded_categories` equals the four excluded categories and
+- `excluded_categories` equals the four excluded categories,
+  `excluded_counts` matches the preflight exclusion counts, and
   `excluded_never_opened` is true;
 - `raw_zip_indexed` is false and `content_safe` is true;
 - `reviewed_at`/`expires_at` are bounded RFC3339 times; expired, future, or
   missing times fail closed;
 - `synthetic_only` must be false and `live_dry_run` must not be `NOT_RUN` for
   apply (a synthetic-only approval cannot authorize ingest);
-- `plan_sha256` binds the reviewed dry-run report.
+- `input_sha256` binds the canonical input commitment: sorted conversation
+  file paths with byte counts and sha256 digests plus ordered per-record
+  canonical content digests (including titles and text);
+- `counts` and `plan_sha256` bind the deterministic dry-run plan (policy
+  fingerprint, exclusion counts, input commitment, and reduction
+  counts/classes/reasons). Apply recomputes all of these from the current
+  export and fails closed on mismatch (`PII_REVIEW_INPUT_MISMATCH`,
+  `PII_REVIEW_COUNTS_MISMATCH`, `PII_REVIEW_EXCLUSIONS_MISMATCH`,
+  `PII_REVIEW_PLAN_MISMATCH`, `PII_REVIEW_POLICY_MISMATCH`);
+- archive magic detection probes 512 bytes so tar `ustar` headers at offset
+  257 fail as `RAW_ARCHIVE_REFUSED`; a `.zip` root path is rejected whether
+  it is a file or a directory.
 
 The committed `examples/homelab/raw_chatgpt/pii-review.example.json` is an
 unsigned template only. It is rejected by verification.
@@ -119,7 +137,8 @@ unified-context-core ops raw-chatgpt review-record \
 
 Use `--approval PENDING_OPERATOR_REVIEW` to record a signed pending decision.
 `--input-provenance` and `--live-dry-run` override report provenance only for
-explicit operator workflows.
+explicit operator workflows. Review and ingest commands always use the real
+clock; there is no CLI clock override.
 
 4. Ingest dry run (no review required, writes nothing):
 

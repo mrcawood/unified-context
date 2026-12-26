@@ -91,6 +91,8 @@ _ALLOWED_CONVERSATION_RE = re.compile(r"^conversations(?:-[0-9]+)?\.json$")
 _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _ARCHIVE_MAGIC_OTHER = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_ARCHIVE_MAGIC_PROBE_BYTES = 512
+_SAFE_SIGNING_KEY_MODES = frozenset({0o600, 0o400})
 _SIGNATURE_PREFIX = "hmac-sha256:"
 _TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _CITATION_SEPARATORS = frozenset({";", "=", "#"})
@@ -243,7 +245,7 @@ def _read_prefix(path: Path, *, max_bytes: int, field_name: str) -> bytes:
         if info.st_size > max_bytes:
             raise _err("RAW_EXPORT_TOO_LARGE", "raw export file exceeds its size limit", field_name=field_name)
         with os.fdopen(fd, "rb", closefd=False) as handle:
-            return handle.read(16)
+            return handle.read(_ARCHIVE_MAGIC_PROBE_BYTES)
     finally:
         os.close(fd)
 
@@ -307,6 +309,8 @@ def _validate_root(root: str | Path) -> Path:
         if kind == "archive":
             raise _err("RAW_ARCHIVE_REFUSED", "archive files are not an ingest root", field_name="root")
         raise _err("RAW_EXPORT_INVALID", "raw export root must be a directory", field_name="root")
+    if target.suffix.lower() == ".zip":
+        raise _err("RAW_ZIP_REFUSED", "raw zip archives are not an ingest root", field_name="root")
     try:
         resolved = target.resolve(strict=True)
     except OSError:
@@ -685,7 +689,7 @@ def _load_raw_records(
             field_name="root",
             reason="RAW_EXPORT_UNAVAILABLE",
         )
-        kind = _archive_magic(data[:64])
+        kind = _archive_magic(data[:_ARCHIVE_MAGIC_PROBE_BYTES])
         if kind == "zip":
             raise _err("RAW_ZIP_REFUSED", "raw zip bytes are not allowed in an ingest input", field_name="root")
         if kind == "archive":
@@ -727,6 +731,104 @@ def _load_raw_records(
         "records": len(records),
         "bytes": sum(int(item["bytes"]) for item in source_export_files),
     }
+
+
+def _record_content_digest(record: Mapping[str, object]) -> str:
+    return _sha256_bytes(_canonical_json_bytes(record))
+
+
+def _build_input_commitment(
+    records: Sequence[Mapping[str, object]],
+    source_export: Mapping[str, object],
+) -> dict[str, object]:
+    raw_files = source_export.get("files")
+    files: list[dict[str, object]] = []
+    if isinstance(raw_files, Sequence) and not isinstance(raw_files, (str, bytes)):
+        for item in raw_files:
+            if not isinstance(item, Mapping):
+                raise _err("RAW_PLAN_INVALID", "raw export file commitment is invalid", field_name="root")
+            files.append(
+                {
+                    "file": str(item.get("file")),
+                    "bytes": int(item.get("bytes", 0)),
+                    "sha256": str(item.get("sha256")),
+                }
+            )
+    files.sort(key=lambda entry: str(entry["file"]))
+    committed_records = [
+        {
+            "record_sha256": _record_content_digest(record),
+            "content_hash": str(record.get("content_hash")),
+            "turn_count": int(record.get("turn_count", 0)),
+        }
+        for record in records
+    ]
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "files": files,
+        "records": committed_records,
+        "record_count": len(committed_records),
+        "total_bytes": sum(int(entry["bytes"]) for entry in files),
+    }
+
+
+def _input_commitment_sha256(commitment: object) -> str:
+    if not isinstance(commitment, Mapping):
+        raise _err("RAW_PLAN_INVALID", "plan input commitment is invalid", field_name="report")
+    return _sha256_bytes(_canonical_json_bytes(dict(commitment)))
+
+
+def _counts_from_plan_report(report: Mapping[str, object]) -> dict[str, object]:
+    reduction = report.get("reduction_plan")
+    if not isinstance(reduction, Mapping):
+        raise _err("PII_REVIEW_INVALID", "report plan section is invalid", field_name="report")
+    return {
+        "total_records": reduction.get("total_records"),
+        "eligible_records": reduction.get("eligible_records"),
+        "excluded_records": reduction.get("excluded_records"),
+        "reason_counts": reduction.get("reason_counts"),
+    }
+
+
+def _plan_binding_payload(report: Mapping[str, object]) -> dict[str, object]:
+    preflight = report.get("preflight")
+    reduction = report.get("reduction_plan")
+    if not isinstance(preflight, Mapping) or not isinstance(reduction, Mapping):
+        raise _err("PII_REVIEW_INVALID", "report plan sections are invalid", field_name="report")
+    return {
+        "schema_version": report.get("schema_version"),
+        "kind": report.get("kind"),
+        "policy_id": report.get("policy_id"),
+        "policy_version": report.get("policy_version"),
+        "policy_fingerprint": report.get("policy_fingerprint"),
+        "raw_zip_indexed": report.get("raw_zip_indexed"),
+        "excluded_categories": report.get("excluded_categories"),
+        "excluded_counts": report.get("excluded_counts"),
+        "preflight": {
+            "conversation_files": preflight.get("conversation_files"),
+            "excluded_counts": preflight.get("excluded_counts"),
+            "excluded_categories": preflight.get("excluded_categories"),
+            "excluded_never_opened": preflight.get("excluded_never_opened"),
+            "raw_zip_present": preflight.get("raw_zip_present"),
+            "raw_zip_indexed": preflight.get("raw_zip_indexed"),
+            "content_safe": preflight.get("content_safe"),
+            "policy_fingerprint": preflight.get("policy_fingerprint"),
+        },
+        "input_commitment": report.get("input_commitment"),
+        "reduction_plan": {
+            "policy_fingerprint": reduction.get("policy_fingerprint"),
+            "total_records": reduction.get("total_records"),
+            "eligible_records": reduction.get("eligible_records"),
+            "excluded_records": reduction.get("excluded_records"),
+            "class_counts": reduction.get("class_counts"),
+            "reason_counts": reduction.get("reason_counts"),
+            "reason_samples": reduction.get("reason_samples"),
+        },
+    }
+
+
+def _plan_digest(report: Mapping[str, object]) -> str:
+    return _sha256_bytes(_canonical_json_bytes(_plan_binding_payload(report)))
 
 
 def _plan_payload(
@@ -779,6 +881,8 @@ def _build_plan_report(
     *,
     policy: JsonRuleReductionPolicy,
     preflight: Mapping[str, object],
+    records: Sequence[Mapping[str, object]],
+    source_export: Mapping[str, object],
     features: Sequence[Mapping[str, object]],
     max_reason_samples: int,
     synthetic_only: bool,
@@ -808,6 +912,7 @@ def _build_plan_report(
         "excluded_categories": list(EXCLUDED_CATEGORIES),
         "excluded_counts": preflight.get("excluded_counts"),
         "preflight": dict(preflight),
+        "input_commitment": _build_input_commitment(records, source_export),
         "reduction_plan": reduction_plan,
         "citation_scheme": dict(_CITATION_SCHEME),
         "synthetic_only": bool(synthetic_only),
@@ -838,7 +943,7 @@ def plan_raw_chatgpt_ingest(
         raise _err("RAW_PLAN_INVALID", "synthetic_only must be boolean", field_name="synthetic_only")
     policy = load_reduction_rule_pack(policy_path)
     resolved, preflight = _preflight(root, max_file_bytes=max_file_bytes)
-    _records, features, _meta = _load_raw_records(
+    records, features, source_export = _load_raw_records(
         resolved,
         preflight,
         realm=realm,
@@ -850,6 +955,8 @@ def plan_raw_chatgpt_ingest(
     return _build_plan_report(
         policy=policy,
         preflight=preflight,
+        records=records,
+        source_export=source_export,
         features=features,
         max_reason_samples=samples,
         synthetic_only=synthetic_only,
@@ -893,7 +1000,7 @@ def _load_pii_signing_key(key_file: str | Path) -> bytes:
         if info.st_size < MIN_SIGNING_KEY_BYTES or info.st_size > MAX_SIGNING_KEY_BYTES:
             raise _err("PII_REVIEW_KEY_INVALID", "PII review key file is invalid", field_name="key_file")
         if os.name == "posix":
-            if info.st_mode & 0o077:
+            if stat.S_IMODE(info.st_mode) not in _SAFE_SIGNING_KEY_MODES:
                 raise _err(
                     "PII_REVIEW_KEY_PERMISSIONS_UNSAFE",
                     "PII review key file permissions are unsafe",
@@ -1047,6 +1154,7 @@ def _record_pii_review(
         raise _err("PII_REVIEW_INVALID", "report excluded counts are invalid", field_name="report")
     if preflight.get("raw_zip_indexed") is not False or preflight.get("excluded_never_opened") is not True:
         raise _err("PII_REVIEW_INVALID", "report excluded controls are invalid", field_name="report")
+    input_sha256 = _input_commitment_sha256(report.get("input_commitment"))
     key = _load_pii_signing_key(key_file)
     reviewed = (
         _parse_time(now, field_name="now", reason="PII_REVIEW_TIME_INVALID")
@@ -1087,7 +1195,7 @@ def _record_pii_review(
             if key_name in reduction:
                 counts[key_name] = reduction[key_name]
     assert_content_safe_plan(counts)
-    plan_sha256 = _sha256_bytes(_canonical_json_bytes(report))
+    plan_sha256 = _plan_digest(report)
     artifact: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "kind": PII_REVIEW_KIND,
@@ -1100,11 +1208,13 @@ def _record_pii_review(
         "policy_fingerprint": policy_fingerprint,
         "scope": PII_REVIEW_SCOPE,
         "excluded_categories": list(EXCLUDED_CATEGORIES),
+        "excluded_counts": dict(preflight_excluded),
         "excluded_never_opened": True,
         "raw_zip_indexed": False,
         "content_safe": True,
         "synthetic_only": resolved_synthetic,
         "live_dry_run": resolved_live,
+        "input_sha256": input_sha256,
         "plan_sha256": plan_sha256,
         "counts": counts,
         "note": note,
@@ -1244,6 +1354,41 @@ def verify_raw_chatgpt_pii_review(
     plan_sha256 = artifact.get("plan_sha256")
     if not isinstance(plan_sha256, str) or _HEX64_RE.fullmatch(plan_sha256) is None:
         raise _err("PII_REVIEW_INVALID", "PII review plan digest is invalid", field_name="pii_review")
+    input_sha256 = artifact.get("input_sha256")
+    if not isinstance(input_sha256, str) or _HEX64_RE.fullmatch(input_sha256) is None:
+        raise _err("PII_REVIEW_INVALID", "PII review input digest is invalid", field_name="pii_review")
+    counts = artifact.get("counts")
+    if not isinstance(counts, Mapping):
+        raise _err("PII_REVIEW_INVALID", "PII review counts are invalid", field_name="pii_review")
+    total_records = counts.get("total_records")
+    eligible_records = counts.get("eligible_records")
+    excluded_records = counts.get("excluded_records")
+    if any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+        for value in (total_records, eligible_records, excluded_records)
+    ):
+        raise _err("PII_REVIEW_INVALID", "PII review counts are invalid", field_name="pii_review")
+    if int(eligible_records) + int(excluded_records) != int(total_records):
+        raise _err("PII_REVIEW_INVALID", "PII review counts are inconsistent", field_name="pii_review")
+    reason_counts = counts.get("reason_counts")
+    if not isinstance(reason_counts, Mapping) or any(
+        not isinstance(key, str)
+        or _TOKEN_RE.fullmatch(key) is None
+        or isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 0
+        for key, value in reason_counts.items()
+    ):
+        raise _err("PII_REVIEW_INVALID", "PII review reduction reasons are invalid", field_name="pii_review")
+    excluded_counts = artifact.get("excluded_counts")
+    if not isinstance(excluded_counts, Mapping) or any(
+        category not in excluded_counts
+        or isinstance(excluded_counts.get(category), bool)
+        or not isinstance(excluded_counts.get(category), int)
+        or int(excluded_counts[category]) < 0
+        for category in (*EXCLUDED_CATEGORIES, "unlisted")
+    ):
+        raise _err("PII_REVIEW_INVALID", "PII review excluded counts are invalid", field_name="pii_review")
     return {
         "status": artifact.get("status"),
         "signature_verified": True,
@@ -1253,10 +1398,66 @@ def verify_raw_chatgpt_pii_review(
         "policy_id": artifact.get("policy_id"),
         "policy_version": artifact.get("policy_version"),
         "policy_fingerprint": artifact.get("policy_fingerprint"),
+        "excluded_categories": artifact.get("excluded_categories"),
+        "excluded_never_opened": artifact.get("excluded_never_opened"),
+        "raw_zip_indexed": artifact.get("raw_zip_indexed"),
         "synthetic_only": synthetic_only,
         "live_dry_run": live_dry_run,
+        "input_sha256": input_sha256,
         "plan_sha256": plan_sha256,
+        "counts": dict(counts),
+        "excluded_counts": dict(excluded_counts),
     }
+
+
+def _assert_review_binding(
+    review: Mapping[str, object],
+    report: Mapping[str, object],
+) -> None:
+    if (
+        review.get("policy_id") != report.get("policy_id")
+        or review.get("policy_version") != report.get("policy_version")
+        or review.get("policy_fingerprint") != report.get("policy_fingerprint")
+    ):
+        raise _err(
+            "PII_REVIEW_POLICY_MISMATCH",
+            "PII review does not match the reduction policy",
+            field_name="pii_review",
+        )
+    preflight = report.get("preflight")
+    if not isinstance(preflight, Mapping):
+        raise _err("PII_REVIEW_INVALID", "report plan sections are invalid", field_name="report")
+    expected_input_sha256 = _input_commitment_sha256(report.get("input_commitment"))
+    if review.get("input_sha256") != expected_input_sha256:
+        raise _err(
+            "PII_REVIEW_INPUT_MISMATCH",
+            "PII review input commitment does not match the current raw export",
+            field_name="pii_review",
+        )
+    if (
+        review.get("excluded_categories") != report.get("excluded_categories")
+        or review.get("excluded_counts") != preflight.get("excluded_counts")
+        or review.get("raw_zip_indexed") is not False
+    ):
+        raise _err(
+            "PII_REVIEW_EXCLUSIONS_MISMATCH",
+            "PII review exclusions do not match the current raw export",
+            field_name="pii_review",
+        )
+    expected_counts = _counts_from_plan_report(report)
+    if review.get("counts") != expected_counts:
+        raise _err(
+            "PII_REVIEW_COUNTS_MISMATCH",
+            "PII review counts do not match the current raw export plan",
+            field_name="pii_review",
+        )
+    expected_plan_sha256 = _plan_digest(report)
+    if review.get("plan_sha256") != expected_plan_sha256:
+        raise _err(
+            "PII_REVIEW_PLAN_MISMATCH",
+            "PII review plan digest does not match the current raw export plan",
+            field_name="pii_review",
+        )
 
 
 def _within(path: Path, root: Path) -> bool:
@@ -1284,6 +1485,7 @@ def _write_reduced_archive(
     realm: str,
     raw_conversations: int,
     source_export: Mapping[str, object],
+    binding: Mapping[str, object] | None = None,
     generated_at: str | None = None,
     shard_records: int = DEFAULT_SHARD_RECORDS,
 ) -> dict[str, object]:
@@ -1371,6 +1573,8 @@ def _write_reduced_archive(
             "duplicate_source_ids": [],
             "source_export": dict(source_export),
         }
+        if binding is not None:
+            manifest["ingest_binding"] = dict(binding)
         if timestamps:
             manifest["date_range"] = {
                 "earliest_create_time": min(timestamps),
@@ -1727,16 +1931,19 @@ def ingest_raw_chatgpt_export(
         max_turns=max_turns,
         max_turn_chars=max_turn_chars,
     )
+    plan_report = _build_plan_report(
+        policy=policy,
+        preflight=preflight,
+        records=records,
+        source_export=source_export,
+        features=features,
+        max_reason_samples=samples,
+        synthetic_only=synthetic_only,
+        live_dry_run=live_dry_run,
+        status="OK" if apply else "DRY_RUN",
+    )
     if not apply:
-        report = _build_plan_report(
-            policy=policy,
-            preflight=preflight,
-            features=features,
-            max_reason_samples=samples,
-            synthetic_only=synthetic_only,
-            live_dry_run=live_dry_run,
-            status="DRY_RUN",
-        )
+        report = plan_report
         report["ingest_dry_run"] = True
         report["pii_review_required"] = True
         report["pii_review_supplied"] = pii_summary is not None
@@ -1747,6 +1954,16 @@ def ingest_raw_chatgpt_export(
             report["pii_review"] = pii_summary
         assert_content_safe_plan(report)
         return report
+
+    assert pii_summary is not None
+    # Bind the signed review to the actual loaded export and deterministic
+    # plan before any reduction output is written.
+    _assert_review_binding(pii_summary, plan_report)
+    binding = {
+        "plan_sha256": _plan_digest(plan_report),
+        "input_sha256": _input_commitment_sha256(plan_report.get("input_commitment")),
+        "policy_fingerprint": policy.describe().fingerprint,
+    }
 
     # Enforcement: the signed PII review was verified above; apply_reduction
     # still requires explicit operator_authorized=True before filtering.
@@ -1781,6 +1998,7 @@ def ingest_raw_chatgpt_export(
         realm=realm,
         raw_conversations=len(records),
         source_export=source_export,
+        binding=binding,
         generated_at=_iso(_parse_time(now, field_name="now", reason="RAW_INGEST_TIME_INVALID")) if now is not None else None,
         shard_records=shard_records,
     )
@@ -1808,6 +2026,7 @@ def ingest_raw_chatgpt_export(
         "excluded_categories": list(EXCLUDED_CATEGORIES),
         "excluded_counts": preflight.get("excluded_counts"),
         "raw_zip_indexed": False,
+        "binding": binding,
         "archive": archive,
         "citations": citation_report,
         "citation_scheme": dict(_CITATION_SCHEME),

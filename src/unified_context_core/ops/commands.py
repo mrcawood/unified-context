@@ -223,7 +223,6 @@ def add_ops_parser(subparsers) -> None:
     raw_review.add_argument("--key-file", required=True)
     raw_review.add_argument("--ttl-seconds", type=int, default=86400)
     raw_review.add_argument("--note", default="")
-    raw_review.add_argument("--now")
     raw_review.add_argument(
         "--input-provenance",
         choices=("synthetic", "live"),
@@ -245,7 +244,6 @@ def add_ops_parser(subparsers) -> None:
     raw_ingest.add_argument("--max-reason-samples", type=int, default=16)
     raw_ingest.add_argument("--synthetic-only", action="store_true")
     raw_ingest.add_argument("--live-dry-run")
-    raw_ingest.add_argument("--now")
     raw_ingest.add_argument("--json", action="store_true")
 
     raw_verify = raw_sub.add_parser(
@@ -505,7 +503,6 @@ def _dispatch_raw_chatgpt(args: argparse.Namespace) -> int:
             key_file=args.key_file,
             ttl_seconds=args.ttl_seconds,
             note=args.note,
-            now=args.now,
             synthetic_only=(
                 None
                 if args.input_provenance is None
@@ -526,7 +523,6 @@ def _dispatch_raw_chatgpt(args: argparse.Namespace) -> int:
             max_reason_samples=args.max_reason_samples,
             synthetic_only=bool(args.synthetic_only),
             live_dry_run=args.live_dry_run,
-            now=args.now,
         )
         _emit(result)
         return 0 if result.get("status") in {"DRY_RUN", "WRITTEN"} else 1

@@ -535,8 +535,6 @@ def test_cli_preflight_plan_review_ingest_and_verify(
             "live",
             "--live-dry-run",
             "RUN",
-            "--now",
-            FIXED_REVIEWED_AT,
             "--ttl-seconds",
             "86400",
             "--json",
@@ -586,8 +584,6 @@ def test_cli_preflight_plan_review_ingest_and_verify(
             "--key-file",
             str(key),
             "--apply",
-            "--now",
-            FIXED_AFTER,
             "--json",
         ]
     )
@@ -646,3 +642,272 @@ def test_explicit_validation_for_fixture_lengths(repo_root: Path) -> None:
         "raw-conv-restricted-001",
     }
     assert zipfile.is_zipfile(_fixture_root(repo_root) / "export.zip")
+
+
+def test_plan_digest_binds_raw_content_and_record_order(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    root = _copy_fixture(repo_root, tmp_path)
+    policy = _policy(repo_root)
+    plan1 = raw.plan_raw_chatgpt_ingest(root, policy, synthetic_only=True)
+    digest1 = raw._plan_digest(plan1)
+    conversations_path = root / "conversations.json"
+    original = conversations_path.read_text(encoding="utf-8")
+
+    # Same record count and class shape, changed eligible title/text.
+    payload = json.loads(original)
+    eligible = next(
+        item for item in payload if item["conversation_id"] == "raw-conv-authored-001"
+    )
+    eligible["title"] = "Synthetic altered title marker"
+    eligible["mapping"]["raw-plan-u1"]["message"]["content"]["parts"][0] += (
+        " UNREVIEWED_ALTERED_TEXT_MARKER"
+    )
+    conversations_path.write_text(json.dumps(payload), encoding="utf-8")
+    plan2 = raw.plan_raw_chatgpt_ingest(root, policy, synthetic_only=True)
+    digest2 = raw._plan_digest(plan2)
+    assert digest2 != digest1
+    assert plan2["input_commitment"]["record_count"] == 5
+    assert (
+        plan2["input_commitment"]["files"][0]["sha256"]
+        != plan1["input_commitment"]["files"][0]["sha256"]
+    )
+
+    # Dropping and reordering records also changes the bound plan digest.
+    conversations_path.write_text(json.dumps(list(reversed(payload))), encoding="utf-8")
+    plan3 = raw.plan_raw_chatgpt_ingest(root, policy, synthetic_only=True)
+    assert raw._plan_digest(plan3) != digest2
+    conversations_path.write_text(original, encoding="utf-8")
+    plan4 = raw.plan_raw_chatgpt_ingest(root, policy, synthetic_only=True)
+    assert raw._plan_digest(plan4) == digest1
+
+
+def test_apply_rejects_review_for_different_export_input(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    root = _copy_fixture(repo_root, tmp_path / "base")
+    policy = _policy(repo_root)
+    artifact_path, _artifact = _approved_artifact(repo_root, root, tmp_path / "base")
+    key = tmp_path / "base" / "pii-review.key"
+
+    # Extra unreviewed eligible record: count + content mismatch.
+    extra_root = _copy_fixture(repo_root, tmp_path / "extra")
+    conv_path = extra_root / "conversations.json"
+    payload = json.loads(conv_path.read_text(encoding="utf-8"))
+    extra = json.loads(json.dumps(payload[0]))
+    extra["id"] = "raw-conv-extra-999"
+    extra["conversation_id"] = "raw-conv-extra-999"
+    extra["title"] = "UNREVIEWED_EXTRA_CONVERSATION"
+    extra["mapping"]["raw-code-u1"]["message"]["content"]["parts"][0] += (
+        " UNREVIEWED_EXTRA_CONTENT"
+    )
+    payload.append(extra)
+    conv_path.write_text(json.dumps(payload), encoding="utf-8")
+    out_extra = tmp_path / "out-extra"
+    with pytest.raises(CoreError) as excinfo:
+        raw.ingest_raw_chatgpt_export(
+            extra_root,
+            policy,
+            out_extra,
+            apply=True,
+            pii_review_path=artifact_path,
+            key_file=key,
+            now=FIXED_AFTER,
+        )
+    assert excinfo.value.reason == "PII_REVIEW_INPUT_MISMATCH"
+    assert not out_extra.exists()
+
+    # Same-shaped content change on an eligible record.
+    content_root = _copy_fixture(repo_root, tmp_path / "content")
+    conv_path = content_root / "conversations.json"
+    payload = json.loads(conv_path.read_text(encoding="utf-8"))
+    eligible = next(
+        item for item in payload if item["conversation_id"] == "raw-conv-code-001"
+    )
+    eligible["title"] = "UNREVIEWED_CHANGED_TITLE"
+    eligible["mapping"]["raw-code-u1"]["message"]["content"]["parts"][0] += (
+        " UNREVIEWED_EXTRA_MARKER"
+    )
+    conv_path.write_text(json.dumps(payload), encoding="utf-8")
+    out_content = tmp_path / "out-content"
+    with pytest.raises(CoreError) as excinfo:
+        raw.ingest_raw_chatgpt_export(
+            content_root,
+            policy,
+            out_content,
+            apply=True,
+            pii_review_path=artifact_path,
+            key_file=key,
+            now=FIXED_AFTER,
+        )
+    assert excinfo.value.reason == "PII_REVIEW_INPUT_MISMATCH"
+    assert not out_content.exists()
+
+    # Excluded-entry drift with identical conversation files.
+    excluded_root = _copy_fixture(repo_root, tmp_path / "excluded")
+    (excluded_root / "second.zip").write_bytes(b"PK\x03\x04synthetic")
+    out_excluded = tmp_path / "out-excluded"
+    with pytest.raises(CoreError) as excinfo:
+        raw.ingest_raw_chatgpt_export(
+            excluded_root,
+            policy,
+            out_excluded,
+            apply=True,
+            pii_review_path=artifact_path,
+            key_file=key,
+            now=FIXED_AFTER,
+        )
+    assert excinfo.value.reason == "PII_REVIEW_EXCLUSIONS_MISMATCH"
+    assert not out_excluded.exists()
+
+    # Signed count and plan-digest mutations fail binding with typed reasons.
+    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    mutated_counts = json.loads(json.dumps(artifact))
+    mutated_counts["counts"]["eligible_records"] = 3
+    mutated_counts["counts"]["excluded_records"] = 2
+    mutated_counts["signature"] = raw._sign_pii_artifact(mutated_counts, FAKE_KEY)
+    counts_path = tmp_path / "mutated-counts.json"
+    _write_private_test_file(counts_path, mutated_counts)
+    out_counts = tmp_path / "out-counts"
+    with pytest.raises(CoreError) as excinfo:
+        raw.ingest_raw_chatgpt_export(
+            root,
+            policy,
+            out_counts,
+            apply=True,
+            pii_review_path=counts_path,
+            key_file=key,
+            now=FIXED_AFTER,
+        )
+    assert excinfo.value.reason == "PII_REVIEW_COUNTS_MISMATCH"
+    assert not out_counts.exists()
+
+    mutated_plan = json.loads(json.dumps(artifact))
+    mutated_plan["plan_sha256"] = "a" * 64
+    mutated_plan["signature"] = raw._sign_pii_artifact(mutated_plan, FAKE_KEY)
+    plan_path = tmp_path / "mutated-plan.json"
+    _write_private_test_file(plan_path, mutated_plan)
+    out_plan = tmp_path / "out-plan"
+    with pytest.raises(CoreError) as excinfo:
+        raw.ingest_raw_chatgpt_export(
+            root,
+            policy,
+            out_plan,
+            apply=True,
+            pii_review_path=plan_path,
+            key_file=key,
+            now=FIXED_AFTER,
+        )
+    assert excinfo.value.reason == "PII_REVIEW_PLAN_MISMATCH"
+    assert not out_plan.exists()
+
+
+def _write_private_test_file(path: Path, payload: dict[str, object]) -> None:
+    path.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
+def test_tar_magic_and_zip_named_directory_root_are_rejected(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    policy = _policy(repo_root)
+    tar_root = tmp_path / "tar-magic-root"
+    tar_root.mkdir()
+    blob = bytearray(b"x" * 1024)
+    blob[257:262] = b"ustar"
+    (tar_root / "conversations.json").write_bytes(bytes(blob))
+    with pytest.raises(CoreError) as excinfo:
+        raw.preflight_raw_chatgpt_export(tar_root, policy_path=policy)
+    assert excinfo.value.reason == "RAW_ARCHIVE_REFUSED"
+    with pytest.raises(CoreError) as excinfo:
+        raw.plan_raw_chatgpt_ingest(tar_root, policy, synthetic_only=True)
+    assert excinfo.value.reason == "RAW_ARCHIVE_REFUSED"
+    with pytest.raises(CoreError) as excinfo:
+        raw.ingest_raw_chatgpt_export(
+            tar_root, policy, tmp_path / "tar-out", apply=False, synthetic_only=True
+        )
+    assert excinfo.value.reason == "RAW_ARCHIVE_REFUSED"
+
+    zdir = tmp_path / "folder.zip"
+    shutil.copytree(_fixture_root(repo_root), zdir)
+    with pytest.raises(CoreError) as excinfo:
+        raw.preflight_raw_chatgpt_export(zdir, policy_path=policy)
+    assert excinfo.value.reason == "RAW_ZIP_REFUSED"
+    with pytest.raises(CoreError) as excinfo:
+        raw.plan_raw_chatgpt_ingest(zdir, policy, synthetic_only=True)
+    assert excinfo.value.reason == "RAW_ZIP_REFUSED"
+
+
+def test_cli_ingest_has_no_clock_override_and_expired_review_fails(
+    repo_root: Path, tmp_path: Path, capsys
+) -> None:
+    root = _copy_fixture(repo_root, tmp_path)
+    policy = _policy(repo_root)
+    key = _key(tmp_path)
+    plan = raw.plan_raw_chatgpt_ingest(
+        root, policy, synthetic_only=False, live_dry_run="RUN"
+    )
+    expired_path = tmp_path / "expired-review.json"
+    raw.record_raw_chatgpt_pii_review(
+        plan,
+        expired_path,
+        operator="synthetic-operator",
+        approval="APPROVED",
+        key_file=key,
+        now=FIXED_REVIEWED_AT,
+        ttl_seconds=60,
+    )
+    output = tmp_path / "expired-output"
+    base_cmd = [
+        "ops",
+        "raw-chatgpt",
+        "ingest",
+        "--root",
+        str(root),
+        "--policy",
+        str(policy),
+        "--output",
+        str(output),
+        "--pii-review",
+        str(expired_path),
+        "--key-file",
+        str(key),
+        "--apply",
+        "--json",
+    ]
+    code = main(base_cmd)
+    assert code == 2
+    error = json.loads(capsys.readouterr().out)
+    assert error["error"] == "PII_REVIEW_EXPIRED"
+    assert not output.exists()
+
+    # The production CLI must not accept a forged clock override.
+    with pytest.raises(SystemExit) as excinfo:
+        main(base_cmd + ["--now", FIXED_AFTER])
+    assert excinfo.value.code == 2
+    assert not output.exists()
+    report_path = tmp_path / "plan.json"
+    report_path.write_text(json.dumps(plan), encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "ops",
+                "raw-chatgpt",
+                "review-record",
+                "--report",
+                str(report_path),
+                "--output",
+                str(tmp_path / "review-now.json"),
+                "--operator",
+                "synthetic-operator",
+                "--approval",
+                "APPROVED",
+                "--key-file",
+                str(key),
+                "--now",
+                FIXED_REVIEWED_AT,
+                "--json",
+            ]
+        )
+    assert excinfo.value.code == 2
+    assert not (tmp_path / "review-now.json").exists()

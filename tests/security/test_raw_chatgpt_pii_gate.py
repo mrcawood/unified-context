@@ -399,6 +399,51 @@ def test_symlink_containment_fails_closed(repo_root: Path, tmp_path: Path) -> No
     assert excinfo.value.reason == "RAW_EXPORT_CONTAINMENT"
 
 
+def test_signing_key_strict_mode_allowlist(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    for index, mode in enumerate((0o600, 0o400)):
+        key = _write_key(tmp_path / f"allowed-{index}.key", FAKE_KEY, mode)
+        assert raw._load_pii_signing_key(key) == FAKE_KEY
+    for index, mode in enumerate((0o700, 0o500, 0o440, 0o640, 0o644)):
+        key = _write_key(tmp_path / f"rejected-{index}.key", FAKE_KEY, mode)
+        with pytest.raises(CoreError) as excinfo:
+            raw._load_pii_signing_key(key)
+        assert excinfo.value.reason == "PII_REVIEW_KEY_PERMISSIONS_UNSAFE"
+
+
+def test_policy_fingerprint_commits_to_full_policy_document(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    policy_path = _policy_path(repo_root)
+    base_policy = load_reduction_rule_pack(policy_path)
+    base_fingerprint = base_policy.describe().fingerprint
+    assert "risk_patterns" in base_policy.policy_document
+    assert "thresholds" in base_policy.policy_document
+    original = json.loads(policy_path.read_text(encoding="utf-8"))
+    mutations = {
+        "risk_patterns": lambda doc: doc["risk_patterns"]["pii"].append(
+            {"name": "synthetic_extra", "pattern": "SYNTH"}
+        ),
+        "thresholds": lambda doc: doc["thresholds"].__setitem__("min_user_chars", 999),
+        "content_class_rules": lambda doc: doc["content_class_rules"]["code"].__setitem__(
+            "index_eligible", False
+        ),
+        "tier_mapping_rules": lambda doc: doc["tier_mapping_rules"][0].__setitem__(
+            "tier", "T1_METADATA_STUB"
+        ),
+        "indexing_rules": lambda doc: doc["indexing_rules"].__setitem__(
+            "exclude_quarantined", False
+        ),
+    }
+    for name, mutate in mutations.items():
+        mutated = json.loads(json.dumps(original))
+        mutate(mutated)
+        target = tmp_path / f"policy-{name}.json"
+        target.write_text(json.dumps(mutated), encoding="utf-8")
+        assert load_reduction_rule_pack(target).describe().fingerprint != base_fingerprint
+
+
 def test_committed_pii_review_template_is_not_accepted(
     repo_root: Path, tmp_path: Path
 ) -> None:
