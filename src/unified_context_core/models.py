@@ -628,6 +628,7 @@ class SessionConfig:
     legacy_v1_producers: tuple[LegacyV1ProducerGrant, ...] = ()
     tombstones_path: Any = None
     backup_adapter: str | None = None
+    backup_adapter_options: Mapping[str, JsonValue] = field(default_factory=dict)
     retention_days: int | None = None
     allow_unqualified_legacy_lookup: bool = False
     legacy_default_silo: str | None = None
@@ -667,6 +668,10 @@ class SessionConfig:
                 "sessions.backup_adapter",
                 "must be a token",
             )
+        options = _mapping(
+            self.backup_adapter_options, "sessions.backup_adapter_options"
+        )
+        object.__setattr__(self, "backup_adapter_options", options)
         if self.retention_days is not None:
             _integer(self.retention_days, "sessions.retention_days", minimum=1)
         if self.legacy_default_silo is not None:
@@ -701,6 +706,7 @@ class SessionConfig:
             if self.tombstones_path is not None
             else None,
             "backup_adapter": self.backup_adapter,
+            "backup_adapter_options": dict(self.backup_adapter_options),
             "retention_days": self.retention_days,
             "allow_unqualified_legacy_lookup": self.allow_unqualified_legacy_lookup,
             "legacy_default_silo": self.legacy_default_silo,

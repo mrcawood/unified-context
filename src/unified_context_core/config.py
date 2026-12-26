@@ -149,6 +149,7 @@ _SESSION_FIELDS = frozenset(
         "legacy_v1_producers",
         "tombstones_path",
         "backup_adapter",
+        "backup_adapter_options",
         "retention_days",
         "allow_unqualified_legacy_lookup",
         "legacy_default_silo",
@@ -804,6 +805,45 @@ def _parse_sessions(
             )
         )
 
+    backup_options_raw = _mapping(
+        data.get("backup_adapter_options", {}),
+        f"{field_name}.backup_adapter_options",
+    )
+    if data.get("backup_adapter") is None and backup_options_raw:
+        _fail(
+            "sessions.backup_adapter_options requires sessions.backup_adapter",
+            field_name=f"{field_name}.backup_adapter_options",
+            reason="CONFIG_VALUE",
+        )
+    backup_options: dict[str, object] = dict(backup_options_raw)
+    if backup_options:
+        unknown_options = set(backup_options) - {"root"}
+        if unknown_options:
+            _fail(
+                "sessions.backup_adapter_options contains unsupported options",
+                field_name=f"{field_name}.backup_adapter_options",
+                reason="CONFIG_VALUE",
+            )
+        if "root" in backup_options:
+            root_value = backup_options["root"]
+            if not isinstance(root_value, str) or not root_value:
+                _fail(
+                    "sessions.backup_adapter_options.root must be a path",
+                    field_name=f"{field_name}.backup_adapter_options.root",
+                    reason="CONFIG_TYPE",
+                )
+            resolved_root = _resolve_output_path(
+                root_value,
+                base,
+                f"{field_name}.backup_adapter_options.root",
+            )
+            _ensure_outside_roots(
+                resolved_root,
+                roots,
+                f"{field_name}.backup_adapter_options.root",
+            )
+            backup_options["root"] = str(resolved_root)
+
     return SessionConfig(
         enabled=data.get("enabled", False),
         snapshots_dir=snapshots_dir,
@@ -815,6 +855,7 @@ def _parse_sessions(
         legacy_v1_producers=tuple(legacy),
         tombstones_path=tombstones_path,
         backup_adapter=data.get("backup_adapter"),
+        backup_adapter_options=backup_options,
         retention_days=data.get("retention_days"),
         allow_unqualified_legacy_lookup=data.get(
             "allow_unqualified_legacy_lookup", False
@@ -1358,6 +1399,7 @@ def config_json_schema() -> dict[str, Any]:
             "legacy_v1_producers": {"type": "array", "items": grant},
             "tombstones_path": {"anyOf": [path_schema, {"type": "null"}]},
             "backup_adapter": {"anyOf": [token_schema, {"type": "null"}]},
+            "backup_adapter_options": {"type": "object"},
             "retention_days": {
                 "anyOf": [
                     {"type": "integer", "minimum": 1},

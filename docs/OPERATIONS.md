@@ -553,13 +553,206 @@ over the real/approved sample. Rollback is restoring
 `"enabled": false, "dry_run": true`; no generation is rewritten by a config
 rollback.
 
-### Session enablement text (WP-H)
+### Archive projection and session enablement (WP-H)
 
-`examples/homelab/config.sessions-enable.txt` is config text only: sessions
-remain `sessions.enabled=false` in WP-I and are applied by WP-H after WP-E
-parity, WP-C archive readiness, and session gates. With `backup_adapter: null`
-the managed backup erasure result is `UNSUPPORTED/UNVERIFIED` and needs an
-operator waiver; it is not counted as a passed gate.
+Repository scope is offline/synthetic only. No production personal archive or
+raw ChatGPT export is read, no production projection is built, and no live
+session enablement or config/systemd/database change is made by this
+repository. The canonical archive projection and session enablement are
+operator-gated.
+
+D7 archive citation decision is recorded first in
+`examples/homelab/archive/d7-decision.json` (manifest path plus shard sha256
+plus record identifier; operator decision 2026-12-25). The archive connector
+emits citations in that form, and every projection build validates each
+citation against the manifest and declared shard hashes. Missing or invalid
+D7 records fail closed (`D7_RECORD_REQUIRED` / `D7_RECORD_INVALID`).
+
+Reduction policy for the canonical archive is the data rule pack
+`examples/homelab/reduction/chatgpt-default-v1.json`. Projection build
+requires explicit `--authorize-reduction`; without it the reduction operator
+gate fails closed (`REDUCTION_OPERATOR_GATE_REQUIRED`). Excluded conversations
+are recorded only as content-safe record ids/tokens in the projection
+manifest; reports and manifests never include conversation text or titles.
+
+#### Operator preflight (read-only, no writes)
+
+```bash
+unified-context-core ops archive preflight \
+  --config "$UC_CONFIG" \
+  --archive-root "$UC_ARCHIVE_ROOT" \
+  --reduction-policy "$UC_REDUCTION_POLICY" \
+  --d7-record "$UC_D7_RECORD" \
+  --expected-conversations 1733 --expected-turns 18809 \
+  --json > "$UC_PREFLIGHT_REPORT"
+```
+
+`$UC_REDUCTION_POLICY` is the ChatGPT rule pack path. `$UC_D7_RECORD` is the
+recorded D7 decision. `--expected-conversations`/`--expected-turns` are
+optional operator-provided checks for the canonical archive target (1,733
+conversations, 18,809 turns); a mismatch returns a `BLOCKED` report with
+reason `EXPECTED_COUNT_MISMATCH` and no mutation. Preflight validates the
+manifest, shards, counts, content hashes, D7 citations, tombstone store, and
+reduction dry-run plan without creating directories or files.
+
+#### Operator projection build (side-by-side generation)
+
+```bash
+unified-context-core ops archive build \
+  --config "$UC_CONFIG" \
+  --archive-root "$UC_ARCHIVE_ROOT" \
+  --reduction-policy "$UC_REDUCTION_POLICY" \
+  --d7-record "$UC_D7_RECORD" \
+  --work-dir "$UC_PROJECTION_WORK" \
+  --build-id "$UC_BUILD_ID" \
+  --authorize-reduction --activate \
+  --expected-conversations 1733 --expected-turns 18809 \
+  --json > "$UC_PROJECTION_REPORT"
+```
+
+The build is deterministic when `--built-at` is supplied (or defaults to the
+canonical manifest `generated_at`): the connector uses a fixed clock, and the
+projection manifest records `projection_digest`, `db_sha256`,
+`projection_manifest_sha256`, D7 citation records, reduction counts, and
+excluded record ids. `--activate` flips the active pointer after validation;
+omit it for a build-only dry stage. The projection manifest is written as
+`generation/projection.json` inside the generation directory.
+
+#### Operator rollback, drop, and tombstone canary
+
+```bash
+unified-context-core ops archive rollback \
+  --config "$UC_CONFIG" --work-dir "$UC_PROJECTION_WORK" \
+  --build-id "$UC_TARGET_BUILD" --json > "$UC_ROLLBACK_REPORT"
+
+unified-context-core ops archive drop \
+  --config "$UC_CONFIG" --work-dir "$UC_PROJECTION_WORK" \
+  --build-id "$UC_OLD_BUILD" --confirm-drop --json
+
+UC_CANARY_WORK="$(mktemp -d)"
+unified-context-core ops archive canary \
+  --config "$UC_CONFIG" \
+  --archive-root "$UC_ARCHIVE_ROOT" \
+  --reduction-policy "$UC_REDUCTION_POLICY" \
+  --d7-record "$UC_D7_RECORD" \
+  --work-dir "$UC_CANARY_WORK" \
+  --authorize-reduction \
+  --canary-session-id "$UC_CANARY_SESSION" \
+  --json > "$UC_CANARY_REPORT"
+```
+
+Rollback activates a retained generation through tombstone reconciliation so
+a tombstoned session never reappears; the original target stays unchanged.
+Drop refuses the active generation and any generation whose db hash does not
+match its projection manifest, and requires `--confirm-drop`. The canary must
+run in a fresh/empty work directory (it refuses non-isolated paths) and proves
+baseline readable -> tombstone removes session -> filtered generation ->
+rollback remains tombstone-filtered. `--canary-session-id` is optional when at
+least one eligible session exists; the check is `PASS` only when every check
+passes. Synthetic tests cover this; no production canary is run here.
+
+#### Backup erasure adapter or explicit operator waiver
+
+Managed backup erasure remains `UNSUPPORTED/UNVERIFIED` unless an adapter is
+configured (`sessions.backup_adapter` with `backup_adapter_options.root`) and
+probed. The built-in adapter token is `local.session-backup`; it operates on
+a private (`0700`) per-session backup mirror directory with a `0600`
+`backup-index.json`, rewrites the index atomically, and verifies absence.
+Full database dump erasure is not claimed by that adapter.
+
+```bash
+# Working adapter path: probe the configured adapter.
+unified-context-core ops backup-adapter probe \
+  --config "$UC_CONFIG" --json > "$UC_ERASURE_PROBE_REPORT"
+
+# Or record an explicit operator waiver for unsupported backup erasure.
+unified-context-core ops erasure-waiver record \
+  --output "$UC_WAIVER_RECORD" \
+  --operator "$UC_OPERATOR" \
+  --decision WAIVE_BACKUP_ERASURE \
+  --acknowledge-unsupported --json
+```
+
+The waiver artifact records `erasure_status: UNSUPPORTED`,
+`erasure_passed: false`, `waiver_recorded: true`, and residual external
+copies, bound by `waiver_fingerprint`. Recording it requires the explicit
+decision and `--acknowledge-unsupported`; a documented UNSUPPORTED report
+alone is never treated as a passed gate.
+
+#### Session enablement gates, approval, apply, rollback
+
+Sessions remain `sessions.enabled=false` until every gate and an explicit
+operator approval pass. Gate evaluation binds the archive evidence to the same
+archive manifest sha256 and D7 record fingerprint and requires the configured
+adapter probe or waiver:
+
+```bash
+unified-context-core ops session-enablement gates \
+  --config "$UC_CONFIG" \
+  --d7-record "$UC_D7_RECORD" \
+  --preflight-report "$UC_PREFLIGHT_REPORT" \
+  --projection-report "$UC_PROJECTION_REPORT" \
+  --rollback-report "$UC_ROLLBACK_REPORT" \
+  --canary-report "$UC_CANARY_REPORT" \
+  --waiver "$UC_WAIVER_RECORD" --json > "$UC_GATES_REPORT"
+# use --erasure-probe "$UC_ERASURE_PROBE_REPORT" instead of --waiver when an adapter is working
+```
+
+Without erasure-or-waiver the gate is `BLOCKED` with
+`BACKUP_ERASURE_OR_WAIVER_REQUIRED`; a waiver gate reports status `WAIVED`
+with `erasure_passed: false` and warning
+`BACKUP_ERASURE_UNSUPPORTED_OPERATOR_WAIVER`. A `READY_FOR_OPERATOR_APPROVAL`
+report can then be approved explicitly (the operator attests WP-E parity):
+
+```bash
+unified-context-core ops session-enablement approve \
+  --gate-report "$UC_GATES_REPORT" \
+  --output "$UC_APPROVAL_RECORD" \
+  --operator "$UC_OPERATOR" \
+  --wp-e-parity-verified --json
+
+unified-context-core ops session-enablement apply \
+  --config "$UC_CONFIG" \
+  --settings examples/homelab/session-enablement.json \
+  --gate-report "$UC_GATES_REPORT" \
+  --approval "$UC_APPROVAL_RECORD" \
+  --output "$UC_NEXT_CONFIG" --json
+```
+
+`apply` validates the approval fingerprint, gate fingerprint, READY status,
+explicit WP-E parity verification, models path stability (output in the same
+directory as the config), and the resulting config through `load_config`
+before atomically writing the file. It reports `applied_to_live: false`; the
+operator installs the validated file and restarts the MCP service. The
+`--settings` JSON is the machine-readable equivalent of
+`examples/homelab/config.sessions-enable.txt` (`examples/homelab/session-enablement.json`).
+
+Rollback writes a validated config with sessions disabled, or restores a
+validated pre-enable config copy:
+
+```bash
+unified-context-core ops session-enablement rollback \
+  --config "$UC_ENABLED_CONFIG" \
+  --output "$UC_ROLLBACK_CONFIG" \
+  --previous-config "$UC_PRE_ENABLE_CONFIG" --json
+```
+
+Then install the rollback config and restart the MCP service; keep the active
+index generation. `examples/homelab/config.sessions-rollback.txt` documents
+the corresponding config fragment. No live session enablement is applied by
+this repository.
+
+#### WP-H live/operator gates (blocked/unrun)
+
+Production archive projection and session enablement are operator actions and
+are reported as blocked/unrun here; no live result is claimed. Remaining
+operator gates: WP-E parity verification/acceptance; production D7 record
+acknowledgement and archive preflight over the canonical archive; production
+projection build/activation, rollback, and tombstone canary; production
+backup-adapter probe/erasure or explicit recorded waiver; live reduction
+review/enablement; installing validated session config, restarting the MCP
+service, and session lookup smoke; and recording non-production/synthetic
+provenance honestly in operator evidence.
 
 ### OpenRouter ops tool
 

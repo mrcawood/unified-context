@@ -16,7 +16,7 @@ import uuid
 
 from ..identity import MAX_SESSION_ID_CHARS, validate_native_id, validate_silo
 from ..errors import CoreError
-from .backup import BackupStore, erase_backup_sessions
+from .backup import BackupStore, erase_backup_sessions, resolve_backup_store
 from .models import filter_session_turns
 from .reconciliation import TombstoneReconciler
 from .snapshot import (
@@ -146,7 +146,14 @@ class SessionAdmin:
         self.tombstones = tombstones or TombstoneStore(
             getattr(self.sessions, "tombstones_path", None)
         )
-        self.backup_store = backup_store
+        self.backup_store = (
+            backup_store
+            if backup_store is not None
+            else resolve_backup_store(
+                getattr(self.sessions, "backup_adapter", None),
+                getattr(self.sessions, "backup_adapter_options", None) or {},
+            )
+        )
         self.legacy_codec = legacy_codec
         self.leak_scanner = leak_scanner
 
