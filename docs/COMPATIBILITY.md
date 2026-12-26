@@ -34,9 +34,12 @@ is the only workspace lock.
 ## Initial-release compatibility
 
 Core N/N-1 compatibility is the rollback-only previous generation `1.0.0`
-for core 1.1.0. The compatibility suite also covers legacy adapter `0.2.2`
-against core `1.1.0` / adapter `0.3.0`, plus the explicit remote contract
-negotiation matrix. N/N-1 is mandatory from this minor onwards.
+for core 1.1.0. Adapter compatibility for legacy adapter `0.2.2` against
+core `1.1.0` / adapter `0.3.0` is `NOT_RUN` until an adapter compatibility
+test is installed; the report records `core_contract.status=PASS` and
+`adapter_compatibility.status=NOT_RUN`. The explicit remote contract
+negotiation matrix is covered by core tests. N/N-1 is mandatory from this
+minor onwards.
 
 Within a major contract version:
 
@@ -53,7 +56,8 @@ Within a major contract version:
 
 `release-manifest.json` maps the contract/config/document/turn/storage/
 snapshot versions to the exact wheel and sdist hashes. `provenance.json`
-binds those artifacts to the verified staging export. A checksum provides
-integrity only; release trust additionally requires an operator-configured
-signer/trust anchor before any publication. No production signing identity
-or artifact-store endpoint is embedded in these artifacts.
+binds those artifacts to the clean committed source tree (source commit,
+tree, and source diff hash). A checksum provides integrity only; release
+trust additionally requires an operator-configured signer/trust anchor
+before any publication. No production signing identity or artifact-store
+endpoint is embedded in these artifacts.

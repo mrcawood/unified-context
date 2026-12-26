@@ -77,7 +77,12 @@ fields even though the Python constructor has safe `False` defaults.
 ## Tests and offline use
 
 The committed suite lives under `tests/`; run it with
-`python -m pytest -q --junitxml=build/pytest-junit.xml`. CI then runs
+`PYTHONDONTWRITEBYTECODE=1 python -m pytest -q --junitxml=build/pytest-junit.xml`.
+Release artifacts and provenance live in `artifacts/` beside the source tree
+and are not embedded in the sdist (which would be self-referential);
+release-only tests skip when run from an extracted sdist. CI runs the
+extracted sdist suite to verify that the source suite passes standalone.
+CI then runs
 `unified-context-core conformance run --suite retrieval --test-results
 build/pytest-junit.xml` and requires all 41 requirement entries to be PASS
 with no NOT_RUN or PENDING entries, plus the 18-case SQLite backend suite.
