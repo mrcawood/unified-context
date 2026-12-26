@@ -154,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 2
+    source_diff = _git(["diff", "HEAD"], repo_root) or ""
     artifacts: dict[str, dict[str, object]] = {}
     copied: list[Path] = []
     for path in sorted(dist.iterdir()):
@@ -184,7 +185,6 @@ def main(argv: list[str] | None = None) -> int:
         or ""
     )
     base_tree = _git(["rev-parse", f"{base_commit}^{{tree}}"], repo_root) or ""
-    source_diff = _git(["diff", "HEAD"], repo_root) or ""
     built_at = datetime.now(timezone.utc).isoformat()
     test_report_hashes = {}
     if args.test_report and Path(args.test_report).is_file():
