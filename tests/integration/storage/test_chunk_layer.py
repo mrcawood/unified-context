@@ -150,23 +150,25 @@ def test_index_writer_rejects_duplicate_or_orphan_chunks(
 def test_index_writer_rejects_malformed_explicit_chunks(
     profile, documents, tmp_path: Path, mutate
 ) -> None:
+    explicit_documents = _long_documents(documents)[:1]
+    all_chunks = chunk_document(explicit_documents[0], policy=profile.policy)
+    mutated = tuple(
+        mutate(chunk) if index == 0 else chunk
+        for index, chunk in enumerate(all_chunks)
+    )
     work = tmp_path / "work"
     work.mkdir()
-    chunk = chunk_document(documents[0], policy=profile.policy)[0]
     with pytest.raises(CoreError) as excinfo:
         _build_generation(
             profile=profile,
             work=work,
-            documents=documents,
-            batches=_batches(documents),
+            documents=explicit_documents,
+            batches=_batches(explicit_documents),
             build_id="chunk-invalid",
             backend_factory=builtin_registry().resolve("sqlite"),
-            chunks=(mutate(chunk),),
+            chunks=mutated,
         )
-    assert excinfo.value.reason in {
-        "CHUNK_INPUT_INVALID",
-        "CHUNK_IDENTITY_DUPLICATE",
-    }
+    assert excinfo.value.reason == "CHUNK_INPUT_INVALID"
 
 
 def test_index_writer_rejects_ordinal_gap(

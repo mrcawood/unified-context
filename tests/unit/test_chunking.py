@@ -165,7 +165,7 @@ def test_min_tokens_floor_residue_sizes() -> None:
 
 
 def test_min_tokens_floor_non_default_policy_bounds() -> None:
-    for size in (660, 700, 970):
+    for size in (660, 700, 970, 786, 790):
         body = "# One\n" + " ".join(
             f"nondefault{size}_{index}" for index in range(size)
         )

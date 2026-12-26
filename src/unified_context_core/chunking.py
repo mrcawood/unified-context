@@ -605,6 +605,63 @@ def _adjust_groups(
     return groups
 
 
+def _repair_groups_for_bounds(
+    groups: list[list[str]],
+    prefix: str,
+    chunking: ChunkingPolicy,
+    previous_body: str,
+) -> list[list[str]]:
+    if len(groups) <= 1:
+        return groups
+    atoms = [atom for group in groups for atom in group]
+    if not atoms or any(_count_tokens(atom) != 1 for atom in atoms):
+        return groups
+    chunk_count = len(groups)
+    total_tokens = len(atoms)
+    prefix_tokens = _count_tokens(prefix)
+    max_body = chunking.max_tokens - prefix_tokens
+    if max_body <= 0:
+        return groups
+    previous_tokens = _count_tokens(previous_body)
+    bodies: list[int] = []
+    remaining = total_tokens
+    for index in range(chunk_count):
+        overlap = min(
+            chunking.overlap_tokens,
+            max(0, int(round(previous_tokens * 0.15))),
+        )
+        required = max(1, chunking.min_tokens - prefix_tokens - overlap)
+        required = min(required, max_body)
+        min_for_rest = chunk_count - index - 1
+        if required > remaining - min_for_rest:
+            required = max(1, remaining - min_for_rest)
+        if required > max_body or required <= 0:
+            return groups
+        bodies.append(required)
+        remaining -= required
+        previous_tokens = required
+    for index in range(chunk_count - 1, -1, -1):
+        if remaining <= 0:
+            break
+        addition = min(remaining, max_body - bodies[index])
+        bodies[index] += addition
+        remaining -= addition
+    if remaining > 0 or sum(bodies) != total_tokens:
+        return groups
+    rebuilt: list[list[str]] = []
+    offset = 0
+    for body_tokens in bodies:
+        rebuilt.append(atoms[offset : offset + body_tokens])
+        offset += body_tokens
+    composed = _compose_chunks(rebuilt, prefix, chunking, previous_body)
+    if all(
+        chunking.min_tokens <= token_count <= chunking.max_tokens
+        for _text, token_count, _body in composed
+    ):
+        return rebuilt
+    return groups
+
+
 def chunk_document(
     document, *, policy: object | None = None
 ) -> tuple[Chunk, ...]:
@@ -634,6 +691,20 @@ def chunk_document(
                 pieces.extend(_split_block(text, atom_size))
         groups = _partition_atoms(pieces, max_body, first_max_body)
         groups = _adjust_groups(groups, prefix, chunking, previous_body)
+        has_fence = any(_is_fence_block(text) for text in texts)
+        if not has_fence and len(groups) > 1:
+            preview = _compose_chunks(
+                groups, prefix, chunking, previous_body
+            )
+            if any(
+                not (
+                    chunking.min_tokens <= token_count <= chunking.max_tokens
+                )
+                for _text, token_count, _body in preview
+            ):
+                groups = _repair_groups_for_bounds(
+                    groups, prefix, chunking, previous_body
+                )
         for final_text, token_count, body_text in _compose_chunks(
             groups, prefix, chunking, previous_body
         ):
