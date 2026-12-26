@@ -221,6 +221,24 @@ writes no source or index state. `golden tool-parity` evaluates the committed
 disposition table and reports `PENDING_OPERATOR_ACCEPTANCE` until WP-E
 accepts every row.
 
+## Incumbent retirement readiness (WP-G)
+
+WP-G delivers the retirement readiness validator, evidence template, proposed
+documentation changes, and operator freeze/removal runbook in
+`docs/INCUMBENT-RETIREMENT.md` and `examples/homelab/retirement/`. The
+validator is `unified-context-core ops retirement-readiness` (wrapper:
+`scripts/retirement_readiness.py`; shell wrapper:
+`examples/homelab/scripts/uc-retirement-readiness.sh`). It is read-only and
+evidence-only, fails closed when any gate evidence is missing or failed, and
+emits a content-safe report (`evidence_only: true`,
+`live_actions_performed: false`, `operator_gated: true`). All six gates
+(16-row disposition operator acceptance, two consecutive clean index cycles,
+recorded restore drill, deletion canary, 14 shadow days/200 queries or
+recorded operator waiver, and no P0) must pass before `status=READY`.
+Live evidence collection, incumbent write-path freeze, unit removal, and
+REDACTED/KB/homelab documentation updates are operator-gated and unrun in this
+repository; no live host, systemd, database, KB, or wiki state was changed.
+
 ## Publication boundary
 
 No publication occurs in WP-08. Before any publication, configuration must

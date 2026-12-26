@@ -182,6 +182,16 @@ def add_ops_parser(subparsers) -> None:
     webhook.add_argument("--port", type=int)
     webhook.add_argument("--indexer-unit")
 
+    retire = ops_sub.add_parser(
+        "retirement-readiness",
+        help="validate incumbent retirement readiness evidence (read-only)",
+    )
+    retire.add_argument("--evidence", required=True)
+    retire.add_argument("--disposition", required=True)
+    retire.add_argument("--dual-run-log")
+    retire.add_argument("--output")
+    retire.add_argument("--json", action="store_true")
+
 
 def _emit(payload: object) -> None:
     sys.stdout.write(json.dumps(payload, sort_keys=True, default=str) + "\n")
@@ -392,6 +402,44 @@ def _dispatch(args: argparse.Namespace) -> int:
         _emit({"status": "LISTENING", "bind": config.bind_host, "port": config.bind_port})
         serve(config)
         return 0
+    if command == "retirement-readiness":
+        from ..evaluation.parity import load_dual_run_log
+        from ..evaluation.tool_parity import load_disposition
+        from .retirement import RetirementEvidenceError, evaluate_retirement_readiness
+
+        try:
+            evidence_payload = json.loads(
+                Path(args.evidence).read_text(encoding="utf-8")
+            )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RetirementEvidenceError("EVIDENCE_UNREADABLE") from exc
+        try:
+            disposition = load_disposition(args.disposition)
+        except Exception as exc:
+            raise RetirementEvidenceError("DISPOSITION_UNREADABLE") from exc
+        dual_records = None
+        if args.dual_run_log:
+            log_path = Path(args.dual_run_log)
+            if not log_path.is_file():
+                raise RetirementEvidenceError("DUAL_RUN_LOG_NOT_FOUND")
+            try:
+                dual_records = load_dual_run_log(log_path)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RetirementEvidenceError("DUAL_RUN_LOG_UNREADABLE") from exc
+        report = evaluate_retirement_readiness(
+            evidence_payload,
+            disposition=disposition,
+            dual_run_records=dual_records,
+        )
+        if args.output:
+            target = Path(args.output)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                json.dumps(report, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        _emit(report)
+        return 0 if report.get("status") == "READY" else 1
     return 2
 
 
