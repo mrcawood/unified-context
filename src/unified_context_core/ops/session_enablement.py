@@ -37,6 +37,12 @@ from typing import Callable, Mapping
 from ..config import load_config
 from ..connectors.conversation_archive import MANIFEST_NAME
 from ..errors import CoreError
+from ..report_auth import (
+    ReportAuthenticationError,
+    load_report_signing_key,
+    verify_keyed_fingerprint,
+    with_keyed_fingerprint,
+)
 from ..sessions.backup import (
     backup_adapter_binding,
     load_backup_erasure_waiver,
@@ -44,6 +50,7 @@ from ..sessions.backup import (
 from ..storage.sqlite import DB_FILENAME
 from .archive_projection import (
     BUILD_KIND,
+    CANARY_CHECK_NAMES,
     CANARY_KIND,
     D7_ALLOWED_SCHEME,
     D7_CITATION_FORMAT,
@@ -209,19 +216,23 @@ def _sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _with_fingerprint(payload: dict[str, object], field: str) -> dict[str, object]:
-    body = {key: value for key, value in payload.items() if key != field}
-    result = dict(payload)
-    result[field] = _sha256_text(_canonical_json(body))
-    return result
+def _with_fingerprint(
+    payload: dict[str, object], field: str, *, signing_key: bytes
+) -> dict[str, object]:
+    return with_keyed_fingerprint(payload, field, signing_key=signing_key)
 
 
-def _verify_fingerprint(payload: Mapping[str, object], field: str) -> bool:
-    supplied = payload.get(field)
-    if not isinstance(supplied, str) or len(supplied) != 64:
-        return False
-    body = {key: value for key, value in payload.items() if key != field}
-    return _sha256_text(_canonical_json(body)) == supplied
+def _verify_fingerprint(
+    payload: Mapping[str, object], field: str, *, signing_key: bytes
+) -> bool:
+    return verify_keyed_fingerprint(payload, field, signing_key=signing_key)
+
+
+def _load_signing_key(key_file: str | Path | None) -> bytes:
+    try:
+        return load_report_signing_key(key_file)
+    except ReportAuthenticationError as exc:
+        raise ValueError(str(exc)) from None
 
 
 def _load_json_file(path: str | Path, *, label: str) -> dict[str, object]:
@@ -433,6 +444,7 @@ def _load_evidence(
     expected_kind: str,
     accepted_statuses: set[str],
     status_field: str | None,
+    signing_key: bytes,
 ) -> tuple[dict[str, object] | None, str | None]:
     if path is None:
         return None, f"{label.upper()}_MISSING"
@@ -442,7 +454,9 @@ def _load_evidence(
         return None, f"{label.upper()}_INVALID"
     if payload.get("kind") != expected_kind:
         return None, f"{label.upper()}_KIND_INVALID"
-    if not _verify_fingerprint(payload, REPORT_FINGERPRINT_FIELD):
+    if not _verify_fingerprint(
+        payload, REPORT_FINGERPRINT_FIELD, signing_key=signing_key
+    ):
         return None, f"{label.upper()}_REPORT_FINGERPRINT_INVALID"
     if payload.get("status") not in accepted_statuses:
         return None, f"{label.upper()}_NOT_PASSED"
@@ -748,8 +762,8 @@ def _validate_rollback_evidence(
         if not _is_hex64(generation.get("projection_digest")):
             failures.append("GENERATION_INVALID")
         if (
-            payload.get("verified_db_sha256") is not None
-            and payload.get("verified_db_sha256") != generation.get("db_sha256")
+            not _is_hex64(payload.get("verified_db_sha256"))
+            or payload.get("verified_db_sha256") != generation.get("db_sha256")
         ):
             failures.append("GENERATION_HASH_NOT_VERIFIED")
     activation = payload.get("activation")
@@ -781,10 +795,11 @@ def _validate_canary_evidence(
     if payload.get("status") != "PASS" or payload.get("canary_passed") is not True:
         failures.append("STATUS_NOT_PASSED")
     checks = payload.get("checks")
-    if (
-        not isinstance(checks, Mapping)
-        or not checks
-        or not all(value is True for value in checks.values())
+    if not isinstance(checks, Mapping) or set(checks) != CANARY_CHECK_NAMES:
+        failures.append("CHECKS_INVALID")
+    if not isinstance(checks, Mapping) or not all(
+        isinstance(value, bool) and value is True
+        for value in checks.values()
     ):
         failures.append("CHECKS_NOT_ALL_TRUE")
     if payload.get("failures") != []:
@@ -877,9 +892,11 @@ def evaluate_session_enablement_gates(
     evaluated_at: str | None = None,
     clock: Callable[[], datetime | str] | None = None,
     max_age_seconds: int | None = None,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Evaluate all session enablement gates and return a content-safe report."""
 
+    signing_key = _load_signing_key(key_file)
     current = _clock_now(clock)
     max_age = _resolve_max_age(max_age_seconds)
     if evaluated_at is not None:
@@ -962,6 +979,7 @@ def evaluate_session_enablement_gates(
             expected_kind=expected_kind,
             accepted_statuses=statuses,
             status_field=status_field,
+            signing_key=signing_key,
         )
         if payload is None:
             all_evidence_passed = False
@@ -1056,7 +1074,7 @@ def evaluate_session_enablement_gates(
 
     if waiver_path is not None:
         try:
-            waiver = load_backup_erasure_waiver(waiver_path)
+            waiver = load_backup_erasure_waiver(waiver_path, signing_key=signing_key)
             _validate_freshness(
                 waiver["recorded_at"],
                 label="backup erasure waiver recorded_at",
@@ -1096,7 +1114,9 @@ def evaluate_session_enablement_gates(
             probe_failures: list[str] = []
             if probe.get("kind") != "backup-adapter-probe":
                 probe_failures.append("KIND_INVALID")
-            if not _verify_fingerprint(probe, PROBE_FINGERPRINT_FIELD):
+            if not _verify_fingerprint(
+                probe, PROBE_FINGERPRINT_FIELD, signing_key=signing_key
+            ):
                 probe_failures.append("PROBE_FINGERPRINT_INVALID")
             if (
                 probe.get("status") != "READY"
@@ -1146,7 +1166,9 @@ def evaluate_session_enablement_gates(
         )
 
     ready = all(
-        gate.get("status") in {"PASS", "WAIVED"} for gate in gates.values()
+        gate.get("status") == "PASS"
+        or (name == "backup_erasure" and gate.get("status") == "WAIVED")
+        for name, gate in gates.items()
     )
     report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
@@ -1160,7 +1182,9 @@ def evaluate_session_enablement_gates(
         "evaluated_at": evaluated_value,
         "content_safe": True,
     }
-    report = _with_fingerprint(report, GATE_FINGERPRINT_FIELD)
+    report = _with_fingerprint(
+        report, GATE_FINGERPRINT_FIELD, signing_key=signing_key
+    )
     return report
 
 
@@ -1169,12 +1193,15 @@ def _validate_gate_report_structure(
     *,
     now: datetime,
     max_age_seconds: int,
+    signing_key: bytes,
 ) -> None:
     if report.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("gate report schema is unsupported")
     if report.get("kind") != GATE_KIND:
         raise ValueError("report is not a session enablement gate report")
-    if not _verify_fingerprint(report, GATE_FINGERPRINT_FIELD):
+    if not _verify_fingerprint(
+        report, GATE_FINGERPRINT_FIELD, signing_key=signing_key
+    ):
         raise ValueError("gate report fingerprint is invalid")
     if report.get("content_safe") is not True:
         raise ValueError("gate report is not content-safe")
@@ -1206,11 +1233,18 @@ def _validate_gate_report_structure(
             raise ValueError(f"gate report gate {key} is invalid")
         status = gate.get("status")
         reason = gate.get("reason")
-        if status not in {"PASS", "WAIVED", "FAIL"}:
+        allowed_statuses = (
+            {"PASS", "WAIVED", "FAIL"}
+            if key == "backup_erasure"
+            else {"PASS", "FAIL"}
+        )
+        if status not in allowed_statuses:
             raise ValueError(f"gate report gate {key} status is invalid")
+        if status == "WAIVED" and key != "backup_erasure":
+            raise ValueError(f"gate report gate {key} cannot be waived")
         if not isinstance(reason, str) or not reason:
             raise ValueError(f"gate report gate {key} reason is invalid")
-        if status not in {"PASS", "WAIVED"}:
+        if status == "FAIL":
             derived_ready = False
             continue
         if key in _EVIDENCE_GATE_KEYS:
@@ -1243,12 +1277,21 @@ def _validate_gate_report_structure(
             if gate.get("erasure_passed") is not False:
                 raise ValueError("gate report backup erasure gate is invalid")
             if status == "PASS":
-                if not _is_hex64(gate.get("probe_fingerprint")):
+                if (
+                    not _is_hex64(gate.get("probe_fingerprint"))
+                    or gate.get("reason") != "ERASURE_ADAPTER_READY"
+                    or gate.get("erasure_status") != "ADAPTER_READY"
+                ):
                     raise ValueError("gate report probe fingerprint is invalid")
             else:
                 if (
                     not _is_hex64(gate.get("waiver_fingerprint"))
                     or gate.get("erasure_verified") is not False
+                    or gate.get("erasure_status") != "UNSUPPORTED"
+                    or gate.get("waiver_recorded") is not True
+                    or gate.get("reason") != "OPERATOR_WAIVER_RECORDED"
+                    or not isinstance(gate.get("operator"), str)
+                    or not str(gate.get("operator")).strip()
                 ):
                     raise ValueError("gate report waiver fingerprint is invalid")
     if report.get("overall_status") != READY_FOR_OPERATOR_APPROVAL:
@@ -1268,6 +1311,7 @@ def _validate_gate_report_structure(
 def _load_gate_report(
     gate_report_path: str | Path,
     *,
+    signing_key: bytes,
     now: datetime | None = None,
     max_age_seconds: int | None = None,
     clock: Callable[[], datetime | str] | None = None,
@@ -1277,10 +1321,15 @@ def _load_gate_report(
     report = _load_json_file(gate_report_path, label="gate_report")
     if report.get("kind") != GATE_KIND:
         raise ValueError("report is not a session enablement gate report")
-    if not _verify_fingerprint(report, GATE_FINGERPRINT_FIELD):
+    if not _verify_fingerprint(
+        report, GATE_FINGERPRINT_FIELD, signing_key=signing_key
+    ):
         raise ValueError("gate report fingerprint is invalid")
     _validate_gate_report_structure(
-        report, now=current, max_age_seconds=max_age
+        report,
+        now=current,
+        max_age_seconds=max_age,
+        signing_key=signing_key,
     )
     return report
 
@@ -1288,6 +1337,7 @@ def _load_gate_report(
 def _load_approval(
     approval_path: str | Path,
     *,
+    signing_key: bytes,
     now: datetime | None = None,
     max_age_seconds: int | None = None,
     clock: Callable[[], datetime | str] | None = None,
@@ -1318,7 +1368,9 @@ def _load_approval(
     note = approval.get("note")
     if not isinstance(note, str) or len(note) > 512:
         raise ValueError("session enablement approval note is invalid")
-    if not _verify_fingerprint(approval, APPROVAL_FINGERPRINT_FIELD):
+    if not _verify_fingerprint(
+        approval, APPROVAL_FINGERPRINT_FIELD, signing_key=signing_key
+    ):
         raise ValueError("session enablement approval fingerprint is invalid")
     _validate_freshness(
         approval.get("recorded_at"),
@@ -1339,13 +1391,18 @@ def record_session_enablement_approval(
     timestamp: str | None = None,
     clock: Callable[[], datetime | str] | None = None,
     max_age_seconds: int | None = None,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Persist an explicit operator approval bound to a READY gate report."""
 
+    signing_key = _load_signing_key(key_file)
     current = _clock_now(clock)
     max_age = _resolve_max_age(max_age_seconds)
     gate_report = _load_gate_report(
-        gate_report_path, now=current, max_age_seconds=max_age
+        gate_report_path,
+        signing_key=signing_key,
+        now=current,
+        max_age_seconds=max_age,
     )
     if wp_e_parity_verified is not True:
         raise ValueError("operator must verify WP-E parity before approval")
@@ -1376,7 +1433,9 @@ def record_session_enablement_approval(
         "note": note,
         "content_safe": True,
     }
-    artifact = _with_fingerprint(artifact, APPROVAL_FINGERPRINT_FIELD)
+    artifact = _with_fingerprint(
+        artifact, APPROVAL_FINGERPRINT_FIELD, signing_key=signing_key
+    )
     _atomic_write_json(output_path, artifact)
     return artifact
 
@@ -1474,9 +1533,11 @@ def apply_session_enablement(
     output_path: str | Path,
     clock: Callable[[], datetime | str] | None = None,
     max_age_seconds: int | None = None,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Write a validated config with sessions enabled after explicit approval."""
 
+    signing_key = _load_signing_key(key_file)
     current = _clock_now(clock)
     max_age = _resolve_max_age(max_age_seconds)
     config_file = Path(config_path)
@@ -1486,10 +1547,16 @@ def apply_session_enablement(
     config_fingerprint = _sha256_text(_canonical_json(loaded.to_dict()))
     settings_payload = _load_settings(settings)
     gate_report = _load_gate_report(
-        gate_report_path, now=current, max_age_seconds=max_age
+        gate_report_path,
+        signing_key=signing_key,
+        now=current,
+        max_age_seconds=max_age,
     )
     approval = _load_approval(
-        approval_path, now=current, max_age_seconds=max_age
+        approval_path,
+        signing_key=signing_key,
+        now=current,
+        max_age_seconds=max_age,
     )
     if approval.get("gate_fingerprint") != gate_report.get(GATE_FINGERPRINT_FIELD):
         raise ValueError("approval does not match the gate report")

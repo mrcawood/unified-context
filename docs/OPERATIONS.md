@@ -582,13 +582,39 @@ directory is created. Excluded conversations are recorded only as
 content-safe record ids/tokens in the projection manifest; reports and
 manifests never include conversation text or titles.
 
-Every archive preflight/build/rollback/canary/drop report carries a
-self-fingerprint (`report_fingerprint`, canonical JSON sha256) and a
-`generated_at` timestamp. Session enablement gates verify the fingerprint and
-the report internals (status and per-evidence checks such as
-`expected_match`, `generation.validation.valid`, citation/archive/D7
-consistency, all canary `checks`, and rollback `original_unchanged`), not only
-caller-supplied overall flags.
+Every archive preflight/build/rollback/canary/drop report, projection
+manifest, backup-adapter probe, erasure waiver, session enablement gate
+report, and operator approval carries an HMAC-SHA256 authenticated
+fingerprint (`report_fingerprint`, `manifest_fingerprint`,
+`probe_fingerprint`, `waiver_fingerprint`, `gate_fingerprint`,
+`approval_fingerprint`) over its canonical JSON body, plus a `generated_at`
+or `evaluated_at` timestamp where applicable. Authentication uses an
+operator-owned signing key file passed with `--key-file` to every archive
+command, `backup-adapter probe`, `erasure-waiver record`, and
+`session-enablement gates`/`approve`/`apply`; gates, approval, and apply
+fail closed without a valid key (`REPORT_SIGNING_KEY_REQUIRED` or
+`REPORT_SIGNING_KEY_*`). Plain unkeyed self-hashes, unsigned/legacy
+artifacts, wrong-key artifacts, and coherent hand-authored reports are
+rejected.
+
+Trust boundary: the key file is the operator's authentication secret. It
+must be a regular, non-symlink file owned by the invoking operator user with
+strict mode `0600` or `0400`; create it once under `umask 077` from at least
+32 random bytes, keep it outside the repository and source roots, never
+commit it, log it, include it in reports, or paste its contents. Store the
+path in an operator variable such as `UC_REPORT_KEY_FILE` and pass it
+explicitly. Rotating the key invalidates existing reports, manifests, probes,
+waivers, gate reports, and approvals; re-run the affected tool after a
+rotation. The key authenticates provenance, not the operator's honesty:
+whoever holds the key can sign a report, so key custody is the trust anchor.
+
+Session enablement gates verify the keyed fingerprint and the report
+internals (status and per-evidence checks such as `expected_match`,
+`generation.validation.valid`, citation/archive/D7 consistency, the exact
+structured canary check set with boolean true values, rollback
+`verified_db_sha256` against the generation hash, and `original_unchanged`),
+not only caller-supplied overall flags. `WAIVED` is accepted only for the
+`backup_erasure` gate; every other gate must be `PASS`.
 
 #### Operator preflight (read-only, no writes)
 
@@ -598,6 +624,7 @@ unified-context-core ops archive preflight \
   --archive-root "$UC_ARCHIVE_ROOT" \
   --reduction-policy "$UC_REDUCTION_POLICY" \
   --d7-record "$UC_D7_RECORD" \
+  --key-file "$UC_REPORT_KEY_FILE" \
   --expected-conversations 1733 --expected-turns 18809 \
   --json > "$UC_PREFLIGHT_REPORT"
 ```
@@ -622,6 +649,7 @@ unified-context-core ops archive build \
   --build-id "$UC_BUILD_ID" \
   --authorize-reduction --activate \
   --expected-conversations 1733 --expected-turns 18809 \
+  --key-file "$UC_REPORT_KEY_FILE" \
   --json > "$UC_PROJECTION_REPORT"
 ```
 
@@ -631,18 +659,21 @@ projection manifest records `projection_digest`, `db_sha256`,
 `projection_manifest_sha256`, D7 citation records, reduction counts, and
 excluded record ids. `--activate` flips the active pointer after validation;
 omit it for a build-only dry stage. The projection manifest is written as
-`generation/projection.json` inside the generation directory.
+`generation/projection.json` inside the generation directory and is itself
+authenticated with the operator key (`manifest_fingerprint`).
 
 #### Operator rollback, drop, and tombstone canary
 
 ```bash
 unified-context-core ops archive rollback \
   --config "$UC_CONFIG" --work-dir "$UC_PROJECTION_WORK" \
-  --build-id "$UC_TARGET_BUILD" --json > "$UC_ROLLBACK_REPORT"
+  --build-id "$UC_TARGET_BUILD" --key-file "$UC_REPORT_KEY_FILE" \
+  --json > "$UC_ROLLBACK_REPORT"
 
 unified-context-core ops archive drop \
   --config "$UC_CONFIG" --work-dir "$UC_PROJECTION_WORK" \
-  --build-id "$UC_OLD_BUILD" --confirm-drop --json
+  --build-id "$UC_OLD_BUILD" --confirm-drop \
+  --key-file "$UC_REPORT_KEY_FILE" --json
 
 UC_CANARY_WORK="$(mktemp -d)"
 unified-context-core ops archive canary \
@@ -653,22 +684,28 @@ unified-context-core ops archive canary \
   --work-dir "$UC_CANARY_WORK" \
   --authorize-reduction \
   --canary-session-id "$UC_CANARY_SESSION" \
+  --key-file "$UC_REPORT_KEY_FILE" \
   --json > "$UC_CANARY_REPORT"
 ```
 
 Rollback activates a retained generation through tombstone reconciliation so
 a tombstoned session never reappears; the original target stays unchanged.
-Before activation, rollback verifies the projection-manifest `db_sha256` and
-`projection_digest` binding, the generation-local manifest identity/hash, and
-the database metadata build identity; a swapped or re-forged generation is
-refused (`GENERATION_HASH_MISMATCH`). Drop refuses the active generation and
-any generation whose db hash does not match its projection manifest, and
-requires `--confirm-drop`. The canary must
+Before activation, rollback verifies the keyed projection-manifest
+authentication (`manifest_fingerprint`), the `db_sha256` and
+`projection_digest` binding, the archive manifest hash and D7 record
+fingerprint binding, the generation-local manifest identity/hash, and the
+database metadata build identity; a swapped or re-forged generation is
+refused (`GENERATION_HASH_MISMATCH`) and tampered projection-manifest metadata
+(`projection_digest`, archive manifest hash, D7 fingerprint) is refused
+(`PROJECTION_MANIFEST_SIGNATURE_INVALID`). Drop refuses the active generation
+and any generation whose manifest authentication, db hash, or metadata
+binding is invalid, and requires `--confirm-drop`. The canary must
 run in a fresh/empty work directory (it refuses non-isolated paths) and proves
 baseline readable -> tombstone removes session -> filtered generation ->
 rollback remains tombstone-filtered. `--canary-session-id` is optional when at
-least one eligible session exists; the check is `PASS` only when every check
-passes. Synthetic tests cover this; no production canary is run here.
+least one eligible session exists; the check is `PASS` only when the exact
+structured canary check set is present with boolean true values. Synthetic
+tests cover this; no production canary is run here.
 
 #### Backup erasure adapter or explicit operator waiver
 
@@ -682,21 +719,24 @@ Full database dump erasure is not claimed by that adapter.
 ```bash
 # Working adapter path: probe the configured adapter.
 unified-context-core ops backup-adapter probe \
-  --config "$UC_CONFIG" --json > "$UC_ERASURE_PROBE_REPORT"
+  --config "$UC_CONFIG" --key-file "$UC_REPORT_KEY_FILE" \
+  --json > "$UC_ERASURE_PROBE_REPORT"
 
 # Or record an explicit operator waiver for unsupported backup erasure.
 unified-context-core ops erasure-waiver record \
   --output "$UC_WAIVER_RECORD" \
   --operator "$UC_OPERATOR" \
   --decision WAIVE_BACKUP_ERASURE \
-  --acknowledge-unsupported --json
+  --acknowledge-unsupported --key-file "$UC_REPORT_KEY_FILE" --json
 ```
 
 The waiver artifact records `erasure_status: UNSUPPORTED`,
 `erasure_passed: false`, `waiver_recorded: true`, and residual external
-copies, bound by `waiver_fingerprint`. Recording it requires the explicit
-decision and `--acknowledge-unsupported`; a documented UNSUPPORTED report
-alone is never treated as a passed gate.
+copies, authenticated by the keyed `waiver_fingerprint`; the probe report is
+authenticated by the keyed `probe_fingerprint`. Recording a waiver requires
+the explicit decision and `--acknowledge-unsupported`; a documented
+UNSUPPORTED report alone is never treated as a passed gate, and unkeyed or
+wrong-key probes/waivers fail the gate.
 
 #### Session enablement gates, approval, apply, rollback
 
@@ -713,32 +753,36 @@ unified-context-core ops session-enablement gates \
   --projection-report "$UC_PROJECTION_REPORT" \
   --rollback-report "$UC_ROLLBACK_REPORT" \
   --canary-report "$UC_CANARY_REPORT" \
-  --waiver "$UC_WAIVER_RECORD" --json > "$UC_GATES_REPORT"
+  --waiver "$UC_WAIVER_RECORD" --key-file "$UC_REPORT_KEY_FILE" \
+  --json > "$UC_GATES_REPORT"
 # use --erasure-probe "$UC_ERASURE_PROBE_REPORT" instead of --waiver when an adapter is working
 ```
 
 Without erasure-or-waiver the gate is `BLOCKED` with
 `BACKUP_ERASURE_OR_WAIVER_REQUIRED`; a waiver gate reports status `WAIVED`
 with `erasure_passed: false` and warning
-`BACKUP_ERASURE_UNSUPPORTED_OPERATOR_WAIVER`. A `READY_FOR_OPERATOR_APPROVAL`
-report can then be approved explicitly (the operator attests WP-E parity):
+`BACKUP_ERASURE_UNSUPPORTED_OPERATOR_WAIVER`. `WAIVED` is valid only for
+`backup_erasure`; every other gate status must be `PASS` or the report is
+rejected. A `READY_FOR_OPERATOR_APPROVAL` report can then be approved
+explicitly (the operator attests WP-E parity):
 
 ```bash
 unified-context-core ops session-enablement approve \
   --gate-report "$UC_GATES_REPORT" \
   --output "$UC_APPROVAL_RECORD" \
   --operator "$UC_OPERATOR" \
-  --wp-e-parity-verified --json
+  --wp-e-parity-verified --key-file "$UC_REPORT_KEY_FILE" --json
 
 unified-context-core ops session-enablement apply \
   --config "$UC_CONFIG" \
   --settings examples/homelab/session-enablement.json \
   --gate-report "$UC_GATES_REPORT" \
   --approval "$UC_APPROVAL_RECORD" \
-  --output "$UC_NEXT_CONFIG" --json
+  --output "$UC_NEXT_CONFIG" --key-file "$UC_REPORT_KEY_FILE" --json
 ```
 
-`apply` validates the approval fingerprint, gate fingerprint, READY status
+`apply` verifies the keyed approval and gate fingerprints (unkeyed legacy,
+unsigned, or wrong-key artifacts fail closed), READY status
 (derived from every individual gate status and required gate fields),
 approval/gate freshness (default 24 hour bounded policy with injectable clock
 for tests; stale, future, naive, or invalid timestamps are rejected), explicit

@@ -38,6 +38,12 @@ from ..connectors.conversation_archive import (
 from ..connectors.registry import collect_source
 from ..errors import CoreError, ErrorCode
 from ..models import CoreConfig, SourceConfig
+from ..report_auth import (
+    ReportAuthenticationError,
+    load_report_signing_key,
+    verify_keyed_fingerprint,
+    with_keyed_fingerprint,
+)
 from ..policy.reduction import (
     ReductionContext,
     apply_reduction,
@@ -77,6 +83,20 @@ D7_CITATION_FORMAT = (
 )
 D7_FUTURE_SKEW_SECONDS = 300
 REPORT_FINGERPRINT_FIELD = "report_fingerprint"
+MANIFEST_FINGERPRINT_FIELD = "manifest_fingerprint"
+CANARY_CHECK_NAMES = frozenset(
+    {
+        "baseline_readable",
+        "baseline_activated",
+        "filtered_activated",
+        "tombstoned_removed",
+        "tombstoned_absent_from_generation",
+        "remaining_sessions_present",
+        "rollback_filtered",
+        "original_unchanged",
+        "tombstone_survives_rollback",
+    }
+)
 _BUILD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_JSON_BYTES = 8 * 1024 * 1024
@@ -122,15 +142,35 @@ def _utc_now_iso() -> str:
     return _utc_now().replace(microsecond=0).isoformat()
 
 
-def _with_report_fingerprint(payload: dict[str, object]) -> dict[str, object]:
-    body = {
-        key: value
-        for key, value in payload.items()
-        if key != REPORT_FINGERPRINT_FIELD
-    }
-    result = dict(payload)
-    result[REPORT_FINGERPRINT_FIELD] = _sha256_text(_canonical_json(body))
-    return result
+def _load_signing_key(key_file: str | Path | None) -> bytes:
+    try:
+        return load_report_signing_key(key_file)
+    except ReportAuthenticationError as exc:
+        raise _error(
+            exc.reason,
+            str(exc),
+            field_name=exc.field_name,
+        ) from None
+
+
+def _with_report_fingerprint(
+    payload: dict[str, object], *, signing_key: bytes
+) -> dict[str, object]:
+    return with_keyed_fingerprint(
+        payload,
+        REPORT_FINGERPRINT_FIELD,
+        signing_key=signing_key,
+    )
+
+
+def _with_manifest_fingerprint(
+    payload: dict[str, object], *, signing_key: bytes
+) -> dict[str, object]:
+    return with_keyed_fingerprint(
+        payload,
+        MANIFEST_FINGERPRINT_FIELD,
+        signing_key=signing_key,
+    )
 
 
 def _read_json_object(path: str | Path, *, label: str, reason: str) -> dict[str, object]:
@@ -990,9 +1030,11 @@ def preflight_archive_projection(
     expected_conversations: int | None = None,
     expected_turns: int | None = None,
     synthetic_only: bool = False,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Read-only preflight/dry-run of a canonical archive projection."""
 
+    signing_key = _load_signing_key(key_file)
     d7 = load_d7_decision(d7_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
@@ -1020,7 +1062,7 @@ def preflight_archive_projection(
         work_dir=None,
     )
     report["generated_at"] = _utc_now_iso()
-    return _with_report_fingerprint(report)
+    return _with_report_fingerprint(report, signing_key=signing_key)
 
 
 def _build_generation(
@@ -1036,6 +1078,7 @@ def _build_generation(
     authorize_reduction: bool,
     tombstones_path: Path | None,
     d7: Mapping[str, object],
+    signing_key: bytes,
     expected_conversations: int | None = None,
     expected_turns: int | None = None,
     is_canary: bool = False,
@@ -1299,8 +1342,11 @@ def _build_generation(
     }
     assert_content_safe_plan({"reduction": plan_payload})
     projection_path = generation_dir / PROJECTION_MANIFEST_NAME
+    signed_projection_payload = _with_manifest_fingerprint(
+        projection_payload, signing_key=signing_key
+    )
     projected_bytes = (
-        json.dumps(projection_payload, sort_keys=True, indent=2) + "\n"
+        json.dumps(signed_projection_payload, sort_keys=True, indent=2) + "\n"
     ).encode("utf-8")
     temp_path = generation_dir / f".{PROJECTION_MANIFEST_NAME}.{os.getpid()}.tmp"
     try:
@@ -1366,9 +1412,11 @@ def build_archive_projection(
     expected_conversations: int | None = None,
     expected_turns: int | None = None,
     synthetic_only: bool = False,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Build a deterministic reduced archive projection generation."""
 
+    signing_key = _load_signing_key(key_file)
     d7 = load_d7_decision(d7_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
@@ -1430,6 +1478,7 @@ def build_archive_projection(
         authorize_reduction=authorize_reduction,
         tombstones_path=tombstones_path,
         d7=d7,
+        signing_key=signing_key,
         expected_conversations=expected_conversations,
         expected_turns=expected_turns,
     )
@@ -1450,7 +1499,7 @@ def build_archive_projection(
     else:
         report["activation"] = None
     report["generated_at"] = _utc_now_iso()
-    return _with_report_fingerprint(report)
+    return _with_report_fingerprint(report, signing_key=signing_key)
 
 
 def _projection_manifest_path(work_dir: Path, build_id: str) -> Path:
@@ -1501,6 +1550,8 @@ def _verify_projection_generation(
     work_dir: Path,
     build_id: str,
     manifest: Mapping[str, object],
+    *,
+    signing_key: bytes,
 ) -> tuple[dict[str, object], Path, str]:
     """Verify projection manifest archive/D7 binding and generation hash."""
 
@@ -1612,6 +1663,16 @@ def _verify_projection_generation(
             "archive projection database identity does not match the projection manifest",
             field_name="generation",
         )
+    if not verify_keyed_fingerprint(
+        manifest,
+        MANIFEST_FINGERPRINT_FIELD,
+        signing_key=signing_key,
+    ):
+        raise _error(
+            "PROJECTION_MANIFEST_SIGNATURE_INVALID",
+            "archive projection manifest authentication is invalid",
+            field_name="projection_manifest",
+        )
     return dict(generation_meta), db_path, actual_sha
 
 
@@ -1621,9 +1682,11 @@ def rollback_archive_generation(
     work_dir: str | Path,
     build_id: str,
     synthetic_only: bool = False,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Roll back the active archive projection to an earlier generation."""
 
+    signing_key = _load_signing_key(key_file)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     target_work = Path(work_dir)
@@ -1635,7 +1698,7 @@ def rollback_archive_generation(
         )
     manifest = _load_projection_manifest(target_work, build_id)
     generation_meta, _db_path, actual_sha = _verify_projection_generation(
-        target_work, build_id, manifest
+        target_work, build_id, manifest, signing_key=signing_key
     )
     projection_config = replace(
         config,
@@ -1691,7 +1754,7 @@ def rollback_archive_generation(
             "db_sha256": getattr(result.activation_result, "db_sha256", None),
         }
     report["generated_at"] = _utc_now_iso()
-    return _with_report_fingerprint(report)
+    return _with_report_fingerprint(report, signing_key=signing_key)
 
 
 def drop_archive_generation(
@@ -1701,9 +1764,11 @@ def drop_archive_generation(
     build_id: str,
     confirm_drop: bool = False,
     synthetic_only: bool = False,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Drop a non-active archive projection generation after verification."""
 
+    signing_key = _load_signing_key(key_file)
     if not confirm_drop:
         raise _error(
             "DROP_CONFIRMATION_REQUIRED",
@@ -1721,7 +1786,7 @@ def drop_archive_generation(
         )
     manifest = _load_projection_manifest(target_work, build_id)
     generation_meta, _db_path, actual_sha = _verify_projection_generation(
-        target_work, build_id, manifest
+        target_work, build_id, manifest, signing_key=signing_key
     )
     projection_config = replace(
         config,
@@ -1767,7 +1832,7 @@ def drop_archive_generation(
         "synthetic_only": bool(synthetic_only),
     }
     report["generated_at"] = _utc_now_iso()
-    return _with_report_fingerprint(report)
+    return _with_report_fingerprint(report, signing_key=signing_key)
 
 
 def run_tombstone_canary(
@@ -1782,6 +1847,7 @@ def run_tombstone_canary(
     built_at: str | None = None,
     source_id: str = "archive-main",
     synthetic_only: bool = False,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Run the isolated tombstone canary against a canonical archive.
 
@@ -1789,6 +1855,7 @@ def run_tombstone_canary(
     production projection or production tombstone store.
     """
 
+    signing_key = _load_signing_key(key_file)
     d7 = load_d7_decision(d7_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
@@ -1861,6 +1928,7 @@ def run_tombstone_canary(
         authorize_reduction=authorize_reduction,
         tombstones_path=canary_tombstones,
         d7=d7,
+        signing_key=signing_key,
         is_canary=True,
     )
     baseline_ids = {
@@ -1911,6 +1979,7 @@ def run_tombstone_canary(
         authorize_reduction=authorize_reduction,
         tombstones_path=canary_tombstones,
         d7=d7,
+        signing_key=signing_key,
         is_canary=True,
     )
     filtered_activation = activation.activate("canary-filtered")
@@ -1982,6 +2051,7 @@ def run_tombstone_canary(
         for turn in after_all
     )
     passed = all(checks.values())
+    assert frozenset(checks) == CANARY_CHECK_NAMES
     report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "kind": CANARY_KIND,
@@ -2035,7 +2105,7 @@ def run_tombstone_canary(
         "synthetic_only": bool(synthetic_only),
     }
     report["generated_at"] = _utc_now_iso()
-    return _with_report_fingerprint(report)
+    return _with_report_fingerprint(report, signing_key=signing_key)
 
 
 def is_erasure_waiver_document(payload: object) -> bool:
@@ -2044,6 +2114,7 @@ def is_erasure_waiver_document(payload: object) -> bool:
 
 __all__ = [
     "BUILD_KIND",
+    "CANARY_CHECK_NAMES",
     "CANARY_KIND",
     "D7_ALLOWED_SCHEME",
     "D7_CITATION_FORMAT",

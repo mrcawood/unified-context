@@ -224,6 +224,7 @@ def add_ops_parser(subparsers) -> None:
             sub.add_argument("--synthetic-only", action="store_true")
         if name == "drop":
             sub.add_argument("--confirm-drop", action="store_true")
+        sub.add_argument("--key-file", required=True)
         sub.add_argument("--json", action="store_true")
 
     enable = ops_sub.add_parser(
@@ -244,6 +245,7 @@ def add_ops_parser(subparsers) -> None:
     gates.add_argument("--canary-report", required=True)
     gates.add_argument("--erasure-probe")
     gates.add_argument("--waiver")
+    gates.add_argument("--key-file", required=True)
     gates.add_argument("--json", action="store_true")
     approve = enable_sub.add_parser(
         "approve", help="record an operator approval for READY gates"
@@ -254,6 +256,7 @@ def add_ops_parser(subparsers) -> None:
     approve.add_argument("--wp-e-parity-verified", action="store_true")
     approve.add_argument("--note", default="")
     approve.add_argument("--timestamp")
+    approve.add_argument("--key-file", required=True)
     approve.add_argument("--json", action="store_true")
     apply_cmd = enable_sub.add_parser(
         "apply", help="write a validated config with sessions enabled"
@@ -263,6 +266,7 @@ def add_ops_parser(subparsers) -> None:
     apply_cmd.add_argument("--gate-report", required=True)
     apply_cmd.add_argument("--approval", required=True)
     apply_cmd.add_argument("--output", required=True)
+    apply_cmd.add_argument("--key-file", required=True)
     apply_cmd.add_argument("--json", action="store_true")
     rollback_cmd = enable_sub.add_parser(
         "rollback", help="write a validated config with sessions disabled"
@@ -281,6 +285,7 @@ def add_ops_parser(subparsers) -> None:
     )
     probe_cmd = adapter_sub.add_parser("probe", help="probe adapter readiness")
     probe_cmd.add_argument("--config", required=True)
+    probe_cmd.add_argument("--key-file", required=True)
     probe_cmd.add_argument("--json", action="store_true")
 
     waiver = ops_sub.add_parser(
@@ -299,6 +304,7 @@ def add_ops_parser(subparsers) -> None:
     waiver_record.add_argument("--note", default="")
     waiver_record.add_argument("--recorded-at")
     waiver_record.add_argument("--acknowledge-unsupported", action="store_true")
+    waiver_record.add_argument("--key-file", required=True)
     waiver_record.add_argument("--json", action="store_true")
 
 
@@ -531,6 +537,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 expected_conversations=args.expected_conversations,
                 expected_turns=args.expected_turns,
                 synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
             )
             _emit(report)
             return 0 if report.get("status") == "PASS" else 1
@@ -549,6 +556,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 expected_conversations=args.expected_conversations,
                 expected_turns=args.expected_turns,
                 synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
             )
             _emit(report)
             return 0 if report.get("status") in {"BUILT", "ACTIVATED"} else 1
@@ -564,6 +572,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 built_at=args.built_at,
                 source_id=args.source_id,
                 synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
             )
             _emit(report)
             return 0 if report.get("status") == "PASS" else 1
@@ -573,6 +582,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 work_dir=args.work_dir,
                 build_id=args.build_id,
                 synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
             )
             _emit(report)
             return 0 if report.get("status") == "ROLLED_BACK" else 1
@@ -583,6 +593,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 build_id=args.build_id,
                 confirm_drop=bool(args.confirm_drop),
                 synthetic_only=bool(args.synthetic_only),
+                key_file=args.key_file,
             )
             _emit(report)
             return 0 if report.get("status") == "DROPPED" else 1
@@ -606,6 +617,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 canary_report_path=args.canary_report,
                 erasure_probe_path=args.erasure_probe,
                 waiver_path=args.waiver,
+                key_file=args.key_file,
             )
             _emit(report)
             return 0 if report.get("ready_for_operator_approval") else 1
@@ -617,6 +629,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 wp_e_parity_verified=bool(args.wp_e_parity_verified),
                 note=args.note,
                 timestamp=args.timestamp,
+                key_file=args.key_file,
             )
             _emit(report)
             return 0
@@ -627,6 +640,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 gate_report_path=args.gate_report,
                 approval_path=args.approval,
                 output_path=args.output,
+                key_file=args.key_file,
             )
             _emit(report)
             return 0
@@ -649,6 +663,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         report = probe_backup_adapter(
             config.sessions.backup_adapter,
             config.sessions.backup_adapter_options,
+            key_file=args.key_file,
         )
         _emit(report)
         return 0 if report.get("status") == "READY" else 1
@@ -665,6 +680,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             scope=args.scope,
             recorded_at=args.recorded_at,
             acknowledge_unsupported=bool(args.acknowledge_unsupported),
+            key_file=args.key_file,
         )
         _emit(report)
         return 0

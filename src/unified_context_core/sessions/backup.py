@@ -27,6 +27,12 @@ import stat
 from typing import Iterable, Mapping, Protocol
 
 from ..identity import MAX_SESSION_ID_CHARS, validate_native_id, validate_silo
+from ..report_auth import (
+    ReportAuthenticationError,
+    load_report_signing_key,
+    verify_keyed_fingerprint,
+    with_keyed_fingerprint,
+)
 
 PENDING_PRODUCER = "PENDING_PRODUCER"
 ACKNOWLEDGED = "ACKNOWLEDGED"
@@ -67,15 +73,33 @@ def _sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _with_probe_fingerprint(payload: dict[str, object]) -> dict[str, object]:
-    body = {
-        key: value
-        for key, value in payload.items()
-        if key != "probe_fingerprint"
-    }
-    result = dict(payload)
-    result["probe_fingerprint"] = _sha256_text(_canonical_json(body))
-    return result
+def _with_probe_fingerprint(
+    payload: dict[str, object], *, signing_key: bytes
+) -> dict[str, object]:
+    return with_keyed_fingerprint(
+        payload, "probe_fingerprint", signing_key=signing_key
+    )
+
+
+def _resolve_signing_key(
+    signing_key: bytes | None,
+    key_file: str | Path | None,
+) -> bytes:
+    if signing_key is not None and key_file is not None:
+        raise ValueError("provide signing_key or key_file, not both")
+    if key_file is not None:
+        return load_report_signing_key(key_file)
+    if signing_key is None:
+        raise ReportAuthenticationError(
+            "REPORT_SIGNING_KEY_REQUIRED",
+            "report signing key file is required",
+        )
+    if not isinstance(signing_key, (bytes, bytearray)) or not bytes(signing_key):
+        raise ReportAuthenticationError(
+            "REPORT_SIGNING_KEY_INVALID",
+            "report signing key is invalid",
+        )
+    return bytes(signing_key)
 
 
 @dataclass(frozen=True)
@@ -539,6 +563,8 @@ def backup_adapter_binding(
 def probe_backup_adapter(
     backup_adapter: str | None,
     options: Mapping[str, object] | None = None,
+    *,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Content-safe probe of a configured backup adapter.
 
@@ -547,6 +573,7 @@ def probe_backup_adapter(
     session; actual erasure happens on session delete.
     """
 
+    signing_key = _resolve_signing_key(None, key_file)
     base: dict[str, object] = {
         "schema_version": "1.0.0",
         "kind": "backup-adapter-probe",
@@ -570,7 +597,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return _with_probe_fingerprint(base)
+        return _with_probe_fingerprint(base, signing_key=signing_key)
     if backup_adapter not in SUPPORTED_BACKUP_ADAPTERS:
         base.update(
             {
@@ -580,7 +607,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return _with_probe_fingerprint(base)
+        return _with_probe_fingerprint(base, signing_key=signing_key)
     root = (options or {}).get("root")
     if not isinstance(root, str) or not root:
         base.update(
@@ -591,7 +618,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return _with_probe_fingerprint(base)
+        return _with_probe_fingerprint(base, signing_key=signing_key)
     store = LocalSessionBackupStore(Path(root))
     try:
         loaded = store._load_index()
@@ -604,7 +631,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return _with_probe_fingerprint(base)
+        return _with_probe_fingerprint(base, signing_key=signing_key)
     entries = loaded["entries"]
     assert isinstance(entries, list)
     base.update(
@@ -620,7 +647,7 @@ def probe_backup_adapter(
             "erasure_passed": False,
         }
     )
-    return _with_probe_fingerprint(base)
+    return _with_probe_fingerprint(base, signing_key=signing_key)
 
 
 def _validate_operator(value: object) -> str:
@@ -651,6 +678,7 @@ def record_backup_erasure_waiver(
     scope: str = "managed-backups",
     recorded_at: str | None = None,
     acknowledge_unsupported: bool = False,
+    key_file: str | Path | None = None,
 ) -> dict[str, object]:
     """Persist an explicit operator waiver for unsupported backup erasure.
 
@@ -659,6 +687,7 @@ def record_backup_erasure_waiver(
     erasure succeeded or the gate was verified.
     """
 
+    signing_key = _resolve_signing_key(None, key_file)
     if decision != WAIVE_BACKUP_ERASURE:
         raise ValueError(
             "decision must be WAIVE_BACKUP_ERASURE"
@@ -692,7 +721,9 @@ def record_backup_erasure_waiver(
         "note": note,
         "content_safe": True,
     }
-    artifact["waiver_fingerprint"] = _sha256_text(_canonical_json(artifact))
+    artifact["waiver_fingerprint"] = with_keyed_fingerprint(
+        artifact, "waiver_fingerprint", signing_key=signing_key
+    )["waiver_fingerprint"]
     target = Path(output_path)
     if target.is_symlink():
         raise ValueError("waiver output must not be a symlink")
@@ -711,9 +742,15 @@ def record_backup_erasure_waiver(
     return artifact
 
 
-def validate_backup_erasure_waiver(payload: object) -> dict[str, object]:
-    """Validate an operator waiver record and its content-safe fingerprint."""
+def validate_backup_erasure_waiver(
+    payload: object,
+    *,
+    signing_key: bytes | None = None,
+    key_file: str | Path | None = None,
+) -> dict[str, object]:
+    """Validate an operator waiver record and its keyed authentication."""
 
+    resolved_key = _resolve_signing_key(signing_key, key_file)
     if not isinstance(payload, Mapping):
         raise ValueError("backup erasure waiver must be an object")
     if payload.get("schema_version") != ERASURE_WAIVER_SCHEMA_VERSION:
@@ -743,11 +780,12 @@ def validate_backup_erasure_waiver(payload: object) -> dict[str, object]:
         raise ValueError("backup erasure waiver must record residual copies")
     if payload.get("content_safe") is not True:
         raise ValueError("backup erasure waiver must be content-safe")
-    body = {key: value for key, value in payload.items() if key != "waiver_fingerprint"}
-    expected = _sha256_text(_canonical_json(body))
     supplied = payload.get("waiver_fingerprint")
-    if not isinstance(supplied, str) or supplied != expected:
+    if not verify_keyed_fingerprint(
+        payload, "waiver_fingerprint", signing_key=resolved_key
+    ):
         raise ValueError("backup erasure waiver fingerprint does not match")
+    assert isinstance(supplied, str)
     return {
         "valid": True,
         "operator": str(payload.get("operator")),
@@ -765,7 +803,12 @@ def validate_backup_erasure_waiver(payload: object) -> dict[str, object]:
     }
 
 
-def load_backup_erasure_waiver(path: str | Path) -> dict[str, object]:
+def load_backup_erasure_waiver(
+    path: str | Path,
+    *,
+    signing_key: bytes | None = None,
+    key_file: str | Path | None = None,
+) -> dict[str, object]:
     target = Path(path)
     try:
         info = target.lstat()
@@ -779,7 +822,9 @@ def load_backup_erasure_waiver(path: str | Path) -> dict[str, object]:
         payload = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         raise ValueError("backup erasure waiver is not valid JSON") from None
-    return validate_backup_erasure_waiver(payload)
+    return validate_backup_erasure_waiver(
+        payload, signing_key=signing_key, key_file=key_file
+    )
 
 
 __all__ = [
