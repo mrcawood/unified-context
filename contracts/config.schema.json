@@ -501,6 +501,9 @@
                 }
               ]
             },
+            "backup_adapter_options": {
+              "type": "object"
+            },
             "canonical_producer_order": {
               "anyOf": [
                 {
