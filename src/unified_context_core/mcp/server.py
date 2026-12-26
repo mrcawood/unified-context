@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import threading
 from typing import Callable, Sequence
 
 from ..api import ContextService
@@ -27,8 +28,25 @@ def build_server(
     if FastMCP is None:
         raise RuntimeError("mcp is not installed")
 
-    def service() -> ContextService:
-        return service_factory() if callable(service_factory) else service_factory
+    resolved_service: ContextService | None
+    service_resolved = False
+    service_lock = threading.Lock()
+    if callable(service_factory):
+        resolved_service = None
+
+        def service() -> ContextService:
+            nonlocal resolved_service, service_resolved
+            with service_lock:
+                if not service_resolved:
+                    resolved_service = service_factory()
+                    service_resolved = True
+                return resolved_service
+    else:
+        resolved_service = service_factory
+        service_resolved = True
+
+        def service() -> ContextService:
+            return resolved_service  # type: ignore[return-value]
 
     mcp = FastMCP(name)
 
@@ -149,6 +167,17 @@ def build_server(
         context_get_session_v1,
     ):
         mcp.tool()(function)
+
+    original_run = mcp.run
+
+    def run_with_cleanup(*args, **kwargs):
+        try:
+            return original_run(*args, **kwargs)
+        finally:
+            if service_resolved:
+                tool_impl.close_reader(resolved_service)
+
+    mcp.run = run_with_cleanup  # type: ignore[method-assign]
     return mcp
 
 
@@ -171,19 +200,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     transport = service.config.runtime.transport
     validated = validate_transport_security(transport)
     server = build_server(service)
-    if validated.mode == "stdio":
-        server.run(transport="stdio")
-        return 0
-    if validated.mode == "loopback":
-        server.settings.host = validated.bind_address or "127.0.0.1"
-        server.run(transport="streamable-http")
-        return 0
-    raise CoreError(
-        ErrorCode.POLICY_VIOLATION,
-        "non-loopback serving requires an adapter-local authenticator",
-        field_name="runtime.transport",
-        reason="AUTHN_UNRESOLVED",
-    )
+    try:
+        if validated.mode == "stdio":
+            server.run(transport="stdio")
+            return 0
+        if validated.mode == "loopback":
+            server.settings.host = validated.bind_address or "127.0.0.1"
+            server.run(transport="streamable-http")
+            return 0
+        raise CoreError(
+            ErrorCode.POLICY_VIOLATION,
+            "non-loopback serving requires an adapter-local authenticator",
+            field_name="runtime.transport",
+            reason="AUTHN_UNRESOLVED",
+        )
+    finally:
+        tool_impl.close_reader(service)
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised via subprocess

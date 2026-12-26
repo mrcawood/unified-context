@@ -743,11 +743,9 @@ def _index_plan(args: argparse.Namespace) -> int:
         plan.prune_plan
         and (plan.prune_plan.absence_candidates or plan.prune_plan.explicit_deletions)
     )
-    from .storage.activation import first_prune_required as history_requires_first
-
     first_prune_needed = bool(
         removals_present
-        and history_requires_first(work_dir / "prune-history.json")
+        and _first_prune_required_for(config, work_dir)
     )
     if plan.prune_plan is not None:
         plan = replace(
@@ -898,6 +896,22 @@ def _resolve_work_dir(args: argparse.Namespace, config: object) -> Path:
     return Path.cwd()
 
 
+def _index_backend(config: object) -> str:
+    return str(getattr(getattr(config, "index", None), "backend", "sqlite"))
+
+
+def _is_postgres_backend(config: object) -> bool:
+    return _index_backend(config) == "postgres"
+
+
+def _postgres_backend(config: object, policy: object, work_dir: Path):
+    from .storage.postgres import PostgresBackend
+
+    return PostgresBackend(
+        config=config, policy=policy, work_dir=work_dir
+    )
+
+
 def _default_policy(config: object) -> object:
     return _policy_for_scope(
         config.policy_scopes[config.default_policy_ref]  # type: ignore[attr-defined]
@@ -1017,6 +1031,23 @@ def _active_planning_state(
 ) -> tuple[tuple[object, ...], object | None]:
     """Read active v3 or regular-legacy records without writing either."""
 
+    if _is_postgres_backend(config):
+        from .storage.postgres import PostgresIndexReader
+
+        reader = PostgresIndexReader(
+            None, config=config, policy=policy
+        )
+        try:
+            try:
+                metadata = reader.metadata()
+                return tuple(reader.all_documents()), metadata
+            except CoreError as exc:
+                if exc.code == ErrorCode.INDEX_UNAVAILABLE:
+                    return (), None
+                raise
+        finally:
+            reader.close()
+
     from .storage.activation import SQLiteActivation
 
     state = SQLiteActivation(config, work_dir, policy=policy)._active_state()
@@ -1027,6 +1058,26 @@ def _active_planning_state(
     if state.get("kind") == "legacy":
         return tuple(state.get("documents", ())), None
     return (), None
+
+
+def _first_prune_required_for(
+    config: object,
+    work_dir: Path,
+    *,
+    backend: object | None = None,
+) -> bool:
+    if _is_postgres_backend(config):
+        if backend is not None:
+            return bool(backend.activation.first_prune_required())  # type: ignore[attr-defined]
+        policy = _default_policy(config)
+        temp_backend = _postgres_backend(config, policy, work_dir)
+        try:
+            return bool(temp_backend.activation.first_prune_required())
+        finally:
+            temp_backend.close()
+    from .storage.activation import first_prune_required
+
+    return bool(first_prune_required(work_dir / "prune-history.json"))
 
 
 def _generation_path(work_dir: Path, build_id: str) -> Path:
@@ -1066,7 +1117,6 @@ def _source_complete(metadata: object) -> bool:
 def _index_build(args: argparse.Namespace) -> int:
     from .connectors.base import SystemClock, publication_gate
     from .sessions.tombstones import TombstoneStore
-    from .storage.activation import first_prune_required
     from .storage.build_planner import (
         StorageBuildPlanner,
         metadata_for_plan,
@@ -1082,57 +1132,70 @@ def _index_build(args: argparse.Namespace) -> int:
     tombstones = TombstoneStore(
         getattr(getattr(config, "sessions", None), "tombstones_path", None)
     )
-    batches = _collect_batches(config, clock, tombstones)
-    gate_ok, gate_warnings = publication_gate(tuple(batches))
-    active_documents, active_metadata = _active_planning_state(
-        config, work_dir, policy
+    backend = (
+        _postgres_backend(config, policy, work_dir)
+        if _is_postgres_backend(config)
+        else None
     )
-    first_prune_needed = first_prune_required(work_dir / "prune-history.json")
-    build_id = _new_build_id("build")
-    stores, realms = operational_coverage(
-        config,
-        work_dir,
-        active_build_id=(
-            active_metadata.index_build_id if active_metadata is not None else None
-        ),
-        target_build_id=build_id,
-    )
-    planner = StorageBuildPlanner(
-        silo=config.silo,
-        first_prune_required=first_prune_needed,
-        extra_store_ids=stores,
-        extra_realm_ids=realms,
-    )
-    plan = planner.plan(
-        active_documents,
-        tuple(batches),
-        tombstones=tombstones,
-        sources=config.sources,
-    )
-    if not gate_ok and "REQUIRED_SOURCE_INCOMPLETE" not in plan.warnings:
-        plan = replace(
-            plan,
-            publishable=False,
-            warnings=tuple(dict.fromkeys((*plan.warnings, *gate_warnings))),
+    try:
+        batches = _collect_batches(config, clock, tombstones)
+        gate_ok, gate_warnings = publication_gate(tuple(batches))
+        active_documents, active_metadata = _active_planning_state(
+            config, work_dir, policy
         )
-    prune_plan = replace(plan.prune_plan, build_id=build_id)
-    plan = replace(plan, prune_plan=prune_plan)
-    metadata = metadata_for_plan(
-        build_id=build_id,
-        built_at=clock.now().isoformat(),
-        config=config,
-        policy_fingerprint=policy.describe().fingerprint,
-        plan=plan,
-        documents=plan.documents,
-        turns=plan.turns,
-    )
-    generation_dir = work_dir / "generations" / build_id
-    writer = SQLiteIndexWriter(policy=policy)
-    receipt = writer.build(
-        plan, plan.documents, plan.turns, metadata, generation_dir
-    )
-    _emit(receipt.to_dict())
-    return 0
+        first_prune_needed = _first_prune_required_for(
+            config, work_dir, backend=backend
+        )
+        build_id = _new_build_id("build")
+        stores, realms = operational_coverage(
+            config,
+            work_dir,
+            active_build_id=(
+                active_metadata.index_build_id
+                if active_metadata is not None
+                else None
+            ),
+            target_build_id=build_id,
+        )
+        planner = StorageBuildPlanner(
+            silo=config.silo,
+            first_prune_required=first_prune_needed,
+            extra_store_ids=stores,
+            extra_realm_ids=realms,
+        )
+        plan = planner.plan(
+            active_documents,
+            tuple(batches),
+            tombstones=tombstones,
+            sources=config.sources,
+        )
+        if not gate_ok and "REQUIRED_SOURCE_INCOMPLETE" not in plan.warnings:
+            plan = replace(
+                plan,
+                publishable=False,
+                warnings=tuple(dict.fromkeys((*plan.warnings, *gate_warnings))),
+            )
+        prune_plan = replace(plan.prune_plan, build_id=build_id)
+        plan = replace(plan, prune_plan=prune_plan)
+        metadata = metadata_for_plan(
+            build_id=build_id,
+            built_at=clock.now().isoformat(),
+            config=config,
+            policy_fingerprint=policy.describe().fingerprint,
+            plan=plan,
+            documents=plan.documents,
+            turns=plan.turns,
+        )
+        generation_dir = work_dir / "generations" / build_id
+        writer = backend.writer if backend is not None else SQLiteIndexWriter(policy=policy)
+        receipt = writer.build(
+            plan, plan.documents, plan.turns, metadata, generation_dir
+        )
+        _emit(receipt.to_dict())
+        return 0
+    finally:
+        if backend is not None:
+            backend.close()
 
 
 def _index_validate(args: argparse.Namespace) -> int:
@@ -1140,6 +1203,7 @@ def _index_validate(args: argparse.Namespace) -> int:
 
     loaded = _load_cli_config(args)
     config = loaded.config
+    policy = _default_policy(config)
     targets = []
     if args.index_path:
         targets.append("index")
@@ -1164,13 +1228,31 @@ def _index_validate(args: argparse.Namespace) -> int:
             }
         )
         return 2
+    if _is_postgres_backend(config):
+        from .storage.postgres import generation_locator
+
+        work_dir = _resolve_work_dir(args, config)
+        backend = _postgres_backend(config, policy, work_dir)
+        try:
+            if args.index_path:
+                target = str(args.index_path)
+            elif args.active:
+                reader = backend.reader_for(None)
+                target = generation_locator(reader.generation_id())
+                reader.close()
+            else:
+                target = generation_locator(str(args.build_id))
+            report = backend.admin.validate(target)
+        finally:
+            backend.close()
+        _emit(report.to_dict())
+        return 0 if report.valid else 1
     if args.index_path:
         target = Path(args.index_path)
     elif args.active:
         target = Path(config.index.path)
     else:
         target = _generation_path(Path(args.work_dir), str(args.build_id))
-    policy = _default_policy(config)
     report = SQLiteIndexAdmin(policy=policy).validate(target)
     _emit(report.to_dict())
     return 0 if report.valid else 1
@@ -1203,7 +1285,6 @@ def _index_prune(args: argparse.Namespace) -> int:
     from .connectors.base import BuildPlan, SystemClock
     from .models import PruneOutcome
     from .storage.activation import (
-        first_prune_required,
         load_prune_history,
         write_prune_history,
     )
@@ -1219,183 +1300,216 @@ def _index_prune(args: argparse.Namespace) -> int:
     config = loaded.config
     work_dir = _resolve_work_dir(args, config)
     policy = _default_policy(config)
-    _, active_metadata = _active_planning_state(config, work_dir, policy)
-    target = _generation_path(work_dir, args.build_id)
-    validation = SQLiteIndexAdmin(policy=policy).validate(target)
-    if not validation.valid:
-        _emit(
-            {
-                "error": {
-                    "code": "INDEX_CORRUPT",
-                    "message": "source generation failed validation",
-                    "retryable": False,
-                    "details": {"reason": "TARGET_VALIDATION_FAILED"},
-                },
-                "validation": validation.to_dict(),
-            }
-        )
-        return 2
-    reader = SQLiteIndexReader(target, policy=policy)
+    postgres = _is_postgres_backend(config)
+    backend = (
+        _postgres_backend(config, policy, work_dir) if postgres else None
+    )
     try:
-        metadata = reader.metadata()
-        documents = reader.all_documents()
-        turns = reader.all_turns()
-        session_states = reader.session_source_states()
-        conflicts = reader.session_conflicts()
-    finally:
-        reader.close()
-    plan = metadata.prune_plan
-    removals = bool(plan.absence_candidates or plan.explicit_deletions)
-    if not removals:
-        _emit(
+        _, active_metadata = _active_planning_state(config, work_dir, policy)
+        if postgres:
+            from .storage.postgres import generation_locator
+
+            target = generation_locator(str(args.build_id))
+            validation = backend.admin.validate(target)  # type: ignore[union-attr]
+        else:
+            target = _generation_path(work_dir, args.build_id)
+            validation = SQLiteIndexAdmin(policy=policy).validate(target)
+        if not validation.valid:
+            _emit(
+                {
+                    "error": {
+                        "code": "INDEX_CORRUPT",
+                        "message": "source generation failed validation",
+                        "retryable": False,
+                        "details": {"reason": "TARGET_VALIDATION_FAILED"},
+                    },
+                    "validation": validation.to_dict(),
+                }
+            )
+            return 2
+        if postgres:
+            reader = backend.reader_for(target)  # type: ignore[union-attr]
+        else:
+            reader = SQLiteIndexReader(target, policy=policy)
+        try:
+            metadata = reader.metadata()
+            documents = reader.all_documents()
+            turns = reader.all_turns()
+            session_states = reader.session_source_states()
+            conflicts = reader.session_conflicts()
+        finally:
+            reader.close()
+        plan = metadata.prune_plan
+        removals = bool(plan.absence_candidates or plan.explicit_deletions)
+        if not removals:
+            _emit(
+                {
+                    "status": "NOT_REQUESTED",
+                    "build_id": metadata.index_build_id,
+                    "source_modes": dict(metadata.build_modes),
+                    "prune_plan": plan.to_dict(),
+                    "activated": False,
+                }
+            )
+            return 0
+        if not _first_prune_required_for(
+            config, work_dir, backend=backend
+        ):
+            plan = replace(plan, first_prune_required=False)
+        else:
+            plan = replace(plan, first_prune_required=True)
+        clock = SystemClock()
+        outcome = evaluate_prune_gate(
+            plan,
+            receipt_path=args.restore_receipt,
+            restore_receipts_dir=config.restore_receipts_dir,
+            authorize_first_prune=bool(args.authorize_first_prune),
+            now=clock.now().isoformat(),
+            source_complete=_source_complete(metadata),
+        )
+        if outcome.status != "READY":
+            _emit(
+                {
+                    "error": {
+                        "code": "PRUNE_BLOCKED",
+                        "message": "source-driven removal requires restore gates",
+                        "retryable": False,
+                        "details": {"reason": outcome.status},
+                    },
+                    "prune_outcome": outcome.to_dict(),
+                }
+            )
+            return 2
+        removed = set(plan.absence_candidate_uris) | set(
+            plan.explicit_deletion_uris
+        )
+        kept = tuple(
+            document for document in documents if document.uri not in removed
+        )
+        new_build_id = _new_build_id("prune")
+        required_stores = tuple(plan.required_store_ids)
+        required_realms = tuple(plan.required_realm_ids)
+        extra_stores, extra_realms = operational_coverage(
+            config,
+            work_dir,
+            active_build_id=(
+                active_metadata.index_build_id
+                if active_metadata is not None
+                else None
+            ),
+            target_build_id=metadata.index_build_id,
+        )
+        required_stores = tuple(
+            dict.fromkeys((*required_stores, *extra_stores))
+        )
+        required_realms = tuple(
+            dict.fromkeys((*required_realms, *extra_realms))
+        )
+        transition = transition_plan(
+            documents,
+            kept,
+            source_modes=dict(metadata.build_modes),
+            build_id=new_build_id,
+            required_store_ids=required_stores,
+            required_realm_ids=required_realms,
+            first_prune_required=False,
+        )
+        pruned_outcome = PruneOutcome(
+            "PRUNED",
+            reason_codes=("PRUNE_APPLIED",),
+            restore_receipt_id=outcome.restore_receipt_id,
+            restore_receipt_expires_at=outcome.restore_receipt_expires_at,
+            first_prune_authorized=outcome.first_prune_authorized,
+        )
+        new_plan = replace(
+            transition,
+            absence_candidates=plan.absence_candidates,
+            absence_candidate_uris=tuple(plan.absence_candidate_uris),
+            explicit_deletions=plan.explicit_deletions,
+            explicit_deletion_uris=tuple(plan.explicit_deletion_uris),
+            carry_forward=plan.carry_forward,
+            first_prune_required=False,
+            outcome=pruned_outcome,
+        )
+        build_plan = BuildPlan(
+            source_modes=dict(metadata.build_modes),
+            source_requirements=dict(
+                getattr(metadata, "source_requirements", {})
+            ),
+            documents=kept,
+            turns=turns,
+            source_states=tuple(metadata.source_states),
+            session_states=tuple(session_states),
+            session_conflicts=tuple(conflicts),
+            additions=new_plan.additions,
+            updates=new_plan.updates,
+            absence_candidate_uris=new_plan.absence_candidate_uris,
+            explicit_deletion_uris=new_plan.explicit_deletion_uris,
+            carry_forward_uris=tuple(
+                document.uri
+                for document in kept
+                if document.uri not in set(new_plan.absence_candidate_uris)
+            ),
+            content_fingerprint=new_plan.content_fingerprint,
+            coverage_fingerprint=new_plan.coverage_fingerprint,
+            content_coverage_fingerprint=new_plan.content_coverage_fingerprint,
+            prune_plan=new_plan,
+            publishable=bool(getattr(metadata, "publishable", True)),
+            degraded=bool(getattr(metadata, "degraded", False)),
+            warnings=tuple(getattr(metadata, "warnings", ())),
+        )
+        new_metadata = replace(
+            metadata,
+            index_build_id=new_build_id,
+            built_at=clock.now().isoformat(),
+            source_states=tuple(metadata.source_states),
+            document_count=len(kept),
+            session_turn_count=len(turns),
+            redaction_count=sum(
+                document.redaction_count for document in kept
+            ),
+            build_modes=dict(metadata.build_modes),
+            prune_plan=new_plan,
+            content_fingerprint=new_plan.content_fingerprint,
+            coverage_fingerprint=new_plan.coverage_fingerprint,
+            content_coverage_fingerprint=new_plan.content_coverage_fingerprint,
+        )
+        generation_dir = work_dir / "generations" / new_build_id
+        writer = (
+            backend.writer  # type: ignore[union-attr]
+            if backend is not None
+            else SQLiteIndexWriter(policy=policy)
+        )
+        receipt = writer.build(
+            build_plan, kept, turns, new_metadata, generation_dir
+        )
+        if not postgres:
+            history = {
+                "first_prune_authorized": True,
+                "authorized_at": clock.now().isoformat(),
+                "source_build_id": metadata.index_build_id,
+                "pruned_build_id": new_build_id,
+                "restore_receipt_id": outcome.restore_receipt_id,
+                "removed_documents": len(removed),
+            }
+            history_path = work_dir / "prune-history.json"
+            if load_prune_history(history_path) is None:
+                write_prune_history(history_path, history)
+        payload = receipt.to_dict()
+        payload.update(
             {
-                "status": "NOT_REQUESTED",
-                "build_id": metadata.index_build_id,
-                "source_modes": dict(metadata.build_modes),
-                "prune_plan": plan.to_dict(),
+                "status": "PRUNED",
+                "source_build_id": metadata.index_build_id,
+                "removed_document_count": len(removed),
+                "prune_writes_new_generation": True,
                 "activated": False,
             }
         )
+        _emit(payload)
         return 0
-    if not first_prune_required(work_dir / "prune-history.json"):
-        plan = replace(plan, first_prune_required=False)
-    else:
-        plan = replace(plan, first_prune_required=True)
-    clock = SystemClock()
-    outcome = evaluate_prune_gate(
-        plan,
-        receipt_path=args.restore_receipt,
-        restore_receipts_dir=config.restore_receipts_dir,
-        authorize_first_prune=bool(args.authorize_first_prune),
-        now=clock.now().isoformat(),
-        source_complete=_source_complete(metadata),
-    )
-    if outcome.status != "READY":
-        _emit(
-            {
-                "error": {
-                    "code": "PRUNE_BLOCKED",
-                    "message": "source-driven removal requires restore gates",
-                    "retryable": False,
-                    "details": {"reason": outcome.status},
-                },
-                "prune_outcome": outcome.to_dict(),
-            }
-        )
-        return 2
-    removed = set(plan.absence_candidate_uris) | set(
-        plan.explicit_deletion_uris
-    )
-    kept = tuple(document for document in documents if document.uri not in removed)
-    new_build_id = _new_build_id("prune")
-    required_stores = tuple(plan.required_store_ids)
-    required_realms = tuple(plan.required_realm_ids)
-    extra_stores, extra_realms = operational_coverage(
-        config,
-        work_dir,
-        active_build_id=(
-            active_metadata.index_build_id
-            if active_metadata is not None
-            else None
-        ),
-        target_build_id=metadata.index_build_id,
-    )
-    required_stores = tuple(dict.fromkeys((*required_stores, *extra_stores)))
-    required_realms = tuple(dict.fromkeys((*required_realms, *extra_realms)))
-    transition = transition_plan(
-        documents,
-        kept,
-        source_modes=dict(metadata.build_modes),
-        build_id=new_build_id,
-        required_store_ids=required_stores,
-        required_realm_ids=required_realms,
-        first_prune_required=False,
-    )
-    pruned_outcome = PruneOutcome(
-        "PRUNED",
-        reason_codes=("PRUNE_APPLIED",),
-        restore_receipt_id=outcome.restore_receipt_id,
-        restore_receipt_expires_at=outcome.restore_receipt_expires_at,
-        first_prune_authorized=outcome.first_prune_authorized,
-    )
-    new_plan = replace(
-        transition,
-        absence_candidates=plan.absence_candidates,
-        absence_candidate_uris=tuple(plan.absence_candidate_uris),
-        explicit_deletions=plan.explicit_deletions,
-        explicit_deletion_uris=tuple(plan.explicit_deletion_uris),
-        carry_forward=plan.carry_forward,
-        first_prune_required=False,
-        outcome=pruned_outcome,
-    )
-    build_plan = BuildPlan(
-        source_modes=dict(metadata.build_modes),
-        source_requirements=dict(
-            getattr(metadata, "source_requirements", {})
-        ),
-        documents=kept,
-        turns=turns,
-        source_states=tuple(metadata.source_states),
-        session_states=tuple(session_states),
-        session_conflicts=tuple(conflicts),
-        additions=new_plan.additions,
-        updates=new_plan.updates,
-        absence_candidate_uris=new_plan.absence_candidate_uris,
-        explicit_deletion_uris=new_plan.explicit_deletion_uris,
-        carry_forward_uris=tuple(
-            document.uri
-            for document in kept
-            if document.uri not in set(new_plan.absence_candidate_uris)
-        ),
-        content_fingerprint=new_plan.content_fingerprint,
-        coverage_fingerprint=new_plan.coverage_fingerprint,
-        content_coverage_fingerprint=new_plan.content_coverage_fingerprint,
-        prune_plan=new_plan,
-        publishable=bool(getattr(metadata, "publishable", True)),
-        degraded=bool(getattr(metadata, "degraded", False)),
-        warnings=tuple(getattr(metadata, "warnings", ())),
-    )
-    new_metadata = replace(
-        metadata,
-        index_build_id=new_build_id,
-        built_at=clock.now().isoformat(),
-        source_states=tuple(metadata.source_states),
-        document_count=len(kept),
-        session_turn_count=len(turns),
-        redaction_count=sum(document.redaction_count for document in kept),
-        build_modes=dict(metadata.build_modes),
-        prune_plan=new_plan,
-        content_fingerprint=new_plan.content_fingerprint,
-        coverage_fingerprint=new_plan.coverage_fingerprint,
-        content_coverage_fingerprint=new_plan.content_coverage_fingerprint,
-    )
-    generation_dir = work_dir / "generations" / new_build_id
-    receipt = SQLiteIndexWriter(policy=policy).build(
-        build_plan, kept, turns, new_metadata, generation_dir
-    )
-    history = {
-        "first_prune_authorized": True,
-        "authorized_at": clock.now().isoformat(),
-        "source_build_id": metadata.index_build_id,
-        "pruned_build_id": new_build_id,
-        "restore_receipt_id": outcome.restore_receipt_id,
-        "removed_documents": len(removed),
-    }
-    history_path = work_dir / "prune-history.json"
-    if load_prune_history(history_path) is None:
-        write_prune_history(history_path, history)
-    payload = receipt.to_dict()
-    payload.update(
-        {
-            "status": "PRUNED",
-            "source_build_id": metadata.index_build_id,
-            "removed_document_count": len(removed),
-            "prune_writes_new_generation": True,
-            "activated": False,
-        }
-    )
-    _emit(payload)
-    return 0
+    finally:
+        if backend is not None:
+            backend.close()
 
 
 def _index_activate(args: argparse.Namespace, *, rollback: bool = False) -> int:
@@ -1408,6 +1522,32 @@ def _index_activate(args: argparse.Namespace, *, rollback: bool = False) -> int:
     config = loaded.config
     policy = _default_policy(config)
     work_dir = _resolve_work_dir(args, config)
+    if _is_postgres_backend(config):
+        backend = _postgres_backend(config, policy, work_dir)
+        try:
+            try:
+                if rollback:
+                    result = backend.activation.rollback(
+                        args.build_id,
+                        restore_receipt=args.restore_receipt,
+                        authorize_first_prune=bool(args.authorize_first_prune),
+                    )
+                else:
+                    result = backend.activation.activate(
+                        args.build_id,
+                        restore_receipt=args.restore_receipt,
+                        authorize_first_prune=bool(args.authorize_first_prune),
+                    )
+            except CoreError as exc:
+                payload = exc.to_dict()
+                if exc.code == ErrorCode.PRUNE_BLOCKED:
+                    payload["prune_outcome"] = {"status": exc.reason}
+                _emit(payload)
+                return 2
+        finally:
+            backend.close()
+        _emit(result.to_dict())
+        return 0
     activation = SQLiteActivation(
         config,
         work_dir,
@@ -1574,47 +1714,52 @@ def _serve_command(args: argparse.Namespace) -> int:
         return 2
 
     server = build_server(service)
-    if args.json:
-        index_build_id = None
-        try:
-            from .mcp.tools import build_health
+    from .mcp import tools as tool_impl
 
-            health = build_health(service)
-            health_data = health.get("data")
-            if isinstance(health_data, dict):
-                index_info = health_data.get("index")
-                if isinstance(index_info, dict):
-                    index_build_id = index_info.get("build_id")
-        except Exception:
+    try:
+        if args.json:
             index_build_id = None
+            try:
+                from .mcp.tools import build_health
+
+                health = build_health(service)
+                health_data = health.get("data")
+                if isinstance(health_data, dict):
+                    index_info = health_data.get("index")
+                    if isinstance(index_info, dict):
+                        index_build_id = index_info.get("build_id")
+            except Exception:
+                index_build_id = None
+            _emit(
+                {
+                    "status": "READY",
+                    "transport": validated.public_dict(),
+                    "pid": os.getpid(),
+                    "index_build_id": index_build_id,
+                }
+            )
+            sys.stdout.flush()
+        if validated.mode == "stdio":
+            server.run(transport="stdio")
+            return 0
+        if validated.mode == "loopback":
+            server.settings.host = validated.bind_address or "127.0.0.1"
+            server.run(transport="streamable-http")
+            return 0
+        # The CLI has no adapter-local authenticator, so this is unreachable
+        # after validation; retained as a fail-closed guard.
         _emit(
             {
-                "status": "READY",
-                "transport": validated.public_dict(),
-                "pid": os.getpid(),
-                "index_build_id": index_build_id,
+                "error": {
+                    "code": "POLICY_VIOLATION",
+                    "message": "transport is not servable",
+                    "retryable": False,
+                }
             }
         )
-        sys.stdout.flush()
-    if validated.mode == "stdio":
-        server.run(transport="stdio")
-        return 0
-    if validated.mode == "loopback":
-        server.settings.host = validated.bind_address or "127.0.0.1"
-        server.run(transport="streamable-http")
-        return 0
-    # The CLI has no adapter-local authenticator, so this is unreachable after
-    # validation; retained as a fail-closed guard.
-    _emit(
-        {
-            "error": {
-                "code": "POLICY_VIOLATION",
-                "message": "transport is not servable",
-                "retryable": False,
-            }
-        }
-    )
-    return 2
+        return 2
+    finally:
+        tool_impl.close_reader(service)
 
 
 def _sessions_command(args: argparse.Namespace) -> int:

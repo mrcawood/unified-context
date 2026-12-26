@@ -117,9 +117,46 @@ def builtin_sqlite_factory(*args: Any, **kwargs: Any) -> tuple[Any, ...]:
 builtin_sqlite_factory.capabilities = frozenset({"sqlite"})  # type: ignore[attr-defined]
 
 
+def builtin_postgres_factory(*args: Any, **kwargs: Any) -> tuple[Any, ...]:
+    """Construct the Postgres/pgvector backend through the explicit registry.
+
+    As with ``builtin:sqlite``, resolution is side-effect free: the factory
+    requires a validated config and never opens a database on a bare call.
+    The DSN comes from ``index.backend_options`` or the environment; a client
+    object may be injected for offline tests.
+    """
+
+    if not args and not kwargs:
+        raise NotImplementedError(
+            "builtin:postgres requires a validated config; no database was opened"
+        )
+    config = kwargs.get("config")
+    if config is None and args:
+        config = args[0]
+    if config is None:
+        raise NotImplementedError(
+            "builtin:postgres requires a validated config; no database was opened"
+        )
+    from .postgres import PostgresBackend
+
+    backend = PostgresBackend(
+        config=config,
+        policy=kwargs.get("policy"),
+        work_dir=kwargs.get("work_dir"),
+        clock=kwargs.get("clock"),
+        client=kwargs.get("client"),
+        embedder=kwargs.get("embedder"),
+    )
+    return backend.as_tuple()
+
+
+builtin_postgres_factory.capabilities = frozenset({"postgres"})  # type: ignore[attr-defined]
+
+
 def builtin_registry() -> ExplicitBackendRegistry:
     registry = ExplicitBackendRegistry()
     registry.register("sqlite", builtin_sqlite_factory)
+    registry.register("postgres", builtin_postgres_factory)
     return registry
 
 
@@ -134,11 +171,11 @@ def load_backend_registry(spec: str = "builtin:sqlite") -> ExplicitBackendRegist
     exactly once from the named module and must return a BackendRegistry.
     """
 
-    if spec == "builtin:sqlite":
+    if spec in {"builtin:sqlite", "builtin:postgres"}:
         return builtin_registry()
     if not isinstance(spec, str) or spec.count(":") != 1:
         raise ConfigError(
-            "backend registry must be builtin:sqlite or module:factory",
+            "backend registry must be builtin:sqlite, builtin:postgres, or module:factory",
             field_name="backend_registry",
             reason="BACKEND_REGISTRY_SPEC_INVALID",
         )
@@ -151,7 +188,7 @@ def load_backend_registry(spec: str = "builtin:sqlite") -> ExplicitBackendRegist
     module_name, factory_name = spec.split(":", 1)
     if not module_name or not factory_name:
         raise ConfigError(
-            "backend registry must be builtin:sqlite or module:factory",
+            "backend registry must be builtin:sqlite, builtin:postgres, or module:factory",
             field_name="backend_registry",
             reason="BACKEND_REGISTRY_SPEC_INVALID",
         )
@@ -186,6 +223,7 @@ __all__ = [
     "BackendRegistration",
     "BackendRegistry",
     "ExplicitBackendRegistry",
+    "builtin_postgres_factory",
     "builtin_registry",
     "builtin_sqlite_factory",
     "default_registry",

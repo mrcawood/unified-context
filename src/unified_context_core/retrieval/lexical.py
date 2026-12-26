@@ -20,6 +20,7 @@ LEXICAL_FEATURE_SCHEMA_VERSION = "1.0.0"
 SCORER_VERSION = "1.0.0"
 PORTABLE_BM25 = "portable-bm25-v1"
 SQLITE_BM25 = "sqlite-bm25-v1"
+POSTGRES_BM25 = "postgres-bm25-v1"
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_./:-]+", re.UNICODE)
 _STRIP = ":;,.!?()[]{}"
@@ -435,11 +436,78 @@ class SQLiteBM25Scorer:
         }
 
 
+class PostgresBM25Scorer:
+    """Named Postgres scorer over core ``LexicalFeatures``.
+
+    The backend never supplies a database-side rank; it returns candidate
+    rows with features and this scorer owns order.  The formula is the
+    canonical BM25 variant (the same positive IDF form as
+    ``portable-bm25-v1``) under an explicit id so index metadata pins which
+    scorer produced an order without relying on SQLite compatibility quirks.
+    """
+
+    def describe(self) -> ScorerDescriptor:
+        return ScorerDescriptor(
+            id=POSTGRES_BM25,
+            version=SCORER_VERSION,
+            REDACTED,
+        )
+
+    def score(
+        self,
+        query: LexicalQuery,
+        candidates: tuple[LexicalCandidate, ...],
+        profile: LexicalProfile,
+    ) -> tuple[str, ...]:
+        scored = [
+            (_score_terms(query, candidate, sqlite_compat=False), candidate.uri)
+            for candidate in candidates
+        ]
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return tuple(uri for _, uri in scored)
+
+    def score_diagnostics(
+        self,
+        query: LexicalQuery,
+        candidates: tuple[LexicalCandidate, ...],
+        profile: LexicalProfile,
+    ) -> dict[str, float]:
+        return {
+            candidate.uri: _score_terms(query, candidate, sqlite_compat=False)
+            for candidate in candidates
+        }
+
+
+@dataclass(frozen=True)
+class PostgresLexicalFeatureBuilder:
+    """Build portable ``LexicalFeatures`` from stored candidate text.
+
+    Postgres stores candidate text/token summaries but returns no native
+    rank.  This builder reconstructs feature objects with the core tokenizer
+    so the core scorer produces order identically to the SQLite backend.
+    """
+
+    tokenize: object = tokenize_text
+
+    def tokens(self, text: str) -> tuple[str, ...]:
+        return tuple(self.tokenize(text))  # type: ignore[operator]
+
+    def features(
+        self,
+        tokens: Sequence[str],
+        query: LexicalQuery,
+        corpus_statistics: CorpusStatistics,
+    ) -> LexicalFeatures:
+        return build_features(tokens, query, corpus_statistics)
+
+
 def scorer_for(scorer_id: str) -> LexicalScorer:
     if scorer_id == PORTABLE_BM25:
         return PortableBM25Scorer()
     if scorer_id == SQLITE_BM25:
         return SQLiteBM25Scorer()
+    if scorer_id == POSTGRES_BM25:
+        return PostgresBM25Scorer()
     raise ValueError(f"unsupported lexical scorer: {scorer_id}")
 
 
@@ -447,6 +515,7 @@ __all__ = [
     "LEXICAL_FEATURE_SCHEMA_VERSION",
     "LEXICAL_QUERY_SCHEMA_VERSION",
     "PORTABLE_BM25",
+    "POSTGRES_BM25",
     "SQLITE_BM25",
     "CorpusStatistics",
     "LexicalCandidate",
@@ -458,6 +527,8 @@ __all__ = [
     "LexicalTerm",
     "PhraseOffset",
     "PortableBM25Scorer",
+    "PostgresBM25Scorer",
+    "PostgresLexicalFeatureBuilder",
     "SQLiteBM25Scorer",
     "ScorerDescriptor",
     "TermFrequency",
