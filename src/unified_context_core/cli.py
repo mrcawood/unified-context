@@ -284,11 +284,16 @@ def build_parser() -> argparse.ArgumentParser:
     golden_parity.add_argument("--incumbent-tools")
     golden_parity.add_argument("--core-tools")
     golden_parity.add_argument("--json", action="store_true")
+
+    from .ops.commands import add_ops_parser
+
+    add_ops_parser(subparsers)
     return parser
 
 
-def _emit(payload: object, *, stream: object = sys.stdout) -> None:
-    stream.write(json.dumps(payload, sort_keys=True, allow_nan=False) + "\n")
+def _emit(payload: object, *, stream: object = None) -> None:
+    target = sys.stdout if stream is None else stream
+    target.write(json.dumps(payload, sort_keys=True, allow_nan=False) + "\n")
 
 
 def _write_json(path: str | Path, payload: object) -> None:
@@ -2272,6 +2277,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if handler is None:  # pragma: no cover - argparse enforces subcommands
             parser.error("unsupported golden command")
         return handler(args)
+
+    if args.command == "ops":
+        from .ops.commands import run_ops_command
+
+        return run_ops_command(args)
 
     parser.error("unsupported command")
     return 2

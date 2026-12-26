@@ -136,6 +136,13 @@ replace, those test results.
 
 ## Residual security decisions
 
+- WP-I operations secrets (webhook HMAC secret, Postgres auth, restic
+  repository/password, OpenRouter keys) are file/environment inputs outside
+  the repository. The webhook verifies HMAC-SHA256 before parsing, refuses
+  wildcard binds, and returns content-free errors. Metrics state and
+  Prometheus exposition are content-free; restore receipts live in the
+  configured private directory with `0700`/`0600` modes. OpenRouter balance
+  and usage tools are served by the homelab ops surface, not core MCP.
 - Core 1.1.0 keeps the 1.0.0 generation as a rollback-only previous
   release; adapter compatibility for legacy adapter 0.2.2 with core
   1.1.0/adapter 0.3.0 is `NOT_RUN` until an adapter compatibility test is

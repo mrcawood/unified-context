@@ -1,0 +1,152 @@
+"""WP-I reduction rule-pack port and dry-run review tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from unified_context_core.errors import CoreError
+from unified_context_core.ops.reduction_review import (
+    PENDING_OPERATOR_REVIEW,
+    REVIEWED,
+    load_reduction_rule_pack,
+    rule_pack_metadata,
+    run_reduction_dry_run,
+)
+from unified_context_core.policy.reduction import (
+    apply_reduction,
+    assert_content_safe_plan,
+)
+
+
+def _gmail(repo_root: Path) -> Path:
+    return repo_root / "examples" / "homelab" / "reduction" / "gmail-default-v1.json"
+
+
+def _chatgpt(repo_root: Path) -> Path:
+    return repo_root / "examples" / "homelab" / "reduction" / "chatgpt-default-v1.json"
+
+
+def test_gmail_rule_pack_ported_as_data_and_classifies_records(repo_root: Path) -> None:
+    policy = load_reduction_rule_pack(_gmail(repo_root))
+    assert policy.describe().policy_id == "gmail-default-v1"
+    records = [
+        {"source_kind": "gmail", "authored_chars": 200, "content_class": "system"},
+        {"source_kind": "gmail", "authored_chars": 10, "content_class": "receipt"},
+        {"source_kind": "gmail", "authored_chars": 10, "content_class": "newsletter"},
+        {"source_kind": "gmail", "authored_chars": 10, "content_class": "system"},
+    ]
+    kept, plan = apply_reduction(
+        records, policy, enabled=True, dry_run=True, max_reason_samples=16
+    )
+    assert len(kept) == len(records)
+    assert plan.dry_run is True
+    assert plan.enforced is False
+    assert plan.total_records == 4
+    assert plan.eligible_records == 2
+    assert plan.excluded_records == 2
+    assert plan.reason_counts["reason.authored_content"] == 1
+    assert plan.reason_counts["reason.high_value_inbound"] == 1
+    assert plan.reason_counts["reason.bulk_marketing"] == 1
+    assert plan.reason_counts["reason.standard_fallback"] == 1
+    assert_content_safe_plan(plan.to_dict())
+
+
+def test_chatgpt_rule_pack_ported_as_data_handles_risk_and_tiers(
+    repo_root: Path,
+) -> None:
+    policy = load_reduction_rule_pack(_chatgpt(repo_root))
+    assert policy.describe().policy_id == "chatgpt-default-v1"
+    records = [
+        {"conversation": "def run(): pass", "has_code": 1, "turn_count": 3, "user_chars": 10},
+        {"conversation": "planning roadmap", "has_code": 0, "turn_count": 3, "user_chars": 500},
+        {"conversation": "short q", "has_code": 0, "turn_count": 2, "user_chars": 60},
+        {"conversation": "single", "has_code": 0, "turn_count": 1, "user_chars": 10},
+        {"conversation": "key AKIA" + "Z" * 16, "has_code": 0, "turn_count": 3, "user_chars": 500},
+    ]
+    decisions = [policy.decide(record, None) for record in records]  # type: ignore[arg-type]
+    assert decisions[0].content_class == "content.code"
+    assert decisions[0].index_eligible is True
+    assert decisions[1].content_class == "content.planning"
+    assert decisions[1].index_eligible is True
+    assert decisions[2].content_class == "content.short_exchange"
+    assert decisions[2].index_eligible is False
+    assert decisions[3].content_class == "content.stub"
+    assert decisions[3].index_eligible is False
+    assert decisions[4].risk_class == "risk.restricted"
+    assert decisions[4].index_eligible is False
+    # Raw export paths are absent from policy data and never read by the pack.
+    raw = json.loads(_chatgpt(repo_root).read_text())
+    assert raw["source"] == "chatgpt_export"
+    assert "secret_patterns" in raw["risk_patterns"]
+
+
+def test_dry_run_review_is_content_safe_and_gated(repo_root: Path) -> None:
+    records = [
+        {"source_kind": "gmail", "authored_chars": 10, "content_class": "newsletter"},
+        {"source_kind": "gmail", "authored_chars": 200, "content_class": "system"},
+    ]
+    report = run_reduction_dry_run(
+        _gmail(repo_root), records, max_reason_samples=16
+    )
+    assert report["operator_review"] == PENDING_OPERATOR_REVIEW
+    assert report["enable_allowed"] is False
+    assert report["enforced"] is False
+    assert report["dry_run"] is True
+    assert report["content_safe"] is True
+    assert report["plan"]["enabled"] is True
+    assert report["plan"]["excluded_records"] == 1
+    rendered = json.dumps(report, sort_keys=True)
+    assert "newsletter" not in rendered or "reason.bulk_marketing" in rendered
+    assert "record" not in report["plan"]
+    reviewed = run_reduction_dry_run(
+        _gmail(repo_root), records, operator_review=REVIEWED
+    )
+    assert reviewed["enable_allowed"] is True
+    with pytest.raises(ValueError):
+        run_reduction_dry_run(_gmail(repo_root), records, operator_review="NOT_REAL")
+
+
+def test_committed_synthetic_review_is_not_a_live_review(repo_root: Path) -> None:
+    reviewed = json.loads(
+        (
+            repo_root
+            / "examples"
+            / "homelab"
+            / "reduction"
+            / "dry-run-review.synthetic.json"
+        ).read_text()
+    )
+    assert reviewed["synthetic_only"] is True
+    assert reviewed["live_dry_run"] == "NOT_RUN"
+    assert reviewed["operator_review"] == PENDING_OPERATOR_REVIEW
+    enable_text = (
+        repo_root / "examples" / "homelab" / "config.reduction-enable.txt"
+    ).read_text()
+    assert "TEXT ONLY" in enable_text
+    assert '"enabled": true' in enable_text
+    assert '"dry_run": false' in enable_text
+    sample_config = json.loads(
+        (repo_root / "examples" / "homelab" / "config.example.json").read_text()
+    )
+    assert sample_config["reduction"]["enabled"] is False
+    assert sample_config["reduction"]["dry_run"] is True
+
+
+def test_invalid_reduction_pack_fails_closed(repo_root: Path, tmp_path: Path) -> None:
+    raw = json.loads(_gmail(repo_root).read_text())
+    raw["kind"] = "not-reduction"
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(raw))
+    with pytest.raises(CoreError):
+        load_reduction_rule_pack(bad)
+    raw["kind"] = "reduction-rules"
+    raw["rules"][0]["conditions"][0]["op"] = "made_up"
+    bad.write_text(json.dumps(raw))
+    with pytest.raises(CoreError):
+        load_reduction_rule_pack(bad)
+    metadata = rule_pack_metadata(_gmail(repo_root))
+    assert metadata["rule_count"] == 4
+    assert len(metadata["fingerprint"]) == 64

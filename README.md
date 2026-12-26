@@ -336,3 +336,23 @@ uv run --offline --extra test pytest -q \
 
 No test performs network access, real SSH/SCP, live-source mutation, or
 writes outside its temporary directory.
+
+## Operations and policy (WP-I)
+
+WP-I adds the portable operations surface under `unified_context_core.ops`
+(`webhook`, `metrics`, `backup`, `restore`, `index_cycle`,
+`reduction_review`) and the `ops` CLI group. Repository assets:
+`src/unified_context_core/policy/pack.py` and
+`contracts/policy-pack.schema.json` for data-driven policy packs;
+`examples/homelab/policy/homelab-v1.json` (lexical profile with
+`text_search_config`, identifiers, redaction additions, authority tiers 1-7,
+presentation); `examples/homelab/reduction/` Gmail/ChatGPT rule packs and
+dry-run review; `examples/homelab/systemd/` unit templates for webhook,
+indexer, 5-minute metrics timer, and nightly reconcile timer;
+`examples/homelab/ops/openrouter_ops.py` for the moved OpenRouter ops tools;
+and `examples/homelab/config.{reduction-enable,sessions-enable}.txt` config
+text only. See `docs/OPERATIONS.md` "Operations and policy (WP-I)" for
+operator apply/rollback steps, restore-receipt producer/validator, restore
+drill, and the 13 required metrics. Live unit activation, Postgres dump/restore
+drill, production dry-run review, and production canary prune remain
+operator-gated and unrun in this repository.

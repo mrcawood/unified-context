@@ -203,8 +203,229 @@ accepts every row.
 ## Publication boundary
 
 No publication occurs in WP-08. Before any publication, configuration must
-name the operator security-disclosure contact, release signer/trust
-anchor, and immutable artifact-store endpoint. One production release is
-supported at cutover; the previous generation is rollback-only. Artifact
-movement between trust domains requires separate per-artifact operator
-authorization naming hashes, source, destination, and purpose.
+name the operator security-disclosure contact, release signer/trust anchor, and
+immutable artifact-store endpoint. One production release is supported at
+cutover; the previous generation is rollback-only. Artifact movement between
+trust domains requires separate per-artifact operator authorization naming
+hashes, source, destination, and purpose.
+
+## Operations and policy (WP-I)
+
+All WP-I assets are repository files; no live host, systemd, Docker, Postgres,
+or restic state is changed by the implementation. Live activation, database
+dump/restore, and dry-run review are operator-gated.
+
+### Units and timers (`examples/homelab/systemd/`)
+
+- `uc-webhook.service` — HMAC-SHA256 webhook receiver, main-branch filter, and
+  ff-only pull; loopback bind `127.0.0.1:8788`; starts `uc-indexer@<branch>`.
+- `uc-indexer@.service` — systemd user template; runs one `ops index-cycle`
+  with `%i` as the trigger label. Generation build is side-by-side; activation
+  remains gated by validation and the restore-receipt prune gate.
+- `uc-index-metrics.service` + `uc-index-metrics.timer` — every five minutes,
+  exports Prometheus text from the content-free metrics state file.
+- `uc-reconcile.service` + `uc-reconcile.timer` — nightly reconcile cycle at
+  03:15 with `Persistent=true`.
+
+Operator apply (on the index host, in a shell with the repo and
+`unified-context-core` on `PATH`):
+
+```bash
+mkdir -p "$HOME/.config/systemd/user"
+cp examples/homelab/systemd/uc-*.service examples/homelab/systemd/uc-*.timer \
+  "$HOME/.config/systemd/user/"
+chmod 600 "$HOME/.config/unified-context/uc-webhook.secret"
+systemctl --user daemon-reload
+systemctl --user enable --now uc-index-metrics.timer uc-reconcile.timer
+systemctl --user start uc-webhook.service
+```
+
+`uc-webhook.secret` holds the HMAC secret; `uc-ops.env` may hold non-secret
+paths and environment names only. Never put a token in a unit file or git.
+
+Operator rollback:
+
+```bash
+systemctl --user disable --now uc-index-metrics.timer uc-reconcile.timer
+systemctl --user stop uc-webhook.service "uc-indexer@main" || true
+rm -f "$HOME/.config/systemd/user/uc-webhook.service" \
+      "$HOME/.config/systemd/user/uc-indexer@.service" \
+      "$HOME/.config/systemd/user/uc-index-metrics.service" \
+      "$HOME/.config/systemd/user/uc-index-metrics.timer" \
+      "$HOME/.config/systemd/user/uc-reconcile.service" \
+      "$HOME/.config/systemd/user/uc-reconcile.timer"
+systemctl --user daemon-reload
+```
+
+Rollback keeps the incumbent system and the active index generation intact;
+no live data is deleted.
+
+Webhook configuration uses `UC_WEBHOOK_SECRET_FILE`,
+`UC_WEBHOOK_REPO` (or `--repo/--secret-file`), optional `UC_WEBHOOK_BRANCH`
+(default `main`), `UC_WEBHOOK_REMOTE` (default `origin`),
+`UC_WEBHOOK_ALLOWED_REPO`, `UC_WEBHOOK_BIND` (default `127.0.0.1`), and
+`UC_WEBHOOK_PORT` (default `8788`). Signature verification happens before
+JSON parsing; dirty worktrees, detached HEAD, wrong branches, and
+non-fast-forward updates are refused; no force/reset/rebase command is used.
+
+### Dedicated dump, REDACTED staging, and tag
+
+The dump source is the dedicated `unified_context` database (legacy `rag*`
+database names are refused). Passwords come from PostgreSQL environment or
+`PGPASSFILE`, never argv. The homelab REDACTED restic tag is `uc-postgres-REDACTED`
+(recorded in `examples/homelab/ops/ops-config.json` and passed by the wrapper);
+the portable core default tag is `unified-context`.
+
+```bash
+unified-context-core ops dump \
+  --output "$UC_DUMP_OUTPUT" --manifest "$UC_DUMP_MANIFEST" --json
+# Output manifest records the real artifact sha256, byte size, TOC table count,
+# and the required core tables verified with pg_restore --list.
+
+unified-context-core ops stage-dump \
+  --dump "$UC_DUMP_OUTPUT" --staging-dir "$UC_STAGING_DIR" \
+  --tag uc-postgres-REDACTED --json
+```
+
+The REDACTED operator flow stays: dump on the Postgres host (REDACTED), stage the
+dump plus sidecar manifest through the existing REDACTED staging path, then run
+the REDACTED restic backup with `--tag uc-postgres-REDACTED` and update/verify the
+snapshot tag with `restic tag --add uc-postgres-REDACTED <snapshot>`. The
+wrapper scripts `examples/homelab/scripts/uc-dump.sh` and
+`examples/homelab/scripts/uc-stage-dump.sh` provide the same commands using
+environment variables. REDACTED remains a restic scope/tag update on the REDACTED
+side; no live restic snapshot is created in this repository.
+
+### Restore drill
+
+`ops restore-drill` restores a dump into a freshly named
+`unified_context_drill_<id>` temporary database, runs `pg_restore --list`,
+counts/integrity SQL, and a read-query SQL check using the policy
+`text_search_config`, then always drops the temporary database in a `finally`
+block. Production database names and non-drill targets are refused before any
+command runs.
+
+```bash
+unified-context-core ops restore-drill --dump "$UC_DUMP_OUTPUT" \
+  --production-database unified_context --json
+```
+
+A live dump/restore drill requires an operator-approved Postgres target and is
+blocked/unrun in this repository; tests use synthetic dumps and command
+doubles only.
+
+### Restore-receipt producer and validator
+
+The producer writes every field required by
+`contracts/restore-receipt.schema.json` from the real dump bytes
+(`dump_artifact_sha256`), `pg_restore --list`, integrity/read-query checks,
+and restored counts. It fails closed without emitting a receipt when any check
+fails, the TOC lacks table data, the expected dump hash mismatches, or the
+receipt cannot be parsed by the core validator.
+
+```bash
+unified-context-core ops restore-receipt produce \
+  --dump "$UC_DUMP_OUTPUT" \
+  --source-build-id "$UC_BUILD_ID" \
+  --restore-target "$UC_RESTORE_TARGET" \
+  --owner "$UC_RECEIPT_OWNER" \
+  --store-id context-index --realm-id "$UC_SILO" \
+  --receipts-dir "$UC_RECEIPTS_DIR" \
+  --ttl-seconds 86400 --json
+
+unified-context-core ops restore-receipt validate \
+  --receipt "$UC_RECEIPTS_DIR/<receipt>.json" \
+  --receipts-dir "$UC_RECEIPTS_DIR" \
+  --store-id context-index --realm-id "$UC_SILO" \
+  --source-build-id "$UC_BUILD_ID" --now "$UC_NOW" --json
+
+unified-context-core ops restore-receipt renew \
+  --receipt "$UC_RECEIPTS_DIR/<receipt>.json" \
+  --receipts-dir "$UC_RECEIPTS_DIR" \
+  --dump "$UC_DUMP_OUTPUT" --ttl-seconds 86400 \
+  --new-receipt-id "$UC_NEW_RECEIPT_ID" --now "$UC_NOW" --json
+```
+
+Renewal re-runs the dump-list and database checks and refuses a changed dump
+hash; the original receipt file is preserved. Receipts live in the configured
+private `restore_receipts_dir` (mode `0700`, files `0600`). The canary prune
+path is `plan -> receipt -> authorize -> prune -> activate`; an invalid,
+expired, uncovered, or tampered receipt blocks removal. The repository test
+`tests/integration/test_ops_canary_prune.py` proves the end-to-end prune with
+a produced receipt; live production prune acceptance remains operator-gated.
+Managed backup erasure without an adapter is `UNSUPPORTED/UNVERIFIED`; an
+operator waiver is required and is not a passed gate.
+
+### Policy pack and reduction
+
+`examples/homelab/policy/homelab-v1.json` is the homelab `PolicyPack` data:
+lexical profile including one `text_search_config` (`english`), identifier
+patterns, additional redaction rules, authority tiers 1-7 (tier 7 session
+demotion and working/tier-6 warnings), and presentation. The core loader is
+data-driven and portable: `unified_context_core.policy.pack.load_policy_pack`
+(or a config `policy_scopes.<scope>.path` pointing at the pack). The
+`contracts/policy-pack.schema.json` schema documents the shape; policy
+fingerprints cover the pack data.
+
+Gmail and ChatGPT incumbent YAML policies are ported as data in
+`examples/homelab/reduction/gmail-default-v1.json` and
+`chatgpt-default-v1.json` and load through `JsonRuleReductionPolicy`.
+Reduction stays disabled by default (`reduction.enabled=false`,
+`dry_run=true`). A dedicated reduction scope points at the rule-pack JSON;
+the retrieval policy scope keeps its `policy-pack` document. Dry-run review is
+content-safe and operator-gated:
+
+```bash
+unified-context-core ops reduction-dry-run \
+  --policy examples/homelab/reduction/gmail-default-v1.json \
+  --records "$UC_APPROVED_RECORDS" --max-reason-samples 16 --json
+```
+
+Review the counts, class/reason tallies, and fingerprint, then apply the text
+fragment in `examples/homelab/config.reduction-enable.txt` on the live host.
+The committed `dry-run-review.synthetic.json` is synthetic and
+`PENDING_OPERATOR_REVIEW`; it is not a production review. Rollback is restoring
+`"enabled": false, "dry_run": true`; no generation is rewritten by a config
+rollback.
+
+### Session enablement text (WP-H)
+
+`examples/homelab/config.sessions-enable.txt` is config text only: sessions
+remain `sessions.enabled=false` in WP-I and are applied by WP-H after WP-E
+parity, WP-C archive readiness, and session gates. With `backup_adapter: null`
+the managed backup erasure result is `UNSUPPORTED/UNVERIFIED` and needs an
+operator waiver; it is not counted as a passed gate.
+
+### OpenRouter ops tool
+
+`examples/homelab/ops/openrouter_ops.py` serves `get_openrouter_balance` and
+`get_openrouter_usage` from the homelab ops surface; `ops-tools.json` records
+`core_mcp: false`. The core MCP 9-tool surface and `mcp/schemas.py` contain no
+OpenRouter tool. Keys come from `OPENROUTER_API_KEY` /
+`OPENROUTER_MANAGEMENT_KEY` (or `OPENROUTER_ENV_FILE`) and errors are
+sanitized; tests inject a fake HTTP client.
+
+### Metrics
+
+The exporter emits every required 04 section 3.8 metric name in Prometheus
+text form:
+
+`uc_index_lag_seconds`, `uc_source_generation`, `uc_documents_total`,
+`uc_chunks_total`, `uc_search_latency_p95`, `uc_search_failures_total`,
+`uc_vector_degraded_total`, `uc_golden_recall`, `uc_golden_precision`,
+`uc_golden_ndcg`, `uc_authority_tier_hits_total`, `uc_mcp_up`,
+`uc_grep_fallback_total`.
+
+`unified_context_core.ops.metrics.MetricsStore` records content-free labels,
+counters, latency samples (nearest-rank p95), golden scores, tier hits, MCP
+probe state, and grep fallback; `ops metrics-export --state ... --output ...`
+writes the textfile atomically for the five-minute timer. No metric contains
+queries, bodies, prompts, paths, or credentials. Live metric values are not
+invented in this repository; an operator wires the indexer/MCP telemetry into
+the state file on the live host.
+
+### Live gates (blocked/unrun)
+
+Unit activation, webhook secret installation, live Postgres dump/restore
+drill, production dry-run review, and production canary prune are operator
+actions. They are reported as blocked/unrun here; no live result is claimed.
