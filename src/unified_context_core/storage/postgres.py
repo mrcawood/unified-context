@@ -13,7 +13,7 @@ the live driver (psycopg) is imported lazily only when no client is supplied.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -22,10 +22,6 @@ from pathlib import Path
 import re
 from typing import Any, Mapping, Protocol, Sequence
 
-from .._version import (
-    BACKEND_CONTRACT_VERSION,
-    STORAGE_SCHEMA_VERSION,
-)
 from ..chunking import (
     Chunk,
     ChunkCandidate,
@@ -37,7 +33,6 @@ from ..connectors.base import BuildPlan, fingerprint_json
 from ..errors import AmbiguousAliasError, CoreError, ConfigError, ErrorCode
 from ..identity import parse_uri
 from ..models import (
-    Completeness,
     Document,
     EmbedderBinding,
     IndexMetadata,
@@ -52,8 +47,8 @@ from ..retrieval.lexical import (
     CorpusStatistics,
     LexicalCandidate,
     LexicalFeatures,
+    PostgresLexicalFeatureBuilder,
     TermFrequency,
-    build_features,
     lexical_index_config,
     lexical_query_config,
     phrase_offsets,
@@ -71,7 +66,6 @@ from ..sessions.models import (
 from .base import (
     ActivationResult,
     BuildReceipt,
-    LegacyInventory,
     MigrationReport,
     ValidationReport,
 )
@@ -263,6 +257,12 @@ def _schema_name(config: object | None) -> str:
             field_name="index.backend_options.schema",
             reason="POSTGRES_SCHEMA_INVALID",
         )
+    if schema != DEFAULT_SCHEMA:
+        raise ConfigError(
+            "postgres backend supports only the public schema",
+            field_name="index.backend_options.schema",
+            reason="POSTGRES_SCHEMA_UNSUPPORTED",
+        )
     return schema
 
 
@@ -307,97 +307,242 @@ def _token_frequencies(tokens: Sequence[str]) -> str:
     return _json(counts)
 
 
+_DOCUMENT_JSONB_COLUMNS = (
+    "identifiers",
+    "legacy_aliases",
+    "metadata",
+    "authority",
+    "epistemic",
+    "reduction",
+)
+_TURN_JSONB_COLUMNS = (
+    "files",
+    "artifacts",
+    "identifiers",
+    "legacy_aliases",
+)
+
+
+def _normalize_jsonb_columns(
+    row: Mapping[str, Any], columns: Sequence[str]
+) -> dict[str, Any]:
+    """Accept both text JSON (fake/SQLite shape) and decoded psycopg JSONB."""
+
+    normalized = dict(row)
+    for column in columns:
+        if column not in normalized:
+            continue
+        value = normalized[column]
+        if value is not None and not isinstance(value, (str, bytes, bytearray)):
+            normalized[column] = json.dumps(
+                value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+    return normalized
+
+
+def _generation_db_sha256(
+    documents: Sequence[Document],
+    chunks: Sequence[Chunk],
+    turns: Sequence[Turn],
+) -> str:
+    """Deterministic content digest stored in generation/manifest."""
+
+    payload = {
+        "documents": [
+            document.to_dict()
+            for document in sorted(documents, key=lambda item: item.uri)
+        ],
+        "chunks": [
+            chunk.to_dict()
+            for chunk in sorted(chunks, key=lambda item: item.chunk_id)
+        ],
+        "turns": [
+            turn.to_dict() for turn in sorted(turns, key=lambda item: item.uri)
+        ],
+    }
+    return hashlib.sha256(_json(payload).encode("utf-8")).hexdigest()
+
+
+def _manifest_path_for(config: object | None, generation_id: str) -> Path | None:
+    index = getattr(config, "index", None)
+    index_path = getattr(index, "path", None)
+    if index_path is None:
+        return None
+    try:
+        base = Path(index_path).parent
+    except TypeError:
+        return None
+    return base / "generations" / generation_id / "build-manifest.json"
+
+
+def _verify_existing_schema(
+    client: PostgresClient,
+    *,
+    schema: str,
+    text_config: str,
+    dimensions: int,
+    checksum: str,
+    applied_at: str,
+) -> None:
+    """Fail closed when an existing schema/catalog disagrees with config."""
+
+    catalog_rows = client.fetchall(SQL_SCHEMA_CATALOG_TSV, (schema,))
+    for row in catalog_rows:
+        expression = str(row.get("expression") or "")
+        if f"to_tsvector('{text_config}'::regconfig" not in expression:
+            raise CoreError(
+                ErrorCode.INDEX_SCHEMA_UNSUPPORTED,
+                "existing postgres schema text search config differs from policy",
+                field_name="index.backend_options.schema",
+                reason="POSTGRES_SCHEMA_CONFIG_MISMATCH",
+            )
+    embedding_rows = client.fetchall(SQL_SCHEMA_CATALOG_EMBEDDING, (schema,))
+    for row in embedding_rows:
+        data_type = str(row.get("data_type") or "")
+        match = re.fullmatch(r"vector\((\d+)\)", data_type)
+        if match is not None and int(match.group(1)) != dimensions:
+            raise CoreError(
+                ErrorCode.INDEX_SCHEMA_UNSUPPORTED,
+                "existing postgres embedding dimensions differ from configuration",
+                field_name="index.backend_options.embedding_dimensions",
+                reason="EMBEDDING_DIMENSIONS_MISMATCH",
+            )
+    migration_rows = client.fetchall(
+        SQL_SELECT_SCHEMA_MIGRATION, (POSTGRES_SCHEMA_VERSION,)
+    )
+    if migration_rows:
+        stored = str(migration_rows[0].get("checksum") or "")
+        if stored != checksum:
+            raise CoreError(
+                ErrorCode.INDEX_SCHEMA_UNSUPPORTED,
+                "existing postgres schema checksum differs from configuration",
+                field_name="index.backend_options.schema",
+                reason="POSTGRES_SCHEMA_CONFIG_MISMATCH",
+            )
+        return
+    client.execute(
+        SQL_INSERT_SCHEMA_MIGRATION,
+        (POSTGRES_SCHEMA_VERSION, applied_at, checksum),
+    )
+
+
 # -- tagged SQL (comments are ignored by Postgres; the in-memory test double
 # -- dispatches on the tag so offline tests exercise the same control flow).
 
 SQL_INSERT_DOCUMENT = (
-    "/* uc:insert_document */ INSERT INTO uc_document("
+    "/* uc:insert_document */ INSERT INTO public.uc_document("
     "generation_id, uri, seq, silo, source, source_kind, source_instance, "
     "native_id, schema_version, title, body, token_count, term_frequencies, "
     "temporal, status, updated_at, observed_at, identifiers, display_path, "
     "legacy_aliases, metadata, content_sha256, redaction_count, authority, "
     "epistemic, reduction, authority_tier) VALUES ("
-    + ", ".join(["%s"] * 27)
-    + ")"
+    "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s::jsonb,"
+    "%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s)"
 )
 SQL_INSERT_ALIAS = (
-    "/* uc:insert_alias */ INSERT INTO uc_document_alias("
+    "/* uc:insert_alias */ INSERT INTO public.uc_document_alias("
     "generation_id, alias, doc_uri, alias_kind, seq) VALUES (%s,%s,%s,%s,%s)"
 )
 SQL_INSERT_IDENTIFIER = (
-    "/* uc:insert_identifier */ INSERT INTO uc_identifier("
+    "/* uc:insert_identifier */ INSERT INTO public.uc_identifier("
     "generation_id, identifier, doc_uri, kind, normalized_value, seq) "
     "VALUES (%s,%s,%s,%s,%s,%s)"
 )
 SQL_INSERT_CHUNK = (
-    "/* uc:insert_chunk */ INSERT INTO uc_chunk("
+    "/* uc:insert_chunk */ INSERT INTO public.uc_chunk("
     "generation_id, chunk_id, document_uri, ordinal, seq, text, heading, "
     "token_count, term_frequencies, content_sha256, display_path, embedding) "
-    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::vector)"
+    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s::vector)"
 )
 SQL_INSERT_TURN = (
-    "/* uc:insert_turn */ INSERT INTO uc_turn("
+    "/* uc:insert_turn */ INSERT INTO public.uc_turn("
     "generation_id, uri, session_uri, schema_version, silo, session_id, "
     "turn_index, seq, timestamp, title, prompt, summary, token_count, "
     "term_frequencies, files, artifacts, low_value, interrupted, identifiers, "
     "legacy_aliases, content_sha256) VALUES ("
-    + ", ".join(["%s"] * 21)
-    + ")"
+    "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,"
+    "%s,%s,%s::jsonb,%s::jsonb,%s)"
 )
 SQL_INSERT_SESSION = (
-    "/* uc:insert_session */ INSERT INTO uc_session("
+    "/* uc:insert_session */ INSERT INTO public.uc_session("
     "generation_id, silo, session_id, session_uri, turn_count, content_sha256)"
     " VALUES (%s,%s,%s,%s,%s,%s)"
 )
 SQL_INSERT_SESSION_STATE = (
-    "/* uc:insert_session_state */ INSERT INTO uc_session_state("
+    "/* uc:insert_session_state */ INSERT INTO public.uc_session_state("
     "generation_id, silo, session_id, source_instance, producer_id, complete, "
     "turn_count, content_sha256, source_revision, observed_at) "
     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
 )
 SQL_INSERT_SESSION_CONFLICT = (
-    "/* uc:insert_conflict */ INSERT INTO uc_session_conflict("
+    "/* uc:insert_conflict */ INSERT INTO public.uc_session_conflict("
     "generation_id, silo, session_id, source_instances, producer_ids, "
     "content_sha256_values, reason, detected_at) "
-    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)"
+    "VALUES (%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s)"
 )
 SQL_INSERT_SOURCE_STATE = (
-    "/* uc:insert_source_state */ INSERT INTO uc_source_state("
-    "generation_id, source_instance, state_json) VALUES (%s,%s,%s)"
+    "/* uc:insert_source_state */ INSERT INTO public.uc_source_state("
+    "generation_id, source_instance, state_json) VALUES (%s,%s,%s::jsonb)"
 )
 SQL_INSERT_IDENTITY = (
-    "/* uc:insert_identity */ INSERT INTO uc_identity_map("
-    "generation_id, uri, parsed_json) VALUES (%s,%s,%s)"
+    "/* uc:insert_identity */ INSERT INTO public.uc_identity_map("
+    "generation_id, uri, parsed_json) VALUES (%s,%s,%s::jsonb)"
 )
 SQL_CREATE_GENERATION = (
-    "/* uc:create_generation */ INSERT INTO uc_generation("
+    "/* uc:create_generation */ INSERT INTO public.uc_generation("
     "generation_id, schema_version, state, built_at, created_at, metadata_json, "
     "chunker_version, tokenizer_id, document_count, chunk_count, "
     "session_turn_count, content_fingerprint, coverage_fingerprint, "
-    "content_coverage_fingerprint) "
-    "VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s)"
+    "content_coverage_fingerprint, db_sha256) "
+    "VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+)
+SQL_INSERT_SCHEMA_MIGRATION = (
+    "/* uc:schema_migration */ INSERT INTO public.uc_schema_migration("
+    "version, applied_at, checksum) VALUES (%s, %s, %s) "
+    "ON CONFLICT (version) DO NOTHING"
+)
+SQL_SELECT_SCHEMA_MIGRATION = (
+    "/* uc:select_schema_migration */ SELECT version, applied_at, checksum "
+    "FROM public.uc_schema_migration WHERE version = %s"
+)
+SQL_SCHEMA_CATALOG_TSV = (
+    "/* uc:schema_catalog_tsv */ SELECT c.relname AS table_name, "
+    "pg_get_expr(d.adbin, d.adrelid) AS expression "
+    "FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid "
+    "AND a.attnum = d.adnum JOIN pg_class c ON c.oid = d.adrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = %s AND c.relname IN "
+    "('uc_document', 'uc_chunk', 'uc_turn') AND a.attname = 'tsv' "
+    "ORDER BY c.relname"
+)
+SQL_SCHEMA_CATALOG_EMBEDDING = (
+    "/* uc:schema_catalog_embedding */ SELECT c.relname AS table_name, "
+    "a.attname AS column_name, format_type(a.atttypid, a.atttypmod) AS data_type "
+    "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = %s AND c.relname = 'uc_chunk' AND a.attname = 'embedding'"
 )
 SQL_UPDATE_GENERATION_HNSW = (
-    "/* uc:update_generation_hnsw */ UPDATE uc_generation "
+    "/* uc:update_generation_hnsw */ UPDATE public.uc_generation "
     "SET hnsw_index_name = %s WHERE generation_id = %s"
 )
 SQL_UPDATE_GENERATION_STATE = (
-    "/* uc:update_generation_state */ UPDATE uc_generation "
+    "/* uc:update_generation_state */ UPDATE public.uc_generation "
     "SET state = %s WHERE generation_id = %s"
 )
 SQL_SELECT_GENERATION = (
     "/* uc:select_generation */ SELECT generation_id, schema_version, state, "
     "built_at, metadata_json, chunker_version, tokenizer_id, document_count, "
     "chunk_count, session_turn_count, content_fingerprint, "
-    "coverage_fingerprint, content_coverage_fingerprint, hnsw_index_name "
-    "FROM uc_generation WHERE generation_id = %s"
+    "coverage_fingerprint, content_coverage_fingerprint, db_sha256, "
+    "hnsw_index_name FROM public.uc_generation WHERE generation_id = %s"
 )
 SQL_SELECT_ACTIVATION = (
     "/* uc:select_activation */ SELECT id, active_build_id, previous_build_id, "
-    "updated_at, pointer_json FROM uc_activation WHERE id = 1"
+    "updated_at, pointer_json FROM public.uc_activation WHERE id = 1"
 )
 SQL_UPSERT_ACTIVATION = (
-    "/* uc:upsert_activation */ INSERT INTO uc_activation("
+    "/* uc:upsert_activation */ INSERT INTO public.uc_activation("
     "id, active_build_id, previous_build_id, updated_at, pointer_json) "
     "VALUES (1, %s, %s, %s, %s::jsonb) ON CONFLICT (id) DO UPDATE SET "
     "active_build_id = EXCLUDED.active_build_id, "
@@ -405,7 +550,7 @@ SQL_UPSERT_ACTIVATION = (
     "updated_at = EXCLUDED.updated_at, pointer_json = EXCLUDED.pointer_json"
 )
 SQL_UPSERT_PRUNE_PLAN = (
-    "/* uc:upsert_prune_plan */ INSERT INTO uc_prune_plan("
+    "/* uc:upsert_prune_plan */ INSERT INTO public.uc_prune_plan("
     "build_id, plan_json, first_prune_authorized, updated_at) "
     "VALUES (%s, %s::jsonb, %s, %s) ON CONFLICT (build_id) DO UPDATE SET "
     "plan_json = EXCLUDED.plan_json, "
@@ -414,10 +559,11 @@ SQL_UPSERT_PRUNE_PLAN = (
 )
 SQL_SELECT_PRUNE_PLAN = (
     "/* uc:select_prune_plan */ SELECT build_id, plan_json, "
-    "first_prune_authorized, updated_at FROM uc_prune_plan WHERE build_id = %s"
+    "first_prune_authorized, updated_at FROM public.uc_prune_plan "
+    "WHERE build_id = %s"
 )
 SQL_INSERT_RESTORE_RECEIPT = (
-    "/* uc:insert_restore_receipt */ INSERT INTO uc_restore_receipt("
+    "/* uc:insert_restore_receipt */ INSERT INTO public.uc_restore_receipt("
     "receipt_id, payload_json, recorded_at) VALUES (%s, %s::jsonb, %s) "
     "ON CONFLICT (receipt_id) DO UPDATE SET "
     "payload_json = EXCLUDED.payload_json, recorded_at = EXCLUDED.recorded_at"
@@ -428,7 +574,7 @@ SQL_SELECT_DOCUMENT = (
     "token_count, term_frequencies, temporal, status, updated_at, observed_at, "
     "identifiers, display_path, legacy_aliases, metadata, content_sha256, "
     "redaction_count, authority, epistemic, reduction, authority_tier "
-    "FROM uc_document WHERE generation_id = %s AND uri = %s"
+    "FROM public.uc_document WHERE generation_id = %s AND uri = %s"
 )
 SQL_SELECT_DOCUMENTS_BY_URIS = (
     "/* uc:select_documents_by_uris */ SELECT generation_id, uri, seq, silo, "
@@ -436,7 +582,8 @@ SQL_SELECT_DOCUMENTS_BY_URIS = (
     "body, token_count, term_frequencies, temporal, status, updated_at, "
     "observed_at, identifiers, display_path, legacy_aliases, metadata, "
     "content_sha256, redaction_count, authority, epistemic, reduction, "
-    "authority_tier FROM uc_document WHERE generation_id = %s AND uri = ANY(%s)"
+    "authority_tier FROM public.uc_document WHERE generation_id = %s "
+    "AND uri = ANY(%s)"
 )
 SQL_SELECT_ALL_DOCUMENTS = (
     "/* uc:select_all_documents */ SELECT generation_id, uri, seq, silo, "
@@ -444,111 +591,119 @@ SQL_SELECT_ALL_DOCUMENTS = (
     "body, token_count, term_frequencies, temporal, status, updated_at, "
     "observed_at, identifiers, display_path, legacy_aliases, metadata, "
     "content_sha256, redaction_count, authority, epistemic, reduction, "
-    "authority_tier FROM uc_document WHERE generation_id = %s ORDER BY seq"
+    "authority_tier FROM public.uc_document WHERE generation_id = %s "
+    "ORDER BY seq"
 )
 SQL_SELECT_ALIAS_URIS = (
     "/* uc:select_alias_uris */ SELECT DISTINCT a.doc_uri FROM "
-    "uc_document_alias a JOIN uc_document d ON d.generation_id = "
-    "a.generation_id AND d.uri = a.doc_uri "
+    "public.uc_document_alias a JOIN public.uc_document d ON "
+    "d.generation_id = a.generation_id AND d.uri = a.doc_uri "
     "WHERE a.generation_id = %s AND a.alias = %s AND "
     "(%s::text IS NULL OR d.silo = %s) ORDER BY a.doc_uri"
 )
 SQL_IDENTIFIER_SEARCH = (
-    "/* uc:identifier_search */ SELECT i.doc_uri FROM uc_identifier i "
-    "JOIN uc_document d ON d.generation_id = i.generation_id AND "
+    "/* uc:identifier_search */ SELECT i.doc_uri FROM public.uc_identifier i "
+    "JOIN public.uc_document d ON d.generation_id = i.generation_id AND "
     "d.uri = i.doc_uri WHERE i.generation_id = %s AND i.identifier = %s "
     "AND (%s::text IS NULL OR d.silo = %s) ORDER BY i.seq LIMIT %s"
 )
 SQL_LEXICAL_TSV_CANDIDATES = (
     "/* uc:lexical_tsv_candidates */ SELECT generation_id, uri, seq, title, "
-    "body, token_count, term_frequencies FROM uc_document "
+    "body, token_count, term_frequencies FROM public.uc_document "
     "WHERE generation_id = %s AND tsv @@ plainto_tsquery(%s::regconfig, %s) "
     "ORDER BY seq LIMIT %s"
 )
 SQL_LEXICAL_FALLBACK_CANDIDATES = (
     "/* uc:lexical_fallback_candidates */ SELECT generation_id, uri, seq, "
-    "title, body, token_count, term_frequencies FROM uc_document "
+    "title, body, token_count, term_frequencies FROM public.uc_document "
     "WHERE generation_id = %s AND term_frequencies ?| %s ORDER BY seq LIMIT %s"
 )
 SQL_CHUNK_TSV_CANDIDATES = (
     "/* uc:chunk_tsv_candidates */ SELECT chunk_id, document_uri, ordinal, "
-    "seq, text, heading, token_count, term_frequencies FROM uc_chunk "
+    "seq, text, heading, token_count, term_frequencies FROM public.uc_chunk "
     "WHERE generation_id = %s AND tsv @@ plainto_tsquery(%s::regconfig, %s) "
     "ORDER BY seq LIMIT %s"
 )
 SQL_CHUNK_FALLBACK_CANDIDATES = (
     "/* uc:chunk_fallback_candidates */ SELECT chunk_id, document_uri, "
-    "ordinal, seq, text, heading, token_count, term_frequencies FROM uc_chunk "
-    "WHERE generation_id = %s AND term_frequencies ?| %s ORDER BY seq LIMIT %s"
+    "ordinal, seq, text, heading, token_count, term_frequencies "
+    "FROM public.uc_chunk WHERE generation_id = %s "
+    "AND term_frequencies ?| %s ORDER BY seq LIMIT %s"
 )
 SQL_CORPUS_STATS = (
     "/* uc:corpus_stats */ SELECT COUNT(*) AS document_count, "
     "COALESCE(AVG(token_count), 0.0) AS average_document_length "
-    "FROM uc_document WHERE generation_id = %s"
+    "FROM public.uc_document WHERE generation_id = %s"
 )
 SQL_CHUNK_CORPUS_STATS = (
     "/* uc:chunk_corpus_stats */ SELECT COUNT(*) AS document_count, "
     "COALESCE(AVG(token_count), 0.0) AS average_document_length "
-    "FROM uc_chunk WHERE generation_id = %s"
+    "FROM public.uc_chunk WHERE generation_id = %s"
 )
 SQL_TERM_STATS = (
     "/* uc:term_stats */ SELECT entry.key AS term, COUNT(*) AS df, "
-    "SUM(entry.value::int) AS cf FROM uc_document, "
+    "SUM(entry.value::int) AS cf FROM public.uc_document, "
     "LATERAL jsonb_each_text(term_frequencies) AS entry "
     "WHERE generation_id = %s AND entry.key = ANY(%s) GROUP BY entry.key"
 )
 SQL_CHUNK_TERM_STATS = (
     "/* uc:chunk_term_stats */ SELECT entry.key AS term, COUNT(*) AS df, "
-    "SUM(entry.value::int) AS cf FROM uc_chunk, "
+    "SUM(entry.value::int) AS cf FROM public.uc_chunk, "
     "LATERAL jsonb_each_text(term_frequencies) AS entry "
     "WHERE generation_id = %s AND entry.key = ANY(%s) GROUP BY entry.key"
 )
 SQL_PHRASE_TERMS = (
     "/* uc:phrase_terms */ SELECT generation_id, uri, seq, title, body, "
-    "token_count, term_frequencies FROM uc_document "
+    "token_count, term_frequencies FROM public.uc_document "
     "WHERE generation_id = %s AND term_frequencies ?& %s ORDER BY seq"
 )
 SQL_CHUNK_PHRASE_TERMS = (
     "/* uc:chunk_phrase_terms */ SELECT chunk_id, document_uri, ordinal, seq, "
-    "text, heading, token_count, term_frequencies FROM uc_chunk "
+    "text, heading, token_count, term_frequencies FROM public.uc_chunk "
     "WHERE generation_id = %s AND term_frequencies ?& %s ORDER BY seq"
 )
 SQL_CHUNKS_FOR_DOCUMENT = (
     "/* uc:select_chunks_for_document */ SELECT chunk_id, document_uri, "
-    "ordinal, text, heading, token_count, content_sha256 FROM uc_chunk "
+    "ordinal, text, heading, token_count, content_sha256 FROM public.uc_chunk "
     "WHERE generation_id = %s AND document_uri = %s ORDER BY ordinal"
+)
+SQL_SELECT_ALL_CHUNKS = (
+    "/* uc:select_all_chunks */ SELECT chunk_id, document_uri, ordinal, seq, "
+    "text, heading, token_count, content_sha256 FROM public.uc_chunk "
+    "WHERE generation_id = %s ORDER BY seq"
 )
 SQL_SELECT_TURNS = (
     "/* uc:select_turns */ SELECT generation_id, uri, session_uri, "
     "schema_version, silo, session_id, turn_index, seq, timestamp, title, "
     "prompt, summary, token_count, term_frequencies, files, artifacts, "
     "low_value, interrupted, identifiers, legacy_aliases, content_sha256 "
-    "FROM uc_turn WHERE generation_id = %s AND silo = %s AND session_id = %s "
-    "AND (%s::int IS NULL OR turn_index = %s) ORDER BY turn_index"
+    "FROM public.uc_turn WHERE generation_id = %s AND silo = %s "
+    "AND session_id = %s AND (%s::int IS NULL OR turn_index = %s) "
+    "ORDER BY turn_index"
 )
 SQL_SELECT_ALL_TURNS = (
     "/* uc:select_all_turns */ SELECT generation_id, uri, session_uri, "
     "schema_version, silo, session_id, turn_index, seq, timestamp, title, "
     "prompt, summary, token_count, term_frequencies, files, artifacts, "
     "low_value, interrupted, identifiers, legacy_aliases, content_sha256 "
-    "FROM uc_turn WHERE generation_id = %s ORDER BY seq"
+    "FROM public.uc_turn WHERE generation_id = %s ORDER BY seq"
 )
 SQL_SELECT_CONFLICTS = (
     "/* uc:select_conflicts */ SELECT generation_id, silo, session_id, "
     "source_instances, producer_ids, content_sha256_values, reason, "
-    "detected_at FROM uc_session_conflict WHERE generation_id = %s "
+    "detected_at FROM public.uc_session_conflict WHERE generation_id = %s "
     "ORDER BY silo, session_id"
 )
 SQL_SELECT_SESSION_STATES = (
     "/* uc:select_session_states */ SELECT generation_id, silo, session_id, "
     "source_instance, producer_id, complete, turn_count, content_sha256, "
-    "source_revision, observed_at FROM uc_session_state "
+    "source_revision, observed_at FROM public.uc_session_state "
     "WHERE generation_id = %s ORDER BY silo, session_id, source_instance, "
     "producer_id"
 )
 SQL_SELECT_TOMBSTONES = (
-    "/* uc:select_tombstones */ SELECT tombstones.* FROM uc_tombstone tombstones "
-    "WHERE generation_id = %s ORDER BY recorded_at"
+    "/* uc:select_tombstones */ SELECT tombstones.* FROM public.uc_tombstone "
+    "tombstones WHERE generation_id = %s ORDER BY recorded_at"
 )
 SQL_LIST_TABLES = (
     "/* uc:list_tables */ SELECT table_name FROM information_schema.tables "
@@ -556,18 +711,40 @@ SQL_LIST_TABLES = (
 )
 SQL_VALIDATE_COUNTS = (
     "/* uc:validate_counts */ SELECT "
-    "(SELECT COUNT(*) FROM uc_document WHERE generation_id = %s) AS document_count, "
-    "(SELECT COUNT(*) FROM uc_chunk WHERE generation_id = %s) AS chunk_count, "
-    "(SELECT COUNT(*) FROM uc_turn WHERE generation_id = %s) AS session_turn_count, "
-    "(SELECT COUNT(DISTINCT doc_uri) FROM uc_document_alias WHERE generation_id = %s) AS alias_count, "
+    "(SELECT COUNT(*) FROM public.uc_document WHERE generation_id = %s) AS document_count, "
+    "(SELECT COUNT(*) FROM public.uc_chunk WHERE generation_id = %s) AS chunk_count, "
+    "(SELECT COUNT(*) FROM public.uc_turn WHERE generation_id = %s) AS session_turn_count, "
+    "(SELECT COUNT(DISTINCT doc_uri) FROM public.uc_document_alias WHERE generation_id = %s) AS alias_count, "
+    "(SELECT COUNT(*) FROM public.uc_document WHERE generation_id = %s AND tsv IS NOT NULL) AS fts_document_count, "
+    "(SELECT COUNT(*) FROM public.uc_chunk WHERE generation_id = %s AND tsv IS NOT NULL) AS fts_chunk_count, "
+    "(SELECT COUNT(*) FROM public.uc_turn WHERE generation_id = %s AND tsv IS NOT NULL) AS session_fts_count, "
     "g.document_count AS generation_document_count, "
     "g.chunk_count AS generation_chunk_count, "
     "g.session_turn_count AS generation_turn_count "
-    "FROM uc_generation g WHERE g.generation_id = %s"
+    "FROM public.uc_generation g WHERE g.generation_id = %s"
+)
+SQL_VALIDATE_FOREIGN_KEYS = (
+    "/* uc:validate_foreign_keys */ SELECT "
+    "(SELECT COUNT(*) FROM public.uc_document_alias a LEFT JOIN public.uc_document d "
+    "ON d.generation_id = a.generation_id AND d.uri = a.doc_uri "
+    "WHERE a.generation_id = %s AND d.uri IS NULL) AS dangling_aliases, "
+    "(SELECT COUNT(*) FROM public.uc_identifier i LEFT JOIN public.uc_document d "
+    "ON d.generation_id = i.generation_id AND d.uri = i.doc_uri "
+    "WHERE i.generation_id = %s AND d.uri IS NULL) AS dangling_identifiers, "
+    "(SELECT COUNT(*) FROM public.uc_chunk c LEFT JOIN public.uc_document d "
+    "ON d.generation_id = c.generation_id AND d.uri = c.document_uri "
+    "WHERE c.generation_id = %s AND d.uri IS NULL) AS dangling_chunks, "
+    "(SELECT COUNT(*) FROM public.uc_chunk c LEFT JOIN public.uc_generation g "
+    "ON g.generation_id = c.generation_id WHERE c.generation_id = %s "
+    "AND g.generation_id IS NULL) AS orphan_generation_rows"
 )
 SQL_VALIDATE_READ_QUERY = (
-    "/* uc:validate_read_query */ SELECT 1 AS ok FROM uc_generation "
-    "WHERE generation_id = %s"
+    "/* uc:validate_read_query */ SELECT "
+    "(SELECT COUNT(*) FROM public.uc_document WHERE generation_id = %s) AS document_count, "
+    "(SELECT COUNT(*) FROM public.uc_chunk WHERE generation_id = %s AND tsv @@ "
+    "plainto_tsquery(%s::regconfig, COALESCE((SELECT title FROM public.uc_document "
+    "WHERE generation_id = %s ORDER BY seq LIMIT 1), ''))) AS chunk_hits "
+    "FROM public.uc_generation WHERE generation_id = %s"
 )
 
 
@@ -738,13 +915,32 @@ class PostgresIndexWriter:
         self.policy = policy
         self.config = config
         self._client = client
+        self._owns_client = client is None
+        self._closed = False
         self.embedder = embedder
         self.schema = schema
 
     def _get_client(self) -> PostgresClient:
+        if self._closed:
+            raise CoreError(
+                ErrorCode.INDEX_UNAVAILABLE,
+                "postgres writer is closed",
+                field_name="index",
+                reason="CLIENT_CLOSED",
+            )
         if self._client is None:
             self._client = _client_for(self.config, None)
+            self._owns_client = True
         return self._client
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._owns_client and self._client is not None:
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
 
     def build(
         self,
@@ -848,17 +1044,18 @@ class PostgresIndexWriter:
                 schema=schema,
             ):
                 client.execute(f"/* uc:apply_ddl */ {statement}")
-            client.execute(
-                "/* uc:schema_migration */ INSERT INTO uc_schema_migration("
-                "version, applied_at, checksum) VALUES (%s, %s, %s) "
-                "ON CONFLICT (version) DO NOTHING",
-                (
-                    POSTGRES_SCHEMA_VERSION,
-                    metadata.built_at,
-                    postgres_schema_checksum(
-                        text_config, dimensions, schema
-                    ),
+            _verify_existing_schema(
+                client,
+                schema=schema,
+                text_config=text_config,
+                dimensions=dimensions,
+                checksum=postgres_schema_checksum(
+                    text_config, dimensions, schema
                 ),
+                applied_at=metadata.built_at,
+            )
+            db_hash = _generation_db_sha256(
+                eligible_documents, chunk_records, eligible_turns
             )
             client.execute(
                 SQL_CREATE_GENERATION,
@@ -877,6 +1074,7 @@ class PostgresIndexWriter:
                     metadata.content_fingerprint,
                     metadata.coverage_fingerprint,
                     metadata.content_coverage_fingerprint,
+                    db_hash,
                 ),
             )
             seq = 0
@@ -1146,13 +1344,16 @@ class PostgresIndexWriter:
             "publishable": metadata.publishable,
             "degraded": metadata.degraded,
             "warnings": list(metadata.warnings),
+            "source_requirements": dict(metadata.source_requirements),
+            "source_completeness": {
+                source_id: completeness.to_dict()
+                for source_id, completeness in metadata.source_completeness.items()
+            },
             "embedder_bindings": [
                 binding.to_dict() for binding in metadata.embedder_bindings
             ],
+            "db_sha256": db_hash,
         }
-        db_hash = hashlib.sha256(
-            _json(metadata.to_dict()).encode("utf-8")
-        ).hexdigest()
         manifest_path = manifest_dir / "build-manifest.json"
         manifest_path.write_text(
             json.dumps(manifest_payload, sort_keys=True, indent=2, allow_nan=False)
@@ -1207,6 +1408,8 @@ class PostgresIndexReader:
     ) -> None:
         self.config = config
         self._client = client
+        self._owns_client = client is None
+        self._closed = False
         self.policy = policy
         self.silo = silo
         self.tombstones = tombstones
@@ -1216,12 +1419,13 @@ class PostgresIndexReader:
         self.path = path
         self._metadata: IndexMetadata | None = None
         self._resolved_generation: str | None = self._explicit_generation
-        self._closed = False
+        self._feature_builder = PostgresLexicalFeatureBuilder(
+            tokenize=_tokenizer(policy)
+        )
         self.last_index_config = self._index_config()
         self.last_query_config: str | None = None
         self._tombstone_cache: tuple[object, ...] | None = None
         self._snapshot_pinned = False
-        self._pin_snapshot()
 
     def _pin_snapshot(self) -> None:
         if self._snapshot_pinned or self._client is None:
@@ -1232,13 +1436,27 @@ class PostgresIndexReader:
         self._snapshot_pinned = True
 
     def _get_client(self) -> PostgresClient:
+        if self._closed:
+            raise CoreError(
+                ErrorCode.INDEX_UNAVAILABLE,
+                "postgres reader is closed",
+                field_name="index",
+                reason="CLIENT_CLOSED",
+            )
         if self._client is None:
             self._client = _client_for(self.config, None)
-            self._pin_snapshot()
+            self._owns_client = True
+        self._pin_snapshot()
         return self._client
 
     def close(self) -> None:
+        if self._closed:
+            return
         self._closed = True
+        if self._owns_client and self._client is not None:
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
 
     def __enter__(self) -> "PostgresIndexReader":
         return self
@@ -1301,6 +1519,11 @@ class PostgresIndexReader:
         self._generation_row()
         return self._generation_id()
 
+    def generation_id(self) -> str:
+        """Resolve and validate the active/configured generation id."""
+
+        return self._require_v3()
+
     def metadata(self) -> IndexMetadata:
         if self._metadata is None:
             row = self._generation_row()
@@ -1332,7 +1555,9 @@ class PostgresIndexReader:
         )
 
     def _document(self, row: Mapping[str, Any]) -> Document:
-        return _document_from_row(row)  # type: ignore[arg-type]
+        return _document_from_row(  # type: ignore[arg-type]
+            _normalize_jsonb_columns(row, _DOCUMENT_JSONB_COLUMNS)
+        )
 
     def get_document(self, uri: str) -> Document | None:
         return self.get_document_by_uri(uri)
@@ -1401,8 +1626,7 @@ class PostgresIndexReader:
 
     # -- lexical feature construction --------------------------------------
     def _tokenize(self, text: str) -> tuple[str, ...]:
-        tokenize = _tokenizer(self.policy)
-        return tuple(tokenize(text))  # type: ignore[operator]
+        return self._feature_builder.tokens(text)
 
     def _statistics(self, generation_id: str, terms: Sequence[str]) -> CorpusStatistics:
         client = self._get_client()
@@ -1496,7 +1720,9 @@ class PostgresIndexReader:
             candidates.append(
                 LexicalCandidate(
                     uri=str(row["uri"]),
-                    features=build_features(tokens, query, stats),  # type: ignore[arg-type]
+                    features=self._feature_builder.features(
+                        tokens, query, stats  # type: ignore[arg-type]
+                    ),
                 )
             )
         return tuple(candidates)
@@ -1584,7 +1810,9 @@ class PostgresIndexReader:
             lexical_candidates.append(
                 LexicalCandidate(
                     uri=str(row["chunk_id"]),
-                    features=build_features(tokens, query, stats),  # type: ignore[arg-type]
+                    features=self._feature_builder.features(
+                        tokens, query, stats  # type: ignore[arg-type]
+                    ),
                 )
             )
         profile = (
@@ -1635,7 +1863,9 @@ class PostgresIndexReader:
         return self._tombstone_cache
 
     def _turn(self, row: Mapping[str, Any]) -> Turn:
-        return _turn_from_row(row)  # type: ignore[arg-type]
+        return _turn_from_row(  # type: ignore[arg-type]
+            _normalize_jsonb_columns(row, _TURN_JSONB_COLUMNS)
+        )
 
     def get_session(
         self, silo: str, session_id: str, turn_index: int | None = None
@@ -1720,117 +1950,400 @@ class PostgresIndexAdmin:
         self.policy = policy
         self.config = config
         self._client = client
+        self._owns_client = client is None
+        self._closed = False
         self.schema = schema
 
     def _get_client(self) -> PostgresClient:
+        if self._closed:
+            raise CoreError(
+                ErrorCode.INDEX_UNAVAILABLE,
+                "postgres admin is closed",
+                field_name="index",
+                reason="CLIENT_CLOSED",
+            )
         if self._client is None:
             self._client = _client_for(self.config, None)
+            self._owns_client = True
         return self._client
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._owns_client and self._client is not None:
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
+
+    def _empty_report(
+        self,
+        *,
+        path: str | Path,
+        build_id: str | None = None,
+        schema_version: str | None = None,
+        checks: Mapping[str, bool],
+        errors: Sequence[str],
+        index_path: str | None = None,
+        source_modes: Mapping[str, str] | None = None,
+        build_modes: Mapping[str, str] | None = None,
+    ) -> ValidationReport:
+        return ValidationReport(
+            valid=False,
+            build_id=build_id,
+            index_path=index_path or str(path),
+            schema_version=schema_version,
+            integrity_check="FAIL",
+            foreign_key_check="NOT_APPLICABLE",
+            document_count=0,
+            fts_document_count=0,
+            session_turn_count=0,
+            session_fts_count=0,
+            alias_count=0,
+            source_modes=dict(source_modes or {}),
+            build_modes=dict(build_modes or {}),
+            checks=dict(checks),
+            errors=tuple(errors),
+        )
 
     def validate(self, path: str | Path) -> ValidationReport:
         generation_id = parse_generation_locator(path)
         schema = self.schema or _schema_name(self.config)
-        client = self._get_client()
-        errors: list[str] = []
-        checks: dict[str, bool] = {}
         if generation_id is None:
-            return ValidationReport(
-                valid=False,
-                build_id=None,
-                index_path=str(path),
-                schema_version=None,
-                integrity_check="FAIL",
-                foreign_key_check="NOT_APPLICABLE",
-                document_count=0,
-                fts_document_count=0,
-                session_turn_count=0,
-                session_fts_count=0,
-                alias_count=0,
-                source_modes={},
-                build_modes={},
+            return self._empty_report(
+                path=path,
                 checks={"generation_locator_valid": False},
                 errors=("GENERATION_LOCATOR_INVALID",),
             )
-        rows = client.fetchall(SQL_SELECT_GENERATION, (generation_id,))
-        if not rows:
-            return ValidationReport(
-                valid=False,
+        try:
+            client = self._get_client()
+            rows = client.fetchall(SQL_SELECT_GENERATION, (generation_id,))
+        except CoreError:
+            raise
+        except Exception:
+            return self._empty_report(
+                path=path,
                 build_id=generation_id,
-                index_path=str(path),
-                schema_version=None,
-                integrity_check="FAIL",
-                foreign_key_check="NOT_APPLICABLE",
-                document_count=0,
-                fts_document_count=0,
-                session_turn_count=0,
-                session_fts_count=0,
-                alias_count=0,
-                source_modes={},
-                build_modes={},
+                checks={"generation_exists": False, "readable": False},
+                errors=("INDEX_UNAVAILABLE",),
+            )
+        if not rows:
+            return self._empty_report(
+                path=path,
+                build_id=generation_id,
                 checks={"generation_exists": False},
                 errors=("GENERATION_UNAVAILABLE",),
             )
         generation = rows[0]
+        errors: list[str] = []
+        warnings: list[str] = []
+        checks: dict[str, bool] = {"generation_exists": True}
         schema_version = str(generation.get("schema_version", ""))
         checks["schema_version_3_1"] = schema_version == POSTGRES_SCHEMA_VERSION
         if not checks["schema_version_3_1"]:
             errors.append("SCHEMA_VERSION_UNSUPPORTED")
-        table_rows = client.fetchall(SQL_LIST_TABLES, (schema,))
-        present = {str(row["table_name"]) for row in table_rows}
+        document_count = chunk_count = turn_count = alias_count = 0
+        fts_document_count = fts_chunk_count = session_fts_count = 0
+        foreign_keys = "FAIL"
+        docs: tuple[Document, ...] = ()
+        chunks: tuple[Chunk, ...] = ()
+        turns: tuple[Turn, ...] = ()
+        db_hash: str | None = None
+        manifest_hash: str | None = None
+        metadata_row: object = None
+        metadata: IndexMetadata | None = None
+        build_modes: dict[str, str] = {}
+        source_modes: dict[str, str] = {}
+        checks["readable"] = True
+        tables_readable = True
+        present: set[str] = set()
+        try:
+            table_rows = client.fetchall(SQL_LIST_TABLES, (schema,))
+            present = {str(row["table_name"]) for row in table_rows}
+        except Exception:
+            tables_readable = False
+            errors.append("INDEX_CORRUPT")
+            checks["tables_readable"] = False
         missing = sorted(set(POSTGRES_TABLES) - present)
-        checks["tables_present"] = not missing
+        checks["tables_present"] = tables_readable and not missing
         if missing:
             errors.append("TABLES_MISSING")
-        counts = client.fetchone(SQL_VALIDATE_COUNTS, (generation_id,) * 5)
-        document_count = int(counts["document_count"]) if counts else 0
-        chunk_count = int(counts["chunk_count"]) if counts else 0
-        turn_count = int(counts["session_turn_count"]) if counts else 0
-        alias_count = int(counts["alias_count"]) if counts else 0
-        expected_documents = (
-            int(counts["generation_document_count"]) if counts else -1
+        if checks["tables_present"]:
+            try:
+                counts = client.fetchone(
+                    SQL_VALIDATE_COUNTS, (generation_id,) * 8
+                ) or {}
+                document_count = int(counts.get("document_count", 0))
+                chunk_count = int(counts.get("chunk_count", 0))
+                turn_count = int(counts.get("session_turn_count", 0))
+                alias_count = int(counts.get("alias_count", 0))
+                fts_document_count = int(counts.get("fts_document_count", 0))
+                fts_chunk_count = int(counts.get("fts_chunk_count", 0))
+                session_fts_count = int(counts.get("session_fts_count", 0))
+                expected_documents = int(counts.get("generation_document_count", -1))
+                expected_chunks = int(counts.get("generation_chunk_count", -1))
+                expected_turns = int(counts.get("generation_turn_count", -1))
+                checks["document_count_matches"] = document_count == expected_documents
+                checks["chunk_count_matches"] = chunk_count == expected_chunks
+                checks["turn_count_matches"] = turn_count == expected_turns
+                checks["document_fts_count"] = document_count == fts_document_count
+                checks["chunk_fts_count"] = chunk_count == fts_chunk_count
+                checks["session_fts_count"] = turn_count == session_fts_count
+                for key, error, check in (
+                    ("document_count_matches", "DOCUMENT_COUNT_MISMATCH", "document_count_matches"),
+                    ("chunk_count_matches", "CHUNK_COUNT_MISMATCH", "chunk_count_matches"),
+                    ("turn_count_matches", "TURN_COUNT_MISMATCH", "turn_count_matches"),
+                    ("document_fts_count", "FTS_COUNT_MISMATCH", "document_fts_count"),
+                    ("chunk_fts_count", "CHUNK_FTS_COUNT_MISMATCH", "chunk_fts_count"),
+                    ("session_fts_count", "SESSION_FTS_COUNT_MISMATCH", "session_fts_count"),
+                ):
+                    if not checks[check]:
+                        errors.append(error)
+            except Exception:
+                errors.append("INDEX_CORRUPT")
+                checks["counts_readable"] = False
+                checks["document_count_matches"] = False
+                checks["chunk_count_matches"] = False
+                checks["turn_count_matches"] = False
+                checks["document_fts_count"] = False
+                checks["chunk_fts_count"] = False
+                checks["session_fts_count"] = False
+            try:
+                fk_row = client.fetchone(
+                    SQL_VALIDATE_FOREIGN_KEYS, (generation_id,) * 4
+                ) or {}
+                dangling = {
+                    str(key): int(value)
+                    for key, value in fk_row.items()
+                    if isinstance(value, int) or str(value).isdigit()
+                }
+                fk_ok = all(value == 0 for value in dangling.values())
+                foreign_keys = "PASS" if fk_ok else "FAIL"
+                checks["foreign_key_check"] = fk_ok
+                if not fk_ok:
+                    errors.append("FOREIGN_KEY_CHECK_FAILED")
+            except Exception:
+                foreign_keys = "FAIL"
+                checks["foreign_key_check"] = False
+                errors.append("FOREIGN_KEY_CHECK_FAILED")
+            try:
+                doc_rows = client.fetchall(
+                    SQL_SELECT_ALL_DOCUMENTS, (generation_id,)
+                )
+                chunk_rows = client.fetchall(
+                    SQL_SELECT_ALL_CHUNKS, (generation_id,)
+                )
+                turn_rows = client.fetchall(
+                    SQL_SELECT_ALL_TURNS, (generation_id,)
+                )
+                docs = tuple(
+                    _document_from_row(  # type: ignore[arg-type]
+                        _normalize_jsonb_columns(row, _DOCUMENT_JSONB_COLUMNS)
+                    )
+                    for row in doc_rows
+                )
+                chunks = tuple(_chunk_from_row(row) for row in chunk_rows)  # type: ignore[arg-type]
+                turns = tuple(
+                    _turn_from_row(  # type: ignore[arg-type]
+                        _normalize_jsonb_columns(row, _TURN_JSONB_COLUMNS)
+                    )
+                    for row in turn_rows
+                )
+                checks["content_hashes_present"] = all(
+                    bool(getattr(item, "content_sha256", ""))
+                    for item in (*docs, *chunks, *turns)
+                )
+                checks["document_content_hashes_valid"] = all(
+                    re.fullmatch(r"[0-9a-f]{64}", doc.content_sha256) is not None
+                    for doc in docs
+                )
+                checks["chunk_content_hashes_valid"] = all(
+                    chunk.content_sha256
+                    == hashlib.sha256(chunk.text.encode()).hexdigest()
+                    for chunk in chunks
+                )
+                checks["turn_content_hashes_valid"] = all(
+                    re.fullmatch(r"[0-9a-f]{64}", turn.content_sha256) is not None
+                    for turn in turns
+                )
+                if not all(
+                    checks[key]
+                    for key in (
+                        "content_hashes_present",
+                        "document_content_hashes_valid",
+                        "chunk_content_hashes_valid",
+                        "turn_content_hashes_valid",
+                    )
+                ):
+                    errors.append("CONTENT_HASH_INVALID")
+                recomputed_content = fingerprint_json(
+                    [
+                        {
+                            "uri": document.uri,
+                            "content_sha256": document.content_sha256,
+                        }
+                        for document in sorted(docs, key=lambda item: item.uri)
+                    ]
+                )
+                content_fingerprint = recomputed_content
+                checks["content_fingerprint_matches"] = content_fingerprint == str(
+                    generation.get("content_fingerprint", "")
+                )
+                if not checks["content_fingerprint_matches"]:
+                    errors.append("CONTENT_FINGERPRINT_MISMATCH")
+                db_hash = _generation_db_sha256(docs, chunks, turns)
+                checks["db_hash_present"] = bool(generation.get("db_sha256"))
+                checks["db_hash_matches"] = generation.get("db_sha256") == db_hash
+                if not checks["db_hash_matches"]:
+                    errors.append("DB_HASH_MISMATCH")
+            except Exception:
+                errors.append("INDEX_CORRUPT")
+                checks["records_readable"] = False
+            try:
+                text_config = _text_search_config(self.policy)
+                read = client.fetchone(
+                    SQL_VALIDATE_READ_QUERY,
+                    (generation_id, generation_id, text_config, generation_id, generation_id),
+                )
+                checks["read_query"] = bool(
+                    read
+                    and "document_count" in read
+                    and int(read.get("document_count", -1)) == document_count
+                )
+            except Exception:
+                checks["read_query"] = False
+            if not checks.get("read_query"):
+                errors.append("READ_QUERY_FAILED")
+        else:
+            for key in (
+                "document_count_matches",
+                "chunk_count_matches",
+                "turn_count_matches",
+                "document_fts_count",
+                "chunk_fts_count",
+                "session_fts_count",
+                "foreign_key_check",
+                "read_query",
+            ):
+                checks[key] = False
+        try:
+            metadata_row = _parse_json(generation["metadata_json"])
+        except (KeyError, TypeError, ValueError):
+            metadata_row = None
+        checks["metadata_present"] = isinstance(metadata_row, Mapping)
+        if not checks["metadata_present"]:
+            errors.append("INDEX_METADATA_MISSING")
+        elif isinstance(metadata_row, Mapping):
+            try:
+                metadata = metadata_from_dict(metadata_row)
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+                metadata = None
+            checks["metadata_valid"] = metadata is not None
+            if metadata is None:
+                errors.append("INDEX_METADATA_INVALID")
+            else:
+                build_id = metadata.index_build_id
+                build_modes = dict(metadata.build_modes)
+                source_modes = dict(metadata.build_modes)
+                checks["metadata_build_id"] = build_id == generation_id
+                if not checks["metadata_build_id"]:
+                    errors.append("METADATA_BUILD_ID_MISMATCH")
+                checks["metadata_schema"] = (
+                    metadata.storage_schema_version == POSTGRES_SCHEMA_VERSION
+                )
+                if not checks["metadata_schema"]:
+                    errors.append("METADATA_SCHEMA_MISMATCH")
+                state_ids = {
+                    state.source_instance for state in metadata.source_states
+                }
+                checks["build_modes_complete"] = set(build_modes) == state_ids
+                if not checks["build_modes_complete"]:
+                    errors.append("BUILD_MODES_INCOMPLETE")
+                checks["metadata_counts"] = (
+                    metadata.document_count == document_count
+                    and metadata.session_turn_count == turn_count
+                    and metadata.chunk_count == chunk_count
+                )
+                if not checks["metadata_counts"]:
+                    errors.append("METADATA_COUNT_MISMATCH")
+                checks["content_fingerprint_present"] = bool(
+                    generation.get("content_fingerprint")
+                    and metadata.content_fingerprint
+                )
+                if not checks["content_fingerprint_present"]:
+                    errors.append("CONTENT_FINGERPRINT_MISSING")
+        manifest_path = _manifest_path_for(self.config, generation_id)
+        checks["manifest_present"] = bool(
+            manifest_path is not None and manifest_path.is_file()
         )
-        expected_chunks = int(counts["generation_chunk_count"]) if counts else -1
-        expected_turns = int(counts["generation_turn_count"]) if counts else -1
-        checks["document_count_matches"] = document_count == expected_documents
-        checks["chunk_count_matches"] = chunk_count == expected_chunks
-        checks["turn_count_matches"] = turn_count == expected_turns
-        if not checks["document_count_matches"]:
-            errors.append("DOCUMENT_COUNT_MISMATCH")
-        if not checks["chunk_count_matches"]:
-            errors.append("CHUNK_COUNT_MISMATCH")
-        if not checks["turn_count_matches"]:
-            errors.append("TURN_COUNT_MISMATCH")
-        read = client.fetchone(SQL_VALIDATE_READ_QUERY, (generation_id,))
-        checks["read_query"] = bool(read and int(read.get("ok", 0)) == 1)
-        if not checks["read_query"]:
-            errors.append("READ_QUERY_FAILED")
-        metadata_row = _parse_json(generation["metadata_json"])
-        checks["content_hashes_present"] = all(
-            bool(item.get("content_fingerprint"))
-            for item in [metadata_row]
-            if isinstance(item, Mapping)
-        )
-        if not checks["content_hashes_present"]:
-            errors.append("CONTENT_FINGERPRINT_MISSING")
-        valid = all(checks.values()) and not errors
+        if not checks["manifest_present"]:
+            errors.append("MANIFEST_MISSING")
+            checks["manifest_hash"] = False
+        else:
+            try:
+                assert manifest_path is not None
+                manifest = json.loads(manifest_path.read_text())
+                if not isinstance(manifest, dict):
+                    raise ValueError("manifest must be an object")
+                required_manifest = {
+                    "build_id",
+                    "schema_version",
+                    "db_sha256",
+                    "build_modes",
+                    "publishable",
+                    "source_requirements",
+                    "source_completeness",
+                    "chunk_count",
+                    "chunker_version",
+                    "tokenizer_id",
+                }
+                missing_manifest = required_manifest - set(manifest)
+                checks["manifest_fields"] = not missing_manifest
+                if missing_manifest:
+                    errors.append("MANIFEST_INCOMPLETE")
+                manifest_hash = str(manifest.get("db_sha256"))
+                checks["manifest_hash"] = bool(db_hash) and manifest_hash == db_hash
+                if not checks["manifest_hash"]:
+                    errors.append("MANIFEST_HASH_MISMATCH")
+                checks["manifest_modes"] = manifest.get("build_modes") == build_modes
+                if not checks["manifest_modes"]:
+                    errors.append("MANIFEST_MODES_MISMATCH")
+                checks["manifest_build_id"] = manifest.get("build_id") == generation_id
+                if not checks["manifest_build_id"]:
+                    errors.append("MANIFEST_BUILD_ID_MISMATCH")
+                checks["manifest_schema"] = (
+                    manifest.get("schema_version") == POSTGRES_SCHEMA_VERSION
+                )
+                if not checks["manifest_schema"]:
+                    errors.append("MANIFEST_SCHEMA_MISMATCH")
+                checks["manifest_publishable"] = isinstance(
+                    manifest.get("publishable"), bool
+                )
+                if not checks["manifest_publishable"]:
+                    errors.append("MANIFEST_INVALID")
+            except (OSError, ValueError, TypeError, AssertionError):
+                errors.append("MANIFEST_INVALID")
+                checks["manifest_hash"] = False
+        valid = not errors and all(checks.values())
         return ValidationReport(
             valid=valid,
             build_id=generation_id,
             index_path=str(path),
             schema_version=schema_version,
             integrity_check="PASS" if valid else "FAIL",
-            foreign_key_check="PASS",
+            foreign_key_check=foreign_keys,
             document_count=document_count,
-            fts_document_count=document_count,
+            fts_document_count=fts_document_count,
             session_turn_count=turn_count,
-            session_fts_count=turn_count,
+            session_fts_count=session_fts_count,
             alias_count=alias_count,
-            source_modes=dict(metadata_row.get("build_modes", {})),
-            build_modes=dict(metadata_row.get("build_modes", {})),
-            db_sha256=None,
-            manifest_db_sha256=None,
+            source_modes=source_modes,
+            build_modes=build_modes,
+            db_sha256=db_hash or generation.get("db_sha256"),
+            manifest_db_sha256=manifest_hash,
             checks=checks,
-            errors=tuple(errors),
+            errors=tuple(dict.fromkeys(errors)),
+            warnings=tuple(warnings),
         )
 
     def migrate_side_by_side(
@@ -1843,9 +2356,12 @@ class PostgresIndexAdmin:
         generation_id = parse_generation_locator(source)
         version: str | None = None
         if generation_id is not None:
-            rows = self._get_client().fetchall(
-                SQL_SELECT_GENERATION, (generation_id,)
-            )
+            try:
+                rows = self._get_client().fetchall(
+                    SQL_SELECT_GENERATION, (generation_id,)
+                )
+            except Exception:
+                rows = []
             if rows:
                 version = str(rows[0].get("schema_version", ""))
         elif re.fullmatch(r"\d+\.\d+\.\d+", source_text):
@@ -1857,32 +2373,11 @@ class PostgresIndexAdmin:
                 field_name="source",
                 reason="MIGRATION_SOURCE_UNSUPPORTED",
             )
-        rows = self._get_client().fetchall(SQL_SELECT_GENERATION, (generation_id,))
-        metadata = metadata_from_dict(_parse_json(rows[0]["metadata_json"]))
-        return MigrationReport(
-            build_id=metadata.index_build_id,
-            generation_dir=str(destination),
-            index_path=generation_locator(generation_id),
-            source_modes=dict(metadata.build_modes),
-            additions=metadata.document_count,
-            updates=0,
-            absence_candidates=0,
-            explicit_deletions=0,
-            carry_forward=0,
-            content_fingerprint=metadata.content_fingerprint,
-            coverage_fingerprint=metadata.coverage_fingerprint,
-            content_coverage_fingerprint=metadata.content_coverage_fingerprint,
-            prune_plan=metadata.prune_plan,
-            legacy_sources=(),
-            preserved={
-                "document_count": metadata.document_count,
-                "chunk_count": metadata.chunk_count,
-                "session_turn_count": metadata.session_turn_count,
-            },
-            aliases={},
-            collisions=(),
-            db_sha256="",
-            manifest_path="",
+        raise CoreError(
+            ErrorCode.INDEX_SCHEMA_UNSUPPORTED,
+            "postgres current-schema side-by-side migration is not implemented",
+            field_name="source",
+            reason="SIDE_BY_SIDE_MIGRATION_UNSUPPORTED",
         )
 
 
@@ -1896,11 +2391,28 @@ class PostgresActivation:
     client: PostgresClient | None = None
     clock: object | None = None
     schema: str | None = None
+    _closed: bool = field(default=False, init=False, repr=False)
 
     def _get_client(self) -> PostgresClient:
+        if self._closed:
+            raise CoreError(
+                ErrorCode.INDEX_UNAVAILABLE,
+                "postgres activation is closed",
+                field_name="index",
+                reason="CLIENT_CLOSED",
+            )
         if self.client is None:
             self.client = _client_for(self.config, None)
         return self.client
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self.client is not None:
+            close = getattr(self.client, "close", None)
+            if callable(close):
+                close()
 
     def _now(self) -> str:
         return self.clock.now().isoformat() if self.clock is not None else _now()
@@ -1920,7 +2432,10 @@ class PostgresActivation:
             client=self._get_client(),
             policy=self.policy,
         )
-        return reader.metadata()
+        try:
+            return reader.metadata()
+        finally:
+            reader.close()
 
     def _active(self) -> dict[str, Any] | None:
         rows = self._get_client().fetchall(SQL_SELECT_ACTIVATION, ())
@@ -2005,8 +2520,12 @@ class PostgresActivation:
             client=client,
             policy=self.policy,
         )
-        target_documents = target_reader.all_documents()
-        active_documents = active_reader.all_documents()
+        try:
+            target_documents = target_reader.all_documents()
+            active_documents = active_reader.all_documents()
+        finally:
+            target_reader.close()
+            active_reader.close()
         target_plan = metadata.prune_plan
         stores = tuple(
             dict.fromkeys(
@@ -2060,12 +2579,35 @@ class PostgresActivation:
         return outcome
 
     def _first_prune_required(self) -> bool:
-        rows = self._get_client().fetchall(
-            "/* uc:select_first_prune_history */ SELECT build_id FROM "
-            "uc_prune_plan WHERE first_prune_authorized = TRUE LIMIT 1",
-            (),
-        )
+        try:
+            rows = self._get_client().fetchall(
+                "/* uc:select_first_prune_history */ SELECT build_id FROM "
+                "public.uc_prune_plan WHERE first_prune_authorized = TRUE LIMIT 1",
+                (),
+            )
+        except Exception:
+            # A fresh database has no prune-plan table yet; first prune applies.
+            return True
         return not bool(rows)
+
+    def first_prune_required(self) -> bool:
+        """Public SPI helper for CLI planning/build paths."""
+
+        return self._first_prune_required()
+
+    def _retire_generation(self, generation_id: str) -> None:
+        client = self._get_client()
+        rows = client.fetchall(SQL_SELECT_GENERATION, (generation_id,))
+        if rows and rows[0].get("hnsw_index_name"):
+            client.execute(
+                drop_hnsw_ddl(
+                    generation_id,
+                    schema=self.schema or _schema_name(self.config),
+                ),
+                (),
+            )
+        client.execute(SQL_UPDATE_GENERATION_HNSW, (None, generation_id))
+        client.execute(SQL_UPDATE_GENERATION_STATE, ("RETIRED", generation_id))
 
     def activate(
         self,
@@ -2170,6 +2712,8 @@ class PostgresActivation:
                         updated_at,
                     ),
                 )
+                if status == "ACTIVATED" and active_build_id:
+                    self._retire_generation(active_build_id)
             client.commit()
         except Exception:
             client.rollback()
@@ -2192,6 +2736,66 @@ class PostgresActivation:
         )
 
 
+class _SharedPostgresClient:
+    """Lazy shared client wrapper used by ``PostgresBackend`` components."""
+
+    def __init__(
+        self, config: object | None, client: PostgresClient | None = None
+    ) -> None:
+        self._config = config
+        self._client = client
+        self._closed = False
+
+    def _raw(self) -> PostgresClient:
+        if self._closed:
+            raise CoreError(
+                ErrorCode.INDEX_UNAVAILABLE,
+                "postgres client is closed",
+                field_name="index",
+                reason="CLIENT_CLOSED",
+            )
+        if self._client is None:
+            self._client = _client_for(self._config, None)
+        return self._client
+
+    def begin_read_snapshot(self) -> None:
+        client = self._raw()
+        begin_snapshot = getattr(client, "begin_read_snapshot", None)
+        if callable(begin_snapshot):
+            begin_snapshot()
+
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> None:
+        self._raw().execute(sql, params)
+
+    def fetchall(
+        self, sql: str, params: Sequence[Any] = ()
+    ) -> list[Mapping[str, Any]]:
+        return self._raw().fetchall(sql, params)
+
+    def fetchone(
+        self, sql: str, params: Sequence[Any] = ()
+    ) -> Mapping[str, Any] | None:
+        return self._raw().fetchone(sql, params)
+
+    def begin(self) -> None:
+        self._raw().begin()
+
+    def commit(self) -> None:
+        self._raw().commit()
+
+    def rollback(self) -> None:
+        self._raw().rollback()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._client is not None:
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
+
+
 class PostgresBackend:
     """The four-part backend tuple returned by ``builtin:postgres``."""
 
@@ -2208,47 +2812,63 @@ class PostgresBackend:
         self.config = config
         self.policy = policy
         self.schema = _schema_name(config)
-        self._client = client
-        self._embedder = embedder
-        # Construct client lazily only in reader/admin/activation so registry
-        # resolution and config validation never open a database.
-        self._lazy_client = client
-        self._shared_client: PostgresClient | None = client
+        self._shared = _SharedPostgresClient(config, client)
+        self._closed = False
+        # Construction is side-effect free; the shared wrapper opens the
+        # driver lazily on first use, so registry resolution never connects.
         self.reader = PostgresIndexReader(
             getattr(getattr(config, "index", None), "path", None),
             config=config,
-            client=self._shared_client,
+            client=self._shared,
             policy=policy,
         )
         self.writer = PostgresIndexWriter(
             policy=policy,
             config=config,
-            client=self._shared_client,
+            client=self._shared,
             embedder=embedder,
             schema=self.schema,
         )
         self.admin = PostgresIndexAdmin(
             policy=policy,
             config=config,
-            client=self._shared_client,
+            client=self._shared,
             schema=self.schema,
         )
         self.activation = PostgresActivation(
             config=config,
             work_dir=Path(work_dir) if work_dir is not None else Path.cwd(),
             policy=policy,
-            client=self._shared_client,
+            client=self._shared,
             clock=clock,
             schema=self.schema,
         )
 
-    def _connect_if_needed(self) -> None:
-        if self._shared_client is None:
-            self._shared_client = _client_for(self.config, None)
-            self.reader._client = self._shared_client
-            self.writer._client = self._shared_client
-            self.admin._client = self._shared_client
-            self.activation.client = self._shared_client
+    def reader_for(
+        self, path: str | Path | None = None
+    ) -> PostgresIndexReader:
+        return PostgresIndexReader(
+            path,
+            config=self.config,
+            client=self._shared,
+            policy=self.policy,
+        )
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.reader.close()
+        self.writer.close()
+        self.admin.close()
+        self.activation.close()
+        self._shared.close()
+
+    def __enter__(self) -> "PostgresBackend":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
 
     def __iter__(self):
         return iter((self.reader, self.writer, self.admin, self.activation))

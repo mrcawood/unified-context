@@ -10,7 +10,7 @@
 | Config/policy schema | `1.0.0` |
 | Normalized document/turn schema | `1.0.0` |
 | SQLite storage schema | `3.1.0` |
-| Postgres storage schema | `3.1.0` (builtin:postgres; legacy v1/v2 migration sources rejected) |
+| Postgres storage schema | `3.1.0` (builtin:postgres; public schema only; legacy v1/v2 migration sources rejected; current-schema side-by-side migration typed unsupported) |
 | Snapshot envelope | `2.0.0` |
 | Backend contract | `storage-retrieval-v1` |
 | Identity map | `1.0.0` |

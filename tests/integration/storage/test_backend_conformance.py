@@ -34,9 +34,10 @@ def test_postgres_backend_conformance_contract_offline(
     assert report["contract"] == "storage-retrieval-v1"
     assert report["execution_mode"] == "offline-in-memory-fake"
     assert report["status"] == "PASS", report.get("failures")
-    assert len(report["cases"]) == 25
+    assert len(report["cases"]) == 31
     assert all(case["status"] == "PASS" for case in report["cases"])
     assert report["failures"] == []
+    assert "behavioral-model" in report["evidence_scope"]
     case_ids = {case["id"] for case in report["cases"]}
     for required in (
         "text_search_config_equality",
@@ -45,7 +46,13 @@ def test_postgres_backend_conformance_contract_offline(
         "vector_contract_degradation",
         "postgres_schema_contract",
         "postgres_hnsw_index",
+        "postgres_hnsw_retire",
         "postgres_legacy_migration_rejected",
+        "postgres_migration_current_unsupported",
+        "postgres_validate_integrity",
+        "postgres_schema_drift_rejected",
+        "postgres_non_public_schema_rejected",
+        "postgres_fake_realism",
         "activation_rollback",
     ):
         assert required in case_ids

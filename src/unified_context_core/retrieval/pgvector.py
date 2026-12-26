@@ -104,6 +104,7 @@ def vector_distance_query(
     *,
     table: str = "uc_chunk",
     metric: str = PGVECTOR_METRIC,
+    schema: str = "public",
 ) -> str:
     """Return the ANN candidate SQL; never selects a database-side rank."""
 
@@ -111,6 +112,12 @@ def vector_distance_query(
         raise ValueError("unsupported pgvector table")
     if metric != PGVECTOR_METRIC:
         raise ValueError("unsupported pgvector metric")
+    if not isinstance(schema, str) or not re.fullmatch(
+        r"[a-z_][a-z0-9_]{0,62}", schema
+    ):
+        raise ValueError("unsupported pgvector schema")
+    if schema != "public":
+        raise ValueError("pgvector provider supports only the public schema")
     if table == "uc_chunk":
         uri_expr = "document_uri"
     else:
@@ -119,7 +126,7 @@ def vector_distance_query(
         "/* uc:vector_candidates */ "
         f"SELECT {uri_expr} AS uri, "
         "embedding <=> %s::vector AS distance "
-        f"FROM {table} "
+        f"FROM {schema}.{table} "
         "WHERE generation_id = %s AND embedding IS NOT NULL "
         "ORDER BY embedding <=> %s::vector "
         "LIMIT %s"
@@ -138,6 +145,7 @@ class PgVectorProvider:
         table: str = "uc_chunk",
         metric: str = PGVECTOR_METRIC,
         version: str = PGVECTOR_PROVIDER_VERSION,
+        schema: str = "public",
     ) -> None:
         if not isinstance(generation_id, str) or not _GENERATION_ID_RE.fullmatch(
             generation_id
@@ -149,12 +157,15 @@ class PgVectorProvider:
             raise ValueError("unsupported pgvector table")
         if metric != PGVECTOR_METRIC:
             raise ValueError("unsupported pgvector metric")
+        if schema != "public":
+            raise ValueError("pgvector provider supports only the public schema")
         self.client = client
         self.generation_id = generation_id
         self.binding = binding
         self.table = table
         self.metric = metric
         self.version = version
+        self.schema = schema
         self.fingerprint = provider_fingerprint(
             table=table,
             metric=metric,
@@ -201,7 +212,9 @@ class PgVectorProvider:
         fetch_limit = max(limit, min(limit * 8, 512))
         try:
             rows = self.client.fetchall(
-                vector_distance_query(table=self.table, metric=self.metric),
+                vector_distance_query(
+                    table=self.table, metric=self.metric, schema=self.schema
+                ),
                 (
                     vector_literal,
                     self.generation_id,

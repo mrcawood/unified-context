@@ -14,7 +14,7 @@ silo adapter and it does not open or create an index.
 - Console entry: `unified-context-core = unified_context_core.cli:main`
 - Config/policy schema: `1.0.0`
 - Document/turn schema: `1.0.0`
-- Storage schema: `3.1.0` (the SQLite implementation is a later package)
+- Storage schema: `3.1.0` (SQLite and Postgres backends)
 - Snapshot envelope: `2.0.0`
 - Backend contract: `storage-retrieval-v1`
 
@@ -109,7 +109,7 @@ CI then runs
 build/pytest-junit.xml` and requires all 41 requirement entries to be PASS
 with no NOT_RUN or PENDING entries, plus the 22-case SQLite backend suite
 (including the chunk layer, single text-search-config, Postgres BM25 scorer,
-and vector contract/degradation cases) and the 25-case offline Postgres
+and vector contract/degradation cases) and the 31-case offline Postgres
 backend suite.
 
 ## Postgres/pgvector backend (WP-B)
@@ -128,10 +128,15 @@ written before the WP-J chunk layer landed. The current core storage schema is
 indexing), so Postgres implements `3.1.0` and rejects all other versions.
 Legacy SQLite v1/v2 migration sources are rejected with typed
 `INDEX_SCHEMA_UNSUPPORTED` reason `LEGACY_MIGRATION_UNSUPPORTED`; SQLite keeps
-its legacy migration path. No contract schema was silently changed.
+its legacy migration path. Current-schema side-by-side Postgres migration is
+explicitly typed `SIDE_BY_SIDE_MIGRATION_UNSUPPORTED` (it never fabricates a
+successful empty migration). No contract schema was silently changed.
 
 Schema and index contract:
 
+- All runtime SQL is qualified with `public.`; `schema` in
+  `index.backend_options` supports only `public`, and a non-public schema is
+  rejected with typed `POSTGRES_SCHEMA_UNSUPPORTED`.
 - Tables: `uc_generation`, `uc_document`, `uc_document_alias`,
   `uc_identifier`, `uc_chunk`, `uc_source_state`, `uc_identity_map`,
   `uc_tombstone`, `uc_session`, `uc_turn`, `uc_session_conflict`,
@@ -143,15 +148,30 @@ Schema and index contract:
   GIN index on that column, and queries using the same `%s::regconfig` value.
   Config equality is enforced in the reader (mismatch fails closed with
   `TEXT_SEARCH_CONFIG_MISMATCH`) and covered by the
-  `text_search_config_equality` conformance case.
+  `text_search_config_equality` conformance case. Existing-schema DDL catalog
+  and migration checksum drift fail closed with typed
+  `POSTGRES_SCHEMA_CONFIG_MISMATCH`; embedding-dimension drift fails with
+  typed `EMBEDDING_DIMENSIONS_MISMATCH` instead of a raw typmod error.
 - Trigram indexes on document `uri`, `native_id`, and `display_path`; btree
   `(generation_id, source_kind, authority_tier)`; per-generation partial HNSW
-  `ON uc_chunk USING hnsw (embedding vector_cosine_ops)` created during build
-  and dropped on retire.
+  `ON uc_chunk USING hnsw (embedding vector_cosine_ops)` created during build.
+  A prune-applying activation retires the replaced generation, executes
+  `DROP INDEX IF EXISTS public.<hnsw_index>`, clears its `hnsw_index_name`,
+  and records state `RETIRED`.
+- JSONB insert parameters use explicit `::jsonb` casts and the Postgres row
+  mapper accepts decoded psycopg JSONB objects as well as text JSON.
 - No database-side lexical rank enters the pipeline: candidates return core
   `LexicalFeatures`; core scorers (`portable-bm25-v1`, `sqlite-bm25-v1`, and
   `postgres-bm25-v1`) own order. The vector leg returns ordered document URIs
   plus an optional diagnostic score only.
+- `validate` checks schema/tables, generation and FTS counts, foreign-key
+  queries, real FTS read query, metadata structure/counts, document/chunk/turn
+  content hashes, content fingerprint, generation `db_sha256`, and the
+  generation manifest hash/fields. Tamper cases are covered by the
+  `postgres_validate_integrity` conformance case.
+- Index build/validate/prune/activate/rollback/search/health CLI commands
+  dispatch on `config.index.backend`; `builtin:postgres` is no longer limited
+  to direct SPI construction.
 
 Backend configuration is portable and secret-free in core code. Connection
 settings live under `index.backend_options`:
@@ -168,20 +188,31 @@ settings live under `index.backend_options`:
 }
 ```
 
+`schema` is validated but only `public` is supported; any other schema fails
+with typed `POSTGRES_SCHEMA_UNSUPPORTED` rather than silently querying the
+wrong namespace.
+
 The DSN is read from the named environment variable (or an explicit
 `dsn` option when provided by an adapter), never hardcoded. `psycopg` is
-imported lazily only when no client is injected; absence fails closed with
-`POSTGRES_DRIVER_UNAVAILABLE`. The `OllamaEmbedder` adapter
-(`unified_context_core.retrieval.ollama`) reads its endpoint from
+declared as the optional `postgres` extra (`pip install
+'.[postgres]'`, pinned `psycopg[binary]==3.3.11`), imported lazily only when no
+client is injected; absence fails closed with `POSTGRES_DRIVER_UNAVAILABLE`.
+The `OllamaEmbedder` adapter
+(`unified_context_core.retrieval.ollama`, exported from
+`unified_context_core.retrieval`) reads its endpoint from
 `UNIFIED_CONTEXT_OLLAMA_ENDPOINT` (or explicit configuration) and its model
-from configuration/`UNIFIED_CONTEXT_OLLAMA_MODEL`; it validates response
-shape, dimensions, finiteness, and normalization, and raises typed
-`EmbedderUnavailable` on failure. The `PgVectorProvider`
-(`unified_context_core.retrieval.pgvector`) checks `id`, `version`,
-`fingerprint`, `dimensions`, and `normalization` against index bindings and
-raises typed `VECTOR_MODEL_MISMATCH`; an unavailable provider or embedder
-degrades visibly to `LEXICAL_ONLY` (`VECTOR_UNAVAILABLE` warning, `DEGRADED`
-freshness, lexical results preserved).
+from configuration/`UNIFIED_CONTEXT_OLLAMA_MODEL` (environment is used when
+no explicit model is passed); it validates response shape, dimensions,
+finiteness, and normalization, and raises typed `EmbedderUnavailable` on
+failure. The `PgVectorProvider`
+(`unified_context_core.retrieval.pgvector`, also exported) checks `id`,
+`version`, `fingerprint`, `dimensions`, and `normalization` against index
+bindings and raises typed `VECTOR_MODEL_MISMATCH`; an unavailable provider or
+embedder degrades visibly to `LEXICAL_ONLY` (`VECTOR_UNAVAILABLE` warning,
+`DEGRADED` freshness, lexical results preserved). Adapter construction for
+production config/CLI selection of a query embedder/provider remains
+adapter/WP-I scope; the adapters are importable building blocks now, not
+automatically selected by `index.backend_options`.
 
 Offline verification uses an injectable client and an in-memory tagged-SQL
 test double (`storage/postgres_memory.py`):
@@ -194,11 +225,17 @@ unified-context-core conformance run --suite backend --backend postgres \
 ```
 
 The Postgres report records `execution_mode=offline-in-memory-fake` and
-does not claim live database execution. Live connectivity checks are gated by
-`UNIFIED_CONTEXT_POSTGRES_DSN` and skip when absent; HNSW presence on a live
+`evidence_scope=behavioral-model...`; the test double now models JSONB cast
+enforcement/decoded rows, unique constraints, tsquery AND/fallback matching,
+cosine vector ordering, DDL catalog retention, and validate counts/FKs, but
+this remains behavioral-model conformance and does not claim live database
+correctness. Live connectivity checks are gated by
+`UNIFIED_CONTEXT_POSTGRES_DSN`, require the `vector` and `pg_trgm` extensions
+to be present (not a zero-extension subset), exercise pgvector/tsquery reads
+and closed-reader failures, and skip when absent; live HNSW presence on a live
 server and p95 latency at the derived 65,000-chunk and re-measured production
-scales remain unrun until an operator supplies a live Postgres/pgvector test
-target and the production character re-measurement.
+scales remain unrun/blocked until an operator supplies a live
+Postgres/pgvector test target and the production character re-measurement.
 
 The workspace root is a virtual uv workspace with exactly
 `packages/unified-context-core` and `packages/unified-context-mcp`.  The root

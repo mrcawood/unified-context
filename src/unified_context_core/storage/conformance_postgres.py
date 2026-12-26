@@ -2,11 +2,15 @@
 
 Runs the backend-neutral case IDs plus WP-B cases (schema migrations, single
 ``text_search_config`` equality, ``postgres-bm25-v1`` scorer, vector contract
-and visible degradation, per-generation HNSW).  With no live client supplied
-it runs against the in-memory tagged-SQL test double and labels the report
-``execution_mode=offline-in-memory-fake``; live PostgreSQL validation remains
-gated by explicit DSN configuration and is reported separately by integration
-tests.
+and visible degradation, per-generation HNSW create/retire, schema-drift and
+validate tamper checks).  With no live client supplied it runs against the
+in-memory tagged-SQL test double and labels the report
+``execution_mode=offline-in-memory-fake``.  That fake now models JSONB cast
+enforcement/decoded rows, unique constraints, tsquery AND/fallback, cosine
+vector ordering, DDL catalog retention, and validate counts/FKs, but this is
+still behavioral-model conformance, not evidence of live PostgreSQL
+correctness.  Live PostgreSQL validation remains gated by explicit DSN
+configuration and is reported separately by integration tests.
 """
 
 from __future__ import annotations
@@ -117,6 +121,7 @@ def _pg_config(
     silo: str = "silo-a",
     restore_receipts_dir: Path | None = None,
     embedding_dimensions: int = 8,
+    schema: str = "public",
 ) -> CoreConfig:
     return CoreConfig(
         config_version="1.0.0",
@@ -125,7 +130,7 @@ def _pg_config(
             path=work / "postgres-index.locator",
             backend="postgres",
             backend_options={
-                "schema": "public",
+                "schema": schema,
                 "embedding_dimensions": embedding_dimensions,
             },
         ),
@@ -420,6 +425,14 @@ def run_postgres_suite(
                     ).hexdigest()
                 total += len(chunks)
             assert stored_metadata.chunk_count == total
+            all_chunks = reader.all_chunks()
+            assert len(all_chunks) == total
+            chunk_ids = [chunk.chunk_id for chunk in all_chunks]
+            assert len(chunk_ids) == len(set(chunk_ids))
+            for chunk in all_chunks:
+                assert chunk.content_sha256 == hashlib.sha256(
+                    chunk.text.encode()
+                ).hexdigest()
             title_terms = profile.policy.tokenize(documents[0].title)[:3]
             query_text = " ".join(title_terms) or "synthetic"
             query = build_lexical_query(query_text, profile.policy)
@@ -438,6 +451,7 @@ def run_postgres_suite(
             assert len(result_uris) == len(set(result_uris))
             return {
                 "chunk_count": total,
+                "all_chunks_count": len(all_chunks),
                 "chunker_version": stored_metadata.chunker_version,
                 "tokenizer_id": stored_metadata.tokenizer_id,
             }
@@ -1332,6 +1346,437 @@ def run_postgres_suite(
                 "legacy_locator_rejected": True,
             }
 
+        def postgres_fake_realism() -> Mapping[str, object]:
+            generation = client.generations["backend-main"]
+            assert isinstance(generation["documents"][0]["identifiers"], list)
+            assert isinstance(generation["documents"][0]["metadata"], dict)
+            assert isinstance(
+                generation["documents"][0]["term_frequencies"], dict
+            )
+            tsv_rows = client.fetchall(
+                "/* uc:lexical_tsv_candidates */ SELECT generation_id, uri, seq, "
+                "title, body, token_count, term_frequencies FROM public.uc_document "
+                "WHERE generation_id = %s AND tsv @@ plainto_tsquery(%s::regconfig, %s) "
+                "ORDER BY seq LIMIT %s",
+                ("backend-main", "english", "synthetic retrieval", 50),
+            )
+            fallback_rows = client.fetchall(
+                "/* uc:lexical_fallback_candidates */ SELECT generation_id, uri, "
+                "seq, title, body, token_count, term_frequencies FROM public.uc_document "
+                "WHERE generation_id = %s AND term_frequencies ?| %s ORDER BY seq LIMIT %s",
+                ("backend-main", ["retrieval", "synthetic"], 50),
+            )
+            tsv_uris = {row["uri"] for row in tsv_rows}
+            fallback_uris = {row["uri"] for row in fallback_rows}
+            assert tsv_uris and tsv_uris < fallback_uris
+            for row in tsv_rows:
+                text = f"{row['title']} {row['body']}".lower()
+                assert "synthetic" in text and "retrieval" in text
+            existing_alias = generation["aliases"][0]
+            try:
+                client.execute(
+                    "/* uc:insert_alias */ INSERT INTO public.uc_document_alias("
+                    "generation_id, alias, doc_uri, alias_kind, seq) "
+                    "VALUES (%s,%s,%s,%s,%s)",
+                    (
+                        existing_alias["generation_id"],
+                        existing_alias["alias"],
+                        existing_alias["doc_uri"],
+                        existing_alias["alias_kind"],
+                        1,
+                    ),
+                )
+            except CoreError as exc:
+                assert exc.reason == "UNIQUE_VIOLATION"
+            else:
+                raise AssertionError("duplicate alias constraint was not enforced")
+            try:
+                client.execute(
+                    "/* uc:insert_document */ INSERT INTO public.uc_document(x) VALUES (%s)",
+                    (),
+                )
+            except RuntimeError as exc:
+                assert "missing jsonb cast" in str(exc)
+            else:
+                raise AssertionError("missing jsonb cast was not detected")
+            embedder, _, binding = _fake_vector_stack(
+                list(documents[:3]), score_scale=1.0
+            )
+            realism_dir = work / "realism"
+            realism_dir.mkdir(mode=0o700)
+            locator, _, _, _, _ = _build_generation(
+                profile=profile,
+                work=realism_dir,
+                documents=documents,
+                batches=build_batches,
+                build_id="realism-vector",
+                client=client,
+                embedder=embedder,
+                embedder_bindings=(binding,),
+            )
+            stored_embedding = client.generations["realism-vector"]["chunks"][0][
+                "embedding"
+            ]
+            assert isinstance(stored_embedding, str)
+            vector_rows = client.fetchall(
+                "/* uc:vector_candidates */ SELECT document_uri AS uri, "
+                "embedding <=> %s::vector AS distance FROM public.uc_chunk "
+                "WHERE generation_id = %s AND embedding IS NOT NULL "
+                "ORDER BY embedding <=> %s::vector LIMIT %s",
+                (stored_embedding, "realism-vector", stored_embedding, 5),
+            )
+            assert vector_rows
+            assert abs(float(vector_rows[0]["distance"])) < 1e-9
+            return {
+                "jsonb_decoded": True,
+                "tsv_and_matches": len(tsv_rows),
+                "fallback_or_matches": len(fallback_rows),
+                "unique_constraint": True,
+                "jsonb_cast_check": True,
+                "vector_distance_ordered": True,
+            }
+
+        def postgres_validate_integrity() -> Mapping[str, object]:
+            validate_dir = work / "validate"
+            validate_dir.mkdir(mode=0o700)
+            validate_client = MemoryPostgresClient()
+            locator, _, _, _, _ = _build_generation(
+                profile=profile,
+                work=validate_dir,
+                documents=documents,
+                batches=build_batches,
+                build_id="validate-gen",
+                client=validate_client,
+            )
+            validate_config = _pg_config(validate_dir)
+            admin = PostgresIndexAdmin(
+                policy=profile.policy,
+                config=validate_config,
+                client=validate_client,
+            )
+            baseline = admin.validate(locator)
+            assert baseline.valid, baseline.errors
+            assert baseline.foreign_key_check == "PASS"
+            assert baseline.fts_document_count == baseline.document_count
+            assert baseline.session_fts_count == baseline.session_turn_count
+            assert baseline.db_sha256
+            assert baseline.db_sha256 == baseline.manifest_db_sha256
+            for check in (
+                "read_query",
+                "document_fts_count",
+                "chunk_fts_count",
+                "session_fts_count",
+                "foreign_key_check",
+                "metadata_valid",
+                "manifest_hash",
+                "db_hash_matches",
+                "content_hashes_present",
+                "chunk_content_hashes_valid",
+            ):
+                assert baseline.checks[check], check
+            snapshot = copy.deepcopy(validate_client.generations["validate-gen"])
+
+            def _restore() -> None:
+                validate_client.generations["validate-gen"] = copy.deepcopy(snapshot)
+
+            _restore()
+            validate_client.generations["validate-gen"]["chunks"][0]["text"] += (
+                " tampered"
+            )
+            chunk_report = admin.validate(locator)
+            assert not chunk_report.valid
+            assert "CONTENT_HASH_INVALID" in chunk_report.errors
+            assert "DB_HASH_MISMATCH" in chunk_report.errors
+
+            _restore()
+            validate_client.generations["validate-gen"]["documents"][0][
+                "content_sha256"
+            ] = "f" * 64
+            doc_report = admin.validate(locator)
+            assert not doc_report.valid
+            assert "CONTENT_FINGERPRINT_MISMATCH" in doc_report.errors
+            assert "DB_HASH_MISMATCH" in doc_report.errors
+
+            _restore()
+            validate_client.generations["validate-gen"]["aliases"].append(
+                {
+                    "generation_id": "validate-gen",
+                    "alias": "dangling-alias",
+                    "doc_uri": "ucdoc:v1:silo-a:kb:kb-main:missing",
+                    "alias_kind": "legacy_alias",
+                    "seq": 1,
+                }
+            )
+            fk_report = admin.validate(locator)
+            assert not fk_report.valid
+            assert fk_report.foreign_key_check == "FAIL"
+            assert "FOREIGN_KEY_CHECK_FAILED" in fk_report.errors
+
+            _restore()
+            validate_client.generations["validate-gen"]["documents"][0][
+                "tsv"
+            ] = None
+            fts_report = admin.validate(locator)
+            assert not fts_report.valid
+            assert "FTS_COUNT_MISMATCH" in fts_report.errors
+
+            _restore()
+            validate_client.tables.discard("uc_chunk")
+            missing_report = admin.validate(locator)
+            assert not missing_report.valid
+            assert "TABLES_MISSING" in missing_report.errors
+            validate_client.tables.add("uc_chunk")
+
+            _restore()
+            validate_client.generations["validate-gen"]["metadata_json"] = {
+                "bad": "shape"
+            }
+            metadata_report = admin.validate(locator)
+            assert not metadata_report.valid
+            assert "INDEX_METADATA_INVALID" in metadata_report.errors
+            _restore()
+
+            manifest_path = (
+                validate_dir / "generations" / "validate-gen" / "build-manifest.json"
+            )
+            manifest_original = manifest_path.read_text()
+            manifest_payload = json.loads(manifest_original)
+            manifest_payload["db_sha256"] = "0" * 64
+            manifest_path.write_text(json.dumps(manifest_payload, sort_keys=True))
+            manifest_report = admin.validate(locator)
+            assert not manifest_report.valid
+            assert "MANIFEST_HASH_MISMATCH" in manifest_report.errors
+            manifest_path.unlink()
+            missing_manifest = admin.validate(locator)
+            assert not missing_manifest.valid
+            assert "MANIFEST_MISSING" in missing_manifest.errors
+            manifest_path.write_text(manifest_original)
+            assert admin.validate(locator).valid
+            return {
+                "baseline_valid": True,
+                "tamper_cases": [
+                    "chunk_text",
+                    "document_hash",
+                    "dangling_alias",
+                    "fts_tsv_missing",
+                    "missing_table",
+                    "metadata_invalid",
+                    "manifest_hash",
+                    "manifest_missing",
+                ],
+            }
+
+        def postgres_schema_drift_rejected() -> Mapping[str, object]:
+            drift_dir = work / "drift"
+            drift_dir.mkdir(mode=0o700)
+            drift_client = MemoryPostgresClient()
+            _build_generation(
+                profile=profile,
+                work=drift_dir,
+                documents=documents,
+                batches=build_batches,
+                build_id="drift-base",
+                client=drift_client,
+            )
+            simple_profile = SimpleNamespace(
+                policy=replace(profile.policy, text_search_config="simple")
+            )
+            try:
+                _build_generation(
+                    profile=simple_profile,
+                    work=drift_dir,
+                    documents=documents,
+                    batches=build_batches,
+                    build_id="drift-simple",
+                    client=drift_client,
+                )
+            except CoreError as exc:
+                assert exc.code == ErrorCode.INDEX_SCHEMA_UNSUPPORTED
+                assert exc.reason == "POSTGRES_SCHEMA_CONFIG_MISMATCH"
+            else:
+                raise AssertionError("text_search_config drift was accepted")
+            try:
+                _build_generation(
+                    profile=profile,
+                    work=drift_dir,
+                    documents=documents,
+                    batches=build_batches,
+                    build_id="drift-dims",
+                    client=drift_client,
+                    config=_pg_config(drift_dir, embedding_dimensions=4),
+                )
+            except CoreError as exc:
+                assert exc.code == ErrorCode.INDEX_SCHEMA_UNSUPPORTED
+                assert exc.reason == "EMBEDDING_DIMENSIONS_MISMATCH"
+            else:
+                raise AssertionError("embedding dimension drift was accepted")
+            drift_client.schema_migrations[POSTGRES_SCHEMA_VERSION][
+                "checksum"
+            ] = "0" * 64
+            try:
+                _build_generation(
+                    profile=profile,
+                    work=drift_dir,
+                    documents=documents,
+                    batches=build_batches,
+                    build_id="drift-checksum",
+                    client=drift_client,
+                )
+            except CoreError as exc:
+                assert exc.code == ErrorCode.INDEX_SCHEMA_UNSUPPORTED
+                assert exc.reason == "POSTGRES_SCHEMA_CONFIG_MISMATCH"
+            else:
+                raise AssertionError("schema migration checksum drift was accepted")
+            return {
+                "text_search_config_drift": "POSTGRES_SCHEMA_CONFIG_MISMATCH",
+                "embedding_dimensions_drift": "EMBEDDING_DIMENSIONS_MISMATCH",
+                "checksum_drift": "POSTGRES_SCHEMA_CONFIG_MISMATCH",
+            }
+
+        def postgres_non_public_schema_rejected() -> Mapping[str, object]:
+            nonpublic_dir = work / "nonpublic"
+            nonpublic_dir.mkdir(mode=0o700)
+            config = _pg_config(nonpublic_dir, schema="unified_context")
+            try:
+                PostgresBackend(config=config)
+            except CoreError as exc:
+                assert exc.reason == "POSTGRES_SCHEMA_UNSUPPORTED"
+            else:
+                raise AssertionError("non-public schema backend was accepted")
+            try:
+                vector_distance_query(schema="unified_context")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("non-public schema vector SQL was accepted")
+            return {"non_public_schema": "POSTGRES_SCHEMA_UNSUPPORTED"}
+
+        def postgres_hnsw_retire() -> Mapping[str, object]:
+            retire_dir = work / "retire"
+            retire_dir.mkdir(mode=0o700)
+            retire_config = _pg_config(
+                retire_dir, restore_receipts_dir=retire_dir / "receipts"
+            )
+            retire_client = MemoryPostgresClient()
+            embedder, _, binding = _fake_vector_stack(
+                list(documents[:3]), score_scale=1.0
+            )
+            first_locator, _, _, _, _ = _build_generation(
+                profile=profile,
+                work=retire_dir,
+                documents=documents,
+                batches=build_batches,
+                build_id="hnsw-retire-a",
+                client=retire_client,
+                config=retire_config,
+                embedder=embedder,
+                embedder_bindings=(binding,),
+            )
+            kb_docs = [d for d in documents if d.source_kind == "kb"]
+            prune_batch = _make_batch("kb-main", FULL_SNAPSHOT, (kb_docs[0],))
+            second_locator, _, prune_metadata, _, _ = _build_generation(
+                profile=profile,
+                work=retire_dir,
+                documents=documents,
+                batches=(prune_batch,),
+                build_id="hnsw-retire-b",
+                active=tuple(documents),
+                client=retire_client,
+                config=retire_config,
+                embedder=embedder,
+                embedder_bindings=(binding,),
+            )
+            first_name = hnsw_index_name("hnsw-retire-a")
+            second_name = hnsw_index_name("hnsw-retire-b")
+            assert first_name in retire_client.indexes
+            assert second_name in retire_client.indexes
+            backend = PostgresBackend(
+                config=retire_config,
+                policy=profile.policy,
+                work_dir=retire_dir,
+                client=retire_client,
+            )
+            activated = backend.activation.activate("hnsw-retire-a")
+            assert activated.status == "ACTIVATED"
+            receipt_plan = replace(
+                prune_metadata.prune_plan, build_id="hnsw-retire-b"
+            )
+            receipt_path = _write_receipt(
+                retire_dir / "receipts",
+                _receipt_payload(
+                    plan=receipt_plan,
+                    realm="silo-a",
+                    store="context-index",
+                    expires_at="2030-01-01T00:00:00+00:00",
+                ),
+            )
+            pruned = backend.activation.activate(
+                "hnsw-retire-b",
+                restore_receipt=receipt_path,
+                authorize_first_prune=True,
+            )
+            assert pruned.status == "PRUNED"
+            assert pruned.previous_build_id == "hnsw-retire-a"
+            assert first_name in retire_client.dropped_hnsw
+            assert first_name not in retire_client.indexes
+            assert any(
+                f"DROP INDEX IF EXISTS public.{first_name}" in sql
+                for sql in retire_client.drop_attempts
+            )
+            first_generation = retire_client.generations["hnsw-retire-a"]
+            assert first_generation["state"] == "RETIRED"
+            assert first_generation["hnsw_index_name"] is None
+            assert (
+                retire_client.generations["hnsw-retire-b"]["hnsw_index_name"]
+                == second_name
+            )
+            return {
+                "retired_generation": "hnsw-retire-a",
+                "dropped_index": first_name,
+                "drop_executed": True,
+                "retained_generation": "hnsw-retire-b",
+            }
+
+        def postgres_migration_current_unsupported() -> Mapping[str, object]:
+            migration_dir = work / "migration"
+            migration_dir.mkdir(mode=0o700)
+            migration_client = MemoryPostgresClient()
+            locator, _, _, _, _ = _build_generation(
+                profile=profile,
+                work=migration_dir,
+                documents=documents,
+                batches=build_batches,
+                build_id="migration-current",
+                client=migration_client,
+            )
+            admin = PostgresIndexAdmin(
+                policy=profile.policy,
+                config=_pg_config(migration_dir),
+                client=migration_client,
+            )
+            destination = migration_dir / "destination"
+            try:
+                admin.migrate_side_by_side(locator, destination)
+            except CoreError as exc:
+                assert exc.code == ErrorCode.INDEX_SCHEMA_UNSUPPORTED
+                assert exc.reason == "SIDE_BY_SIDE_MIGRATION_UNSUPPORTED"
+            else:
+                raise AssertionError("current-schema migration fabricated success")
+            assert not destination.exists()
+            try:
+                admin.migrate_side_by_side(POSTGRES_SCHEMA_VERSION, destination)
+            except CoreError as exc:
+                assert exc.reason in {
+                    "SIDE_BY_SIDE_MIGRATION_UNSUPPORTED",
+                    "MIGRATION_SOURCE_UNSUPPORTED",
+                }
+            else:
+                raise AssertionError("version-only migration fabricated success")
+            return {
+                "current_schema_migration": "SIDE_BY_SIDE_MIGRATION_UNSUPPORTED",
+                "destination_not_created": True,
+            }
+
         run_case("normalized_records", normalized_records)
         run_case("identity_aliases", identity_aliases)
         run_case("lexical_ast", lexical_ast)
@@ -1357,6 +1802,18 @@ def run_postgres_suite(
         run_case("postgres_schema_contract", postgres_schema_contract)
         run_case("postgres_hnsw_index", postgres_hnsw_index)
         run_case("postgres_legacy_migration_rejected", postgres_legacy_migration_rejected)
+        run_case("postgres_fake_realism", postgres_fake_realism)
+        run_case("postgres_validate_integrity", postgres_validate_integrity)
+        run_case("postgres_schema_drift_rejected", postgres_schema_drift_rejected)
+        run_case(
+            "postgres_non_public_schema_rejected",
+            postgres_non_public_schema_rejected,
+        )
+        run_case("postgres_hnsw_retire", postgres_hnsw_retire)
+        run_case(
+            "postgres_migration_current_unsupported",
+            postgres_migration_current_unsupported,
+        )
         reader.close()
 
     failures = [case for case in cases if case["status"] != "PASS"]
@@ -1369,6 +1826,11 @@ def run_postgres_suite(
         "core_version": CORE_VERSION,
         "schema_version": POSTGRES_SCHEMA_VERSION,
         "execution_mode": execution_mode,
+        "evidence_scope": (
+            "behavioral-model conformance over the tagged-SQL fake with "
+            "JSONB/constraint/tsquery/vector/validate realism; not a live "
+            "PostgreSQL correctness claim"
+        ),
         "status": "PASS" if not failures else "FAIL",
         "cases": cases,
         "failures": [case["id"] for case in failures],

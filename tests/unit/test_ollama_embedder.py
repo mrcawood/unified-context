@@ -107,6 +107,39 @@ def test_ollama_endpoint_comes_from_env_only(monkeypatch) -> None:
     assert calls[0][0] == "http://example.invalid/api/embed"
 
 
+def test_ollama_model_comes_from_env_when_not_configured(monkeypatch) -> None:
+    from unified_context_core.retrieval.ollama import DEFAULT_OLLAMA_MODEL_ENV
+
+    monkeypatch.delenv(DEFAULT_OLLAMA_MODEL_ENV, raising=False)
+    default = OllamaEmbedder(
+        endpoint="http://example.invalid",
+        dimensions=2,
+        transport=_transport({"embeddings": [[1, 0]]}),
+    )
+    assert default.model == "bge-m3"
+    monkeypatch.setenv(DEFAULT_OLLAMA_MODEL_ENV, "nomic-embed-text")
+    calls: list = []
+    env_embedder = OllamaEmbedder(
+        endpoint="http://example.invalid",
+        dimensions=2,
+        transport=_transport({"embeddings": [[1, 0]]}, calls),
+    )
+    assert env_embedder.model == "nomic-embed-text"
+    assert env_embedder.fingerprint != default.fingerprint
+    assert env_embedder.embed_text("x")
+    assert calls[0][1]["model"] == "nomic-embed-text"
+    explicit = OllamaEmbedder(
+        endpoint="http://example.invalid",
+        model="explicit-model",
+        dimensions=2,
+        transport=_transport({"embeddings": [[1, 0]]}, calls),
+    )
+    assert explicit.model == "explicit-model"
+    calls.clear()
+    assert explicit.embed_text("x")
+    assert calls[-1][1]["model"] == "explicit-model"
+
+
 @pytest.mark.parametrize(
     "response",
     [

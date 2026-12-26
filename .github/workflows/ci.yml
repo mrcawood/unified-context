@@ -66,7 +66,8 @@ jobs:
           report = json.load(open("build/postgres-backend-report.json"))
           assert report["status"] == "PASS"
           assert report["execution_mode"] == "offline-in-memory-fake"
-          assert len(report["cases"]) == 25
+          assert "behavioral-model" in report["evidence_scope"]
+          assert len(report["cases"]) == 31
           assert all(case["status"] == "PASS" for case in report["cases"])
           PY
       - name: Verify pinned release artifacts

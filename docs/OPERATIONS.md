@@ -64,20 +64,37 @@ The adapter wheel must not be added to the handover to satisfy a sub-check.
   the same storage/retrieval SPI and the current core storage schema `3.1.0`.
   The proposal's earlier "schema 3.0.0 only" wording is reconciled to `3.1.0`
   after the WP-J chunk layer; legacy v1/v2 migration sources are rejected with
-  `LEGACY_MIGRATION_UNSUPPORTED`. Connection settings live in
+  `LEGACY_MIGRATION_UNSUPPORTED`, and current-schema side-by-side migration is
+  typed `SIDE_BY_SIDE_MIGRATION_UNSUPPORTED`. Connection settings live in
   `index.backend_options` (`dsn_env`, `schema`, `embedding_dimensions`) or the
   environment; no endpoint or DSN credential is embedded in core code.
+  Only schema `public` is supported (runtime SQL is `public.`-qualified);
+  non-public schemas fail with `POSTGRES_SCHEMA_UNSUPPORTED`. Install the
+  optional driver with `pip install '.[postgres]'` (`psycopg[binary]==3.3.11`).
 - Postgres generations are rows keyed by `generation_id` (the leading key on
   every generation-scoped table). `uc_activation` is the only cross-generation
   data table and activation/rollback flips its active build pointer
   atomically; prune gates match the SQLite SPI. Per-generation partial HNSW
-  indexes over `embedding vector_cosine_ops` are created during build and
-  dropped on retire.
-- Offline Postgres conformance uses an injectable in-memory tagged-SQL test
-  double and labels the report `execution_mode=offline-in-memory-fake`. Live
-  connectivity tests skip unless `UNIFIED_CONTEXT_POSTGRES_DSN` is configured;
-  live HNSW presence and 65,000-chunk/production-scale latency measurements
-  remain operator-run acceptance gates.
+  indexes over `embedding vector_cosine_ops` are created during build; a
+  prune-applying activation retires the replaced generation, drops its HNSW
+  index, clears `hnsw_index_name`, and records state `RETIRED`.
+- Postgres `validate` checks schema/tables, counts and FTS counts, foreign-key
+  queries, a real FTS read query, metadata, content hashes, content
+  fingerprint, `db_sha256`, and manifest hash/fields. Existing-schema catalog
+  or migration-checksum drift fails with `POSTGRES_SCHEMA_CONFIG_MISMATCH`;
+  embedding-dimension drift fails with `EMBEDDING_DIMENSIONS_MISMATCH`.
+  Index build/validate/prune/activate/rollback/search/health CLI commands
+  dispatch on `config.index.backend` (production `builtin:postgres` wiring).
+- Offline Postgres conformance (31 cases) uses an injectable in-memory
+  tagged-SQL test double that models JSONB casts/decoded rows, constraints,
+  tsquery AND/fallback, cosine vector ordering, DDL catalog retention, and
+  validate counts/FKs; the report labels itself
+  `execution_mode=offline-in-memory-fake` with behavioral-model evidence scope,
+  not live PostgreSQL correctness. Live connectivity tests skip unless
+  `UNIFIED_CONTEXT_POSTGRES_DSN` is configured and assert required
+  `vector`/`pg_trgm` extension presence; live build/read/HNSW/EXPLAIN,
+  catalog-equality, and 65,000-chunk/production-scale latency measurements
+  remain operator-run blocked gates.
 - Read-only commands do not create directories or mutate sources.
 - Index builds publish side-by-side generations; activation is an explicit
   symlink operation. Never let an older binary open a newer index.

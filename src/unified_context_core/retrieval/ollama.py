@@ -92,7 +92,7 @@ class OllamaEmbedder:
     """
 
     endpoint: str | None = None
-    model: str = DEFAULT_OLLAMA_MODEL
+    model: str | None = None
     version: str = OLLAMA_EMBEDDER_VERSION
     dimensions: int = DEFAULT_OLLAMA_DIMENSIONS
     normalization: str = DEFAULT_OLLAMA_NORMALIZATION
@@ -100,6 +100,7 @@ class OllamaEmbedder:
     timeout: float = 10.0
     transport: EmbeddingTransport | None = None
     endpoint_env: str = DEFAULT_OLLAMA_ENDPOINT_ENV
+    model_env: str = DEFAULT_OLLAMA_MODEL_ENV
 
     def __post_init__(self) -> None:
         if not isinstance(self.dimensions, int) or isinstance(self.dimensions, bool):
@@ -108,8 +109,10 @@ class OllamaEmbedder:
             raise ValueError("embedder dimensions must be >= 1")
         if self.normalization not in SUPPORTED_NORMALIZATIONS:
             raise ValueError("unsupported embedder normalization")
-        if not isinstance(self.model, str) or not self.model.strip():
+        resolved_model = self.model or os.environ.get(self.model_env) or DEFAULT_OLLAMA_MODEL
+        if not isinstance(resolved_model, str) or not resolved_model.strip():
             raise ValueError("embedder model must be non-empty")
+        object.__setattr__(self, "model", resolved_model)
         if not isinstance(self.version, str) or not self.version.strip():
             raise ValueError("embedder version must be non-empty")
         if self.timeout <= 0 or not math.isfinite(float(self.timeout)):
@@ -146,9 +149,10 @@ class OllamaEmbedder:
 
     def _request(self, texts: Sequence[str]) -> list[list[float]]:
         endpoint = self._resolved_endpoint()
+        model = self.model or DEFAULT_OLLAMA_MODEL
         body = json.dumps(
             {
-                "model": self.model,
+                "model": model,
                 "input": list(texts),
                 "truncate": False,
             },

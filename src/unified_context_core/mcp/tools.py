@@ -157,6 +157,16 @@ def _reader(service: object, reader: object = None) -> object:
     if callable(factory):
         return factory()
     config = _config(service)
+    if str(getattr(getattr(config, "index", None), "backend", "sqlite")) == "postgres":
+        from ..storage.postgres import PostgresIndexReader
+
+        return PostgresIndexReader(
+            config.index.path,
+            config=config,
+            policy=_policy(service),
+            silo=getattr(config, "silo", None),
+            tombstones=_tombstones(service),
+        )
     return SQLiteIndexReader(
         config.index.path,
         policy=_policy(service),

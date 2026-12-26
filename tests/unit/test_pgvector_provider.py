@@ -11,7 +11,10 @@ from unified_context_core.models import EmbedderBinding
 from unified_context_core.retrieval.lexical import (
     PORTABLE_BM25,
     POSTGRES_BM25,
+    LexicalCandidate,
+    build_features,
     build_lexical_query,
+    compute_corpus_statistics,
     scorer_for,
 )
 from unified_context_core.retrieval.pgvector import (
@@ -142,11 +145,37 @@ def test_vector_contract_checks_all_five_fields() -> None:
 def test_postgres_bm25_scorer_matches_portable_formula() -> None:
     policy = GenericPolicy()
     query = build_lexical_query("synthetic retrieval", policy)
-    candidates = ()
     portable = scorer_for(PORTABLE_BM25)
     postgres = scorer_for(POSTGRES_BM25)
     assert postgres.describe().id == POSTGRES_BM25
     assert postgres.describe().version == "1.0.0"
     assert postgres.describe().feature_schema_version == "1.0.0"
-    assert postgres.score(query, candidates, policy.lexical_profile()) == ()
-    assert portable.score(query, candidates, policy.lexical_profile()) == ()
+    assert postgres.score(query, (), policy.lexical_profile()) == ()
+    assert portable.score(query, (), policy.lexical_profile()) == ()
+    documents_tokens = (
+        policy.tokenize("Synthetic Retrieval Guide synthetic retrieval retrieval"),
+        policy.tokenize("Synthetic Workstream notes without second term"),
+        policy.tokenize("Other unrelated text"),
+    )
+    statistics = compute_corpus_statistics(
+        documents_tokens, tuple(sorted(set(query.term_values)))
+    )
+    candidates = tuple(
+        LexicalCandidate(
+            uri=f"ucdoc:v1:silo-a:kb:kb-main:doc-{index}",
+            features=build_features(tokens, query, statistics),
+        )
+        for index, tokens in enumerate(documents_tokens)
+    )
+    portable_order = portable.score(query, candidates, policy.lexical_profile())
+    postgres_order = postgres.score(query, candidates, policy.lexical_profile())
+    assert postgres_order == portable_order
+    assert postgres_order[0] == "ucdoc:v1:silo-a:kb:kb-main:doc-0"
+    portable_scores = portable.score_diagnostics(
+        query, candidates, policy.lexical_profile()
+    )
+    postgres_scores = postgres.score_diagnostics(
+        query, candidates, policy.lexical_profile()
+    )
+    assert portable_scores == postgres_scores
+    assert portable_scores["ucdoc:v1:silo-a:kb:kb-main:doc-0"] > 0
