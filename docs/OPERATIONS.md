@@ -378,9 +378,18 @@ only generic PostgreSQL system databases (`postgres`, `template0`,
 `template1`); deployment configuration supplies application/legacy names
 (homelab `ops-config.json` records `reserved_database_names` and the wrapper
 passes them via `--reserved-database`). Passwords come from PostgreSQL
-environment or `PGPASSFILE`, never argv. The homelab restic tag is
-`uc-postgres-REDACTED` (recorded in `examples/homelab/ops/ops-config.json` and
-passed by the wrapper); the portable core default tag is `unified-context`.
+environment or `PGPASSFILE`, never argv.
+
+Homelab deployment (REDACTED): `unified_context` runs in the standalone
+`unified-context-postgres` stack on REDACTED, container
+`unified_context_postgres`, loopback `127.0.0.1:5433`, dedicated volume
+`unified_context_postgres_data`, compose directory
+`REDACTED/compose/unified-context-postgres`, dump staging
+`REDACTED/appdata/unified-context/backups/unified-context-latest.dump`, and restic
+tag `uc-postgres-REDACTED` (recorded in `examples/homelab/ops/ops-config.json`
+and passed by the wrapper). REDACTED stages that dump and compose directory
+without sharing legacy `rag_postgres`. The portable core default tag is
+`unified-context`.
 
 ```bash
 unified-context-core ops dump \
