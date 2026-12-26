@@ -19,7 +19,7 @@ prompts, or raw paths.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -68,6 +68,15 @@ PROJECTION_MANIFEST_NAME = "projection.json"
 D7_KIND = "archive-d7-decision"
 D7_DECISION_ID = "D7"
 D7_REQUIRED_SCHEME = ("manifest_path", "shard_sha256", "record_id")
+D7_ALLOWED_SCHEME = frozenset(
+    {"manifest_path", "shard_sha256", "record_id", "shard_path", "turn_id"}
+)
+D7_CITATION_FORMAT = (
+    "manifest_path#sha256=<manifest_sha256>;"
+    "shard_path#sha256=<shard_sha256>;record=<record_id>;turn=<turn_id>"
+)
+D7_FUTURE_SKEW_SECONDS = 300
+REPORT_FINGERPRINT_FIELD = "report_fingerprint"
 _BUILD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_JSON_BYTES = 8 * 1024 * 1024
@@ -105,6 +114,25 @@ def _sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_now_iso() -> str:
+    return _utc_now().replace(microsecond=0).isoformat()
+
+
+def _with_report_fingerprint(payload: dict[str, object]) -> dict[str, object]:
+    body = {
+        key: value
+        for key, value in payload.items()
+        if key != REPORT_FINGERPRINT_FIELD
+    }
+    result = dict(payload)
+    result[REPORT_FINGERPRINT_FIELD] = _sha256_text(_canonical_json(body))
+    return result
+
+
 def _read_json_object(path: str | Path, *, label: str, reason: str) -> dict[str, object]:
     target = Path(path)
     try:
@@ -124,7 +152,11 @@ def _read_json_object(path: str | Path, *, label: str, reason: str) -> dict[str,
     return payload
 
 
-def validate_d7_decision(payload: object) -> dict[str, object]:
+def validate_d7_decision(
+    payload: object,
+    *,
+    now: datetime | str | None = None,
+) -> dict[str, object]:
     """Validate a recorded D7 archive citation decision."""
 
     if not isinstance(payload, Mapping):
@@ -165,13 +197,59 @@ def validate_d7_decision(payload: object) -> dict[str, object]:
             field_name="d7_record.recorded_at",
         )
     try:
-        datetime.fromisoformat(recorded_at)
+        parsed_recorded = datetime.fromisoformat(recorded_at)
     except ValueError:
         raise _error(
             "D7_RECORD_INVALID",
             "D7 decision recorded_at is invalid",
             field_name="d7_record.recorded_at",
         ) from None
+    if parsed_recorded.tzinfo is None:
+        raise _error(
+            "D7_RECORD_INVALID",
+            "D7 decision recorded_at must include timezone",
+            field_name="d7_record.recorded_at",
+        )
+    if now is None:
+        current = _utc_now()
+    elif isinstance(now, str):
+        try:
+            current = datetime.fromisoformat(now)
+        except ValueError:
+            raise _error(
+                "D7_RECORD_INVALID",
+                "D7 clock value is invalid",
+                field_name="d7_record.recorded_at",
+            ) from None
+        if current.tzinfo is None:
+            raise _error(
+                "D7_RECORD_INVALID",
+                "D7 clock value must include timezone",
+                field_name="d7_record.recorded_at",
+            )
+    elif isinstance(now, datetime):
+        current = now
+        if current.tzinfo is None:
+            raise _error(
+                "D7_RECORD_INVALID",
+                "D7 clock value must include timezone",
+                field_name="d7_record.recorded_at",
+            )
+    else:
+        raise _error(
+            "D7_RECORD_INVALID",
+            "D7 clock value is invalid",
+            field_name="d7_record.recorded_at",
+        )
+    if parsed_recorded.astimezone(timezone.utc) > (
+        current.astimezone(timezone.utc)
+        + timedelta(seconds=D7_FUTURE_SKEW_SECONDS)
+    ):
+        raise _error(
+            "D7_RECORD_INVALID",
+            "D7 decision recorded_at is in the future",
+            field_name="d7_record.recorded_at",
+        )
     scheme = payload.get("scheme")
     if not isinstance(scheme, list) or not all(
         isinstance(item, str) and item for item in scheme
@@ -179,6 +257,19 @@ def validate_d7_decision(payload: object) -> dict[str, object]:
         raise _error(
             "D7_RECORD_INVALID",
             "D7 decision scheme must be an array of field names",
+            field_name="d7_record.scheme",
+        )
+    if len(set(scheme)) != len(scheme):
+        raise _error(
+            "D7_RECORD_INVALID",
+            "D7 decision scheme contains duplicate fields",
+            field_name="d7_record.scheme",
+        )
+    unknown_scheme = sorted(set(scheme) - D7_ALLOWED_SCHEME)
+    if unknown_scheme:
+        raise _error(
+            "D7_RECORD_INVALID",
+            "D7 decision scheme contains unsupported fields",
             field_name="d7_record.scheme",
         )
     missing = [item for item in D7_REQUIRED_SCHEME if item not in scheme]
@@ -189,13 +280,13 @@ def validate_d7_decision(payload: object) -> dict[str, object]:
             field_name="d7_record.scheme",
         )
     citation_format = payload.get("citation_format")
-    if not isinstance(citation_format, str) or "sha256=" not in citation_format:
+    if citation_format != D7_CITATION_FORMAT:
         raise _error(
             "D7_RECORD_INVALID",
             "D7 citation format is invalid",
             field_name="d7_record.citation_format",
         )
-    operator = payload.get("recorded_by", "operator")
+    operator = payload.get("recorded_by")
     if not isinstance(operator, str) or not operator.strip():
         raise _error(
             "D7_RECORD_INVALID",
@@ -218,7 +309,9 @@ def validate_d7_decision(payload: object) -> dict[str, object]:
     return {
         "decision_id": D7_DECISION_ID,
         "status": "ACCEPTED",
-        "recorded_at": recorded_at,
+        "recorded_at": parsed_recorded.astimezone(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat(),
         "recorded_by": operator.strip(),
         "scheme": list(scheme),
         "citation_format": citation_format,
@@ -227,7 +320,11 @@ def validate_d7_decision(payload: object) -> dict[str, object]:
     }
 
 
-def load_d7_decision(path: str | Path | None) -> dict[str, object]:
+def load_d7_decision(
+    path: str | Path | None,
+    *,
+    now: datetime | str | None = None,
+) -> dict[str, object]:
     if path is None:
         raise _error(
             "D7_RECORD_REQUIRED",
@@ -237,7 +334,7 @@ def load_d7_decision(path: str | Path | None) -> dict[str, object]:
     payload = _read_json_object(
         path, label="d7_record", reason="D7_RECORD_INVALID"
     )
-    return validate_d7_decision(payload)
+    return validate_d7_decision(payload, now=now)
 
 
 def _resolve_policy(config: CoreConfig) -> object:
@@ -922,7 +1019,8 @@ def preflight_archive_projection(
         tombstones_path=tombstones_path,
         work_dir=None,
     )
-    return report
+    report["generated_at"] = _utc_now_iso()
+    return _with_report_fingerprint(report)
 
 
 def _build_generation(
@@ -1308,6 +1406,12 @@ def build_archive_projection(
         tombstones=TombstoneStore(tombstones_path),
     )
     resolved_built_at = _resolve_built_at(built_at, manifest)
+    if not authorize_reduction:
+        raise _error(
+            "REDUCTION_OPERATOR_GATE_REQUIRED",
+            "reduction enforcement requires explicit operator authorization",
+            field_name="reduction",
+        )
     target_work.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name == "posix":
         try:
@@ -1345,7 +1449,8 @@ def build_archive_projection(
         }
     else:
         report["activation"] = None
-    return report
+    report["generated_at"] = _utc_now_iso()
+    return _with_report_fingerprint(report)
 
 
 def _projection_manifest_path(work_dir: Path, build_id: str) -> Path:
@@ -1392,6 +1497,124 @@ def _load_projection_manifest(work_dir: Path, build_id: str) -> dict[str, object
     return payload
 
 
+def _verify_projection_generation(
+    work_dir: Path,
+    build_id: str,
+    manifest: Mapping[str, object],
+) -> tuple[dict[str, object], Path, str]:
+    """Verify projection manifest archive/D7 binding and generation hash."""
+
+    generation_meta = manifest.get("generation")
+    if not isinstance(generation_meta, Mapping):
+        raise _error(
+            "PROJECTION_MANIFEST_INVALID",
+            "archive projection manifest generation fields are missing",
+            field_name="projection_manifest",
+        )
+    recorded_sha = generation_meta.get("db_sha256")
+    if not isinstance(recorded_sha, str) or _HEX64_RE.fullmatch(recorded_sha) is None:
+        raise _error(
+            "PROJECTION_MANIFEST_INVALID",
+            "archive projection manifest db hash is invalid",
+            field_name="projection_manifest",
+        )
+    projection_digest = generation_meta.get("projection_digest")
+    if (
+        not isinstance(projection_digest, str)
+        or _HEX64_RE.fullmatch(projection_digest) is None
+    ):
+        raise _error(
+            "PROJECTION_MANIFEST_INVALID",
+            "archive projection manifest digest is invalid",
+            field_name="projection_manifest",
+        )
+    if generation_meta.get("db_filename") != DB_FILENAME:
+        raise _error(
+            "PROJECTION_MANIFEST_INVALID",
+            "archive projection manifest database filename is invalid",
+            field_name="projection_manifest",
+        )
+    archive = manifest.get("archive")
+    d7 = manifest.get("d7")
+    if (
+        not isinstance(archive, Mapping)
+        or not isinstance(archive.get("manifest_sha256"), str)
+        or _HEX64_RE.fullmatch(str(archive.get("manifest_sha256"))) is None
+        or not isinstance(d7, Mapping)
+        or not isinstance(d7.get("record_fingerprint"), str)
+        or _HEX64_RE.fullmatch(str(d7.get("record_fingerprint"))) is None
+    ):
+        raise _error(
+            "PROJECTION_MANIFEST_INVALID",
+            "archive projection manifest archive/D7 binding is invalid",
+            field_name="projection_manifest",
+        )
+    generation_dir = work_dir / "generations" / build_id
+    if generation_dir.is_symlink() or not generation_dir.is_dir():
+        raise _error(
+            "GENERATION_UNAVAILABLE",
+            "archive projection generation is unavailable",
+            field_name="build_id",
+        )
+    db_path = generation_dir / DB_FILENAME
+    if db_path.is_symlink() or not db_path.is_file():
+        raise _error(
+            "GENERATION_UNAVAILABLE",
+            "archive projection generation database is unavailable",
+            field_name="build_id",
+        )
+    actual_sha = file_sha256(db_path)
+    if actual_sha != recorded_sha:
+        raise _error(
+            "GENERATION_HASH_MISMATCH",
+            "archive projection generation hash does not match the projection manifest",
+            field_name="generation",
+        )
+    build_manifest_path = generation_dir / "build-manifest.json"
+    if build_manifest_path.is_symlink() or not build_manifest_path.is_file():
+        raise _error(
+            "GENERATION_UNAVAILABLE",
+            "archive projection generation manifest is unavailable",
+            field_name="build_id",
+        )
+    build_manifest = _read_json_object(
+        build_manifest_path,
+        label="build_manifest",
+        reason="GENERATION_MANIFEST_INVALID",
+    )
+    if (
+        build_manifest.get("build_id") != build_id
+        or build_manifest.get("db_sha256") != recorded_sha
+    ):
+        raise _error(
+            "GENERATION_HASH_MISMATCH",
+            "archive projection generation manifest does not match its identity",
+            field_name="generation",
+        )
+    try:
+        reader = SQLiteIndexReader(db_path, policy=None)
+        try:
+            db_metadata = reader.metadata()
+        finally:
+            reader.close()
+    except (OSError, ValueError, CoreError):
+        raise _error(
+            "GENERATION_UNAVAILABLE",
+            "archive projection generation database metadata is unavailable",
+            field_name="build_id",
+        ) from None
+    if (
+        db_metadata.index_build_id != build_id
+        or db_metadata.built_at != manifest.get("built_at")
+    ):
+        raise _error(
+            "GENERATION_HASH_MISMATCH",
+            "archive projection database identity does not match the projection manifest",
+            field_name="generation",
+        )
+    return dict(generation_meta), db_path, actual_sha
+
+
 def rollback_archive_generation(
     config_path: str | Path,
     *,
@@ -1404,7 +1627,16 @@ def rollback_archive_generation(
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     target_work = Path(work_dir)
+    if target_work.is_symlink() or not target_work.is_dir():
+        raise _error(
+            "WORK_DIR_UNSAFE",
+            "projection work directory is unavailable",
+            field_name="work_dir",
+        )
     manifest = _load_projection_manifest(target_work, build_id)
+    generation_meta, _db_path, actual_sha = _verify_projection_generation(
+        target_work, build_id, manifest
+    )
     projection_config = replace(
         config,
         index=replace(config.index, path=target_work / DB_FILENAME),
@@ -1447,6 +1679,8 @@ def rollback_archive_generation(
         "archive": archive if isinstance(archive, Mapping) else None,
         "d7": d7 if isinstance(d7, Mapping) else None,
         "generation": generation if isinstance(generation, Mapping) else None,
+        "generation_hash_verified": True,
+        "verified_db_sha256": actual_sha,
         "content_safe": True,
         "synthetic_only": bool(synthetic_only),
     }
@@ -1456,7 +1690,8 @@ def rollback_archive_generation(
             "build_id": getattr(result.activation_result, "build_id", None),
             "db_sha256": getattr(result.activation_result, "db_sha256", None),
         }
-    return report
+    report["generated_at"] = _utc_now_iso()
+    return _with_report_fingerprint(report)
 
 
 def drop_archive_generation(
@@ -1485,29 +1720,9 @@ def drop_archive_generation(
             field_name="work_dir",
         )
     manifest = _load_projection_manifest(target_work, build_id)
-    generation_meta = manifest.get("generation")
-    if not isinstance(generation_meta, Mapping):
-        raise _error(
-            "PROJECTION_MANIFEST_INVALID",
-            "archive projection manifest generation fields are missing",
-            field_name="projection_manifest",
-        )
-    generation_dir = target_work / "generations" / build_id
-    db_path = generation_dir / DB_FILENAME
-    if not db_path.is_file() or db_path.is_symlink():
-        raise _error(
-            "GENERATION_UNAVAILABLE",
-            "archive projection generation database is unavailable",
-            field_name="build_id",
-        )
-    recorded_sha = generation_meta.get("db_sha256")
-    actual_sha = file_sha256(db_path)
-    if not isinstance(recorded_sha, str) or recorded_sha != actual_sha:
-        raise _error(
-            "GENERATION_HASH_MISMATCH",
-            "archive projection generation hash does not match the projection manifest",
-            field_name="generation",
-        )
+    generation_meta, _db_path, actual_sha = _verify_projection_generation(
+        target_work, build_id, manifest
+    )
     projection_config = replace(
         config,
         index=replace(config.index, path=target_work / DB_FILENAME),
@@ -1529,6 +1744,7 @@ def drop_archive_generation(
             "drop quarantine path already exists",
             field_name="build_id",
         )
+    generation_dir = target_work / "generations" / build_id
     os.replace(generation_dir, quarantine)
     shutil.rmtree(quarantine)
     if generation_dir.exists():
@@ -1537,7 +1753,7 @@ def drop_archive_generation(
             "archive projection generation could not be removed",
             field_name="build_id",
         )
-    return {
+    report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "kind": DROP_KIND,
         "status": "DROPPED",
@@ -1550,6 +1766,8 @@ def drop_archive_generation(
         "content_safe": True,
         "synthetic_only": bool(synthetic_only),
     }
+    report["generated_at"] = _utc_now_iso()
+    return _with_report_fingerprint(report)
 
 
 def run_tombstone_canary(
@@ -1584,6 +1802,12 @@ def run_tombstone_canary(
             code=ErrorCode.SOURCE_UNAVAILABLE,
         )
     target_work = _check_work_dir(work_dir, archive)
+    if not authorize_reduction:
+        raise _error(
+            "REDUCTION_OPERATOR_GATE_REQUIRED",
+            "reduction enforcement requires explicit operator authorization",
+            field_name="reduction",
+        )
     if target_work.exists():
         if target_work.is_symlink() or not target_work.is_dir():
             raise _error(
@@ -1758,7 +1982,7 @@ def run_tombstone_canary(
         for turn in after_all
     )
     passed = all(checks.values())
-    return {
+    report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "kind": CANARY_KIND,
         "status": "PASS" if passed else "FAIL",
@@ -1810,6 +2034,8 @@ def run_tombstone_canary(
         "content_safe": True,
         "synthetic_only": bool(synthetic_only),
     }
+    report["generated_at"] = _utc_now_iso()
+    return _with_report_fingerprint(report)
 
 
 def is_erasure_waiver_document(payload: object) -> bool:
@@ -1819,12 +2045,15 @@ def is_erasure_waiver_document(payload: object) -> bool:
 __all__ = [
     "BUILD_KIND",
     "CANARY_KIND",
+    "D7_ALLOWED_SCHEME",
+    "D7_CITATION_FORMAT",
     "D7_KIND",
     "D7_REQUIRED_SCHEME",
     "DROP_KIND",
     "PREFLIGHT_KIND",
     "PROJECTION_MANIFEST_KIND",
     "PROJECTION_MANIFEST_NAME",
+    "REPORT_FINGERPRINT_FIELD",
     "ROLLBACK_KIND",
     "FixedClock",
     "build_archive_projection",

@@ -67,6 +67,17 @@ def _sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _with_probe_fingerprint(payload: dict[str, object]) -> dict[str, object]:
+    body = {
+        key: value
+        for key, value in payload.items()
+        if key != "probe_fingerprint"
+    }
+    result = dict(payload)
+    result["probe_fingerprint"] = _sha256_text(_canonical_json(body))
+    return result
+
+
 @dataclass(frozen=True)
 class BackupStoreResult:
     store_id: str
@@ -546,6 +557,9 @@ def probe_backup_adapter(
         "verify_supported": False,
         "verified_capable": False,
         "content_safe": True,
+        "generated_at": datetime.now(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat(),
     }
     if backup_adapter is None:
         base.update(
@@ -556,7 +570,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return base
+        return _with_probe_fingerprint(base)
     if backup_adapter not in SUPPORTED_BACKUP_ADAPTERS:
         base.update(
             {
@@ -566,7 +580,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return base
+        return _with_probe_fingerprint(base)
     root = (options or {}).get("root")
     if not isinstance(root, str) or not root:
         base.update(
@@ -577,7 +591,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return base
+        return _with_probe_fingerprint(base)
     store = LocalSessionBackupStore(Path(root))
     try:
         loaded = store._load_index()
@@ -590,7 +604,7 @@ def probe_backup_adapter(
                 "erasure_passed": False,
             }
         )
-        return base
+        return _with_probe_fingerprint(base)
     entries = loaded["entries"]
     assert isinstance(entries, list)
     base.update(
@@ -606,7 +620,7 @@ def probe_backup_adapter(
             "erasure_passed": False,
         }
     )
-    return base
+    return _with_probe_fingerprint(base)
 
 
 def _validate_operator(value: object) -> str:

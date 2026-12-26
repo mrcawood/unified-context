@@ -494,7 +494,10 @@ generation and deletion, then let the nightly reconcile/webhook cycle select
 the same verified receipt path automatically. First prune always requires
 explicit `--authorize-first-prune`.
 Managed backup erasure without an adapter is `UNSUPPORTED/UNVERIFIED`; an
-operator waiver is required and is not a passed gate.
+operator waiver is required and is not a passed gate. Session delete reports
+also surface non-verified backup deletion/verification results as
+`backup:*` entries in the top-level `failures` list, in addition to the
+nested `backup` report.
 
 ### Policy pack and reduction
 
@@ -563,17 +566,29 @@ operator-gated.
 
 D7 archive citation decision is recorded first in
 `examples/homelab/archive/d7-decision.json` (manifest path plus shard sha256
-plus record identifier; operator decision 2026-12-25). The archive connector
-emits citations in that form, and every projection build validates each
-citation against the manifest and declared shard hashes. Missing or invalid
-D7 records fail closed (`D7_RECORD_REQUIRED` / `D7_RECORD_INVALID`).
+plus record identifier; operator decision 2026-12-25). The record requires a
+timezone-aware `recorded_at` that is not in the future, an exact canonical
+`citation_format`, known scheme fields, and a non-empty `recorded_by`. The
+archive connector emits citations in that form, and every projection build
+validates each citation against the manifest and declared shard hashes.
+Missing or invalid D7 records fail closed (`D7_RECORD_REQUIRED` /
+`D7_RECORD_INVALID`).
 
 Reduction policy for the canonical archive is the data rule pack
 `examples/homelab/reduction/chatgpt-default-v1.json`. Projection build
 requires explicit `--authorize-reduction`; without it the reduction operator
-gate fails closed (`REDUCTION_OPERATOR_GATE_REQUIRED`). Excluded conversations
-are recorded only as content-safe record ids/tokens in the projection
-manifest; reports and manifests never include conversation text or titles.
+gate fails closed (`REDUCTION_OPERATOR_GATE_REQUIRED`) before any work
+directory is created. Excluded conversations are recorded only as
+content-safe record ids/tokens in the projection manifest; reports and
+manifests never include conversation text or titles.
+
+Every archive preflight/build/rollback/canary/drop report carries a
+self-fingerprint (`report_fingerprint`, canonical JSON sha256) and a
+`generated_at` timestamp. Session enablement gates verify the fingerprint and
+the report internals (status and per-evidence checks such as
+`expected_match`, `generation.validation.valid`, citation/archive/D7
+consistency, all canary `checks`, and rollback `original_unchanged`), not only
+caller-supplied overall flags.
 
 #### Operator preflight (read-only, no writes)
 
@@ -643,8 +658,12 @@ unified-context-core ops archive canary \
 
 Rollback activates a retained generation through tombstone reconciliation so
 a tombstoned session never reappears; the original target stays unchanged.
-Drop refuses the active generation and any generation whose db hash does not
-match its projection manifest, and requires `--confirm-drop`. The canary must
+Before activation, rollback verifies the projection-manifest `db_sha256` and
+`projection_digest` binding, the generation-local manifest identity/hash, and
+the database metadata build identity; a swapped or re-forged generation is
+refused (`GENERATION_HASH_MISMATCH`). Drop refuses the active generation and
+any generation whose db hash does not match its projection manifest, and
+requires `--confirm-drop`. The canary must
 run in a fresh/empty work directory (it refuses non-isolated paths) and proves
 baseline readable -> tombstone removes session -> filtered generation ->
 rollback remains tombstone-filtered. `--canary-session-id` is optional when at
@@ -719,10 +738,14 @@ unified-context-core ops session-enablement apply \
   --output "$UC_NEXT_CONFIG" --json
 ```
 
-`apply` validates the approval fingerprint, gate fingerprint, READY status,
-explicit WP-E parity verification, models path stability (output in the same
-directory as the config), and the resulting config through `load_config`
-before atomically writing the file. It reports `applied_to_live: false`; the
+`apply` validates the approval fingerprint, gate fingerprint, READY status
+(derived from every individual gate status and required gate fields),
+approval/gate freshness (default 24 hour bounded policy with injectable clock
+for tests; stale, future, naive, or invalid timestamps are rejected), explicit
+WP-E parity verification, that the gate report `config_fingerprint` matches the
+loaded current config, models path stability (output in the same directory as
+the config), and the resulting config through `load_config` before atomically
+writing the file. It reports `applied_to_live: false`; the
 operator installs the validated file and restarts the MCP service. The
 `--settings` JSON is the machine-readable equivalent of
 `examples/homelab/config.sessions-enable.txt` (`examples/homelab/session-enablement.json`).
