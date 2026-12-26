@@ -1,0 +1,204 @@
+[
+  {
+    "id": "raw-conv-code-001",
+    "conversation_id": "raw-conv-code-001",
+    "title": "Synthetic raw code conversation",
+    "create_time": 1735787045,
+    "update_time": 1735788200,
+    "current_node": "raw-code-a1",
+    "mapping": {
+      "raw-code-u1": {
+        "id": "raw-code-u1",
+        "parent": null,
+        "children": ["raw-code-a1"],
+        "message": {
+          "id": "raw-code-u1",
+          "author": {"role": "user"},
+          "create_time": 1735787045,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "```python\ndef synthetic_widget_contract():\n    return 'synthetic-code-fixture'\n```\nSynthetic planning note for a local fixture: verify the synthetic widget contract boundary, acceptance checklist, roadmap handover, and architecture decision so the deterministic reduced archive path is exercised without any real conversation data."
+            ]
+          }
+        }
+      },
+      "raw-code-a1": {
+        "id": "raw-code-a1",
+        "parent": "raw-code-u1",
+        "children": [],
+        "message": {
+          "id": "raw-code-a1",
+          "author": {"role": "assistant"},
+          "create_time": 1735788200,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic assistant answer describing the synthetic code fixture and its deterministic reduced-archive behavior."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "raw-conv-authored-001",
+    "conversation_id": "raw-conv-authored-001",
+    "title": "Synthetic raw planning conversation",
+    "create_time": 1735873445,
+    "update_time": 1735875000,
+    "current_node": "raw-plan-u2",
+    "mapping": {
+      "raw-plan-u1": {
+        "id": "raw-plan-u1",
+        "parent": null,
+        "children": ["raw-plan-a1"],
+        "message": {
+          "id": "raw-plan-u1",
+          "author": {"role": "user"},
+          "create_time": 1735873445,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic authored planning message about the workstream roadmap, acceptance checklist, handover notes, decision log, and architecture tradeoffs for the synthetic local fixture."
+            ]
+          }
+        }
+      },
+      "raw-plan-a1": {
+        "id": "raw-plan-a1",
+        "parent": "raw-plan-u1",
+        "children": ["raw-plan-u2"],
+        "message": {
+          "id": "raw-plan-a1",
+          "author": {"role": "assistant"},
+          "create_time": 1735874000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic assistant response summarizing the roadmap acceptance checklist and the synthetic handover decision."
+            ]
+          }
+        }
+      },
+      "raw-plan-u2": {
+        "id": "raw-plan-u2",
+        "parent": "raw-plan-a1",
+        "children": [],
+        "message": {
+          "id": "raw-plan-u2",
+          "author": {"role": "user"},
+          "create_time": 1735875000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic follow-up planning message that adds more authored context about the acceptance checklist, the synthetic handover archive, and the architecture decision for reviewers."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "raw-conv-short-001",
+    "conversation_id": "raw-conv-short-001",
+    "title": "Synthetic short exchange",
+    "create_time": 1735960000,
+    "update_time": 1735960300,
+    "current_node": "raw-short-a1",
+    "mapping": {
+      "raw-short-u1": {
+        "id": "raw-short-u1",
+        "parent": null,
+        "children": ["raw-short-a1"],
+        "message": {
+          "id": "raw-short-u1",
+          "author": {"role": "user"},
+          "create_time": 1735960000,
+          "content": {
+            "content_type": "text",
+            "parts": ["Synthetic short question about synthetic widget behavior."]
+          }
+        }
+      },
+      "raw-short-a1": {
+        "id": "raw-short-a1",
+        "parent": "raw-short-u1",
+        "children": [],
+        "message": {
+          "id": "raw-short-a1",
+          "author": {"role": "assistant"},
+          "create_time": 1735960300,
+          "content": {
+            "content_type": "text",
+            "parts": ["Synthetic short answer."]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "raw-conv-single-001",
+    "conversation_id": "raw-conv-single-001",
+    "title": "Synthetic single turn",
+    "create_time": 1736040000,
+    "update_time": 1736040000,
+    "current_node": "raw-single-u1",
+    "mapping": {
+      "raw-single-u1": {
+        "id": "raw-single-u1",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "raw-single-u1",
+          "author": {"role": "user"},
+          "create_time": 1736040000,
+          "content": {
+            "content_type": "text",
+            "parts": ["Synthetic single-turn note."]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "raw-conv-restricted-001",
+    "conversation_id": "raw-conv-restricted-001",
+    "title": "Synthetic restricted fixture",
+    "create_time": 1736126000,
+    "update_time": 1736127000,
+    "current_node": "raw-restricted-a1",
+    "mapping": {
+      "raw-restricted-u1": {
+        "id": "raw-restricted-u1",
+        "parent": null,
+        "children": ["raw-restricted-a1"],
+        "message": {
+          "id": "raw-restricted-u1",
+          "author": {"role": "user"},
+          "create_time": 1736126000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic restricted test fixture carrying an obviously synthetic credential-shaped marker api_key=synthetic-placeholder together with enough authored planning words about the roadmap, acceptance checklist, handover, decision, and architecture to exceed the authored threshold while still matching the restricted rule first."
+            ]
+          }
+        }
+      },
+      "raw-restricted-a1": {
+        "id": "raw-restricted-a1",
+        "parent": "raw-restricted-u1",
+        "children": [],
+        "message": {
+          "id": "raw-restricted-a1",
+          "author": {"role": "assistant"},
+          "create_time": 1736127000,
+          "content": {
+            "content_type": "text",
+            "parts": ["Synthetic assistant reply for the restricted fixture."]
+          }
+        }
+      }
+    }
+  }
+]

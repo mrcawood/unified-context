@@ -611,6 +611,45 @@ No metric contains queries, bodies, prompts, paths, or credentials. The
 `uc-index-metrics.service` unit runs `metrics-record` then `metrics-export`
 on every timer tick.
 
+### Raw ChatGPT reduced ingest (WP-F)
+
+`unified_context_core.ops.raw_chatgpt` and the `ops raw-chatgpt` CLI group
+implement reduced raw ChatGPT export ingest under the reviewed
+`examples/homelab/reduction/chatgpt-default-v1.json` pack. Full scope,
+signature/approval, D7 citation, and rollback details are in
+`docs/RAW-CHATGPT-INGEST.md`; the homelab operator sequence and config text
+are in `examples/homelab/raw_chatgpt/`.
+
+```bash
+unified-context-core ops raw-chatgpt preflight \
+  --root "$UC_RAW_EXPORT_ROOT" \
+  --policy examples/homelab/reduction/chatgpt-default-v1.json --json
+unified-context-core ops raw-chatgpt plan \
+  --root "$UC_RAW_EXPORT_ROOT" \
+  --policy examples/homelab/reduction/chatgpt-default-v1.json \
+  --max-reason-samples 16 --live-dry-run RUN --json > "$UC_RAW_PLAN"
+unified-context-core ops raw-chatgpt review-record \
+  --report "$UC_RAW_PLAN" --output "$UC_PII_REVIEW" \
+  --operator "$UC_OPERATOR" --approval APPROVED \
+  --key-file "$UC_PII_KEY_FILE" --ttl-seconds 86400 --json
+unified-context-core ops raw-chatgpt ingest \
+  --root "$UC_RAW_EXPORT_ROOT" \
+  --policy examples/homelab/reduction/chatgpt-default-v1.json \
+  --output "$UC_REDUCED_ARCHIVE" --pii-review "$UC_PII_REVIEW" \
+  --key-file "$UC_PII_KEY_FILE" --apply --json
+unified-context-core ops raw-chatgpt verify-citations \
+  --archive "$UC_REDUCED_ARCHIVE" --json
+```
+
+Dry-run plans and review records are content-safe (counts/tokens/hashes only).
+Raw zips, `User Online Activity`, `Financial`, and `User Profile` are excluded
+without being opened; zip/archive magic bytes fail closed. `--apply` requires
+a signed `APPROVED` non-synthetic PII review artifact (synthetic-only or
+pending reviews are rejected) and writes a reduced `conversation-archive-v1`
+archive containing only eligible records; D7 citations are verified before
+success. Synthetic fixtures are `conformance/fixtures/raw_chatgpt/`; no real
+raw export is read and live ingest remains operator-blocked.
+
 ### Live gates (blocked/unrun)
 
 Unit activation, webhook secret installation, live Postgres dump/restore

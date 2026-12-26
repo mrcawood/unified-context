@@ -182,6 +182,78 @@ def add_ops_parser(subparsers) -> None:
     webhook.add_argument("--port", type=int)
     webhook.add_argument("--indexer-unit")
 
+    raw = ops_sub.add_parser(
+        "raw-chatgpt", help="reduced raw ChatGPT export preflight/plan/review/ingest"
+    )
+    raw_sub = raw.add_subparsers(dest="raw_command", required=True)
+    raw_preflight = raw_sub.add_parser(
+        "preflight", help="classify a raw export root without opening excluded paths"
+    )
+    raw_preflight.add_argument("--root", required=True)
+    raw_preflight.add_argument("--policy", required=True)
+    raw_preflight.add_argument("--json", action="store_true")
+
+    raw_plan = raw_sub.add_parser(
+        "plan", help="content-safe dry-run reduction plan for a raw export root"
+    )
+    raw_plan.add_argument("--root", required=True)
+    raw_plan.add_argument("--policy", required=True)
+    raw_plan.add_argument(
+        "--max-reason-samples", type=int, default=16
+    )
+    raw_plan.add_argument(
+        "--synthetic-only",
+        action="store_true",
+        help="label the dry-run input as synthetic fixtures",
+    )
+    raw_plan.add_argument("--live-dry-run", help="provenance label for an approved-sample plan")
+    raw_plan.add_argument("--json", action="store_true")
+
+    raw_review = raw_sub.add_parser(
+        "review-record", help="create a signed PII review artifact for a plan"
+    )
+    raw_review.add_argument("--report", required=True)
+    raw_review.add_argument("--output", required=True)
+    raw_review.add_argument("--operator", required=True)
+    raw_review.add_argument(
+        "--approval",
+        choices=("PENDING_OPERATOR_REVIEW", "APPROVED"),
+        required=True,
+    )
+    raw_review.add_argument("--key-file", required=True)
+    raw_review.add_argument("--ttl-seconds", type=int, default=86400)
+    raw_review.add_argument("--note", default="")
+    raw_review.add_argument("--now")
+    raw_review.add_argument(
+        "--input-provenance",
+        choices=("synthetic", "live"),
+        default=None,
+        help="override report provenance as synthetic or live input",
+    )
+    raw_review.add_argument("--live-dry-run", default=None)
+    raw_review.add_argument("--json", action="store_true")
+
+    raw_ingest = raw_sub.add_parser(
+        "ingest", help="dry-run or signed-review-gated reduced archive ingest"
+    )
+    raw_ingest.add_argument("--root", required=True)
+    raw_ingest.add_argument("--policy", required=True)
+    raw_ingest.add_argument("--output", required=True)
+    raw_ingest.add_argument("--pii-review")
+    raw_ingest.add_argument("--key-file")
+    raw_ingest.add_argument("--apply", action="store_true")
+    raw_ingest.add_argument("--max-reason-samples", type=int, default=16)
+    raw_ingest.add_argument("--synthetic-only", action="store_true")
+    raw_ingest.add_argument("--live-dry-run")
+    raw_ingest.add_argument("--now")
+    raw_ingest.add_argument("--json", action="store_true")
+
+    raw_verify = raw_sub.add_parser(
+        "verify-citations", help="verify D7 archive citations on a reduced archive"
+    )
+    raw_verify.add_argument("--archive", required=True)
+    raw_verify.add_argument("--json", action="store_true")
+
 
 def _emit(payload: object) -> None:
     sys.stdout.write(json.dumps(payload, sort_keys=True, default=str) + "\n")
@@ -392,6 +464,76 @@ def _dispatch(args: argparse.Namespace) -> int:
         _emit({"status": "LISTENING", "bind": config.bind_host, "port": config.bind_port})
         serve(config)
         return 0
+    if command == "raw-chatgpt":
+        return _dispatch_raw_chatgpt(args)
+    return 2
+
+
+def _dispatch_raw_chatgpt(args: argparse.Namespace) -> int:
+    from .raw_chatgpt import (
+        ingest_raw_chatgpt_export,
+        plan_raw_chatgpt_ingest,
+        preflight_raw_chatgpt_export,
+        record_raw_chatgpt_pii_review,
+        verify_archive_citations,
+    )
+
+    subcommand = args.raw_command
+    if subcommand == "preflight":
+        result = preflight_raw_chatgpt_export(args.root, policy_path=args.policy)
+        _emit(result)
+        return 0 if result.get("status") == "OK" else 1
+    if subcommand == "plan":
+        result = plan_raw_chatgpt_ingest(
+            args.root,
+            args.policy,
+            max_reason_samples=args.max_reason_samples,
+            synthetic_only=bool(args.synthetic_only),
+            live_dry_run=args.live_dry_run,
+        )
+        _emit(result)
+        return 0
+    if subcommand == "review-record":
+        report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+        if not isinstance(report, Mapping):
+            raise ValueError("report file must be a JSON object")
+        result = record_raw_chatgpt_pii_review(
+            report,
+            args.output,
+            operator=args.operator,
+            approval=args.approval,
+            key_file=args.key_file,
+            ttl_seconds=args.ttl_seconds,
+            note=args.note,
+            now=args.now,
+            synthetic_only=(
+                None
+                if args.input_provenance is None
+                else args.input_provenance == "synthetic"
+            ),
+            live_dry_run=args.live_dry_run,
+        )
+        _emit(result)
+        return 0
+    if subcommand == "ingest":
+        result = ingest_raw_chatgpt_export(
+            args.root,
+            args.policy,
+            args.output,
+            apply=bool(args.apply),
+            pii_review_path=args.pii_review,
+            key_file=args.key_file,
+            max_reason_samples=args.max_reason_samples,
+            synthetic_only=bool(args.synthetic_only),
+            live_dry_run=args.live_dry_run,
+            now=args.now,
+        )
+        _emit(result)
+        return 0 if result.get("status") in {"DRY_RUN", "WRITTEN"} else 1
+    if subcommand == "verify-citations":
+        result = verify_archive_citations(args.archive)
+        _emit(result)
+        return 0 if result.get("status") == "PASS" else 1
     return 2
 
 

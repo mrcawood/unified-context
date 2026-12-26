@@ -358,6 +358,24 @@ uv run --offline --extra test pytest -q \
 No test performs network access, real SSH/SCP, live-source mutation, or
 writes outside its temporary directory.
 
+## Raw ChatGPT reduced ingest (WP-F)
+
+WP-F adds portable raw ChatGPT export tooling under
+`unified_context_core.ops.raw_chatgpt` and the `ops raw-chatgpt` CLI group
+(`preflight`, `plan`, `review-record`, `ingest`, `verify-citations`). It reads
+only manifest-style conversation JSON files from an operator-approved root;
+raw zips and `User Online Activity`, `Financial`, and `User Profile` entries
+are excluded without being opened, and zip/archive magic bytes fail closed.
+The reviewed `chatgpt-default-v1` reduction pack is applied in content-safe
+dry runs; any write requires a signed `APPROVED` non-synthetic PII review
+artifact verified with an operator-owned key. Apply writes an atomic reduced
+`conversation-archive-v1` archive containing only eligible records and
+verifies every D7 citation resolves before returning success. Synthetic
+fixtures live in `conformance/fixtures/raw_chatgpt/`; the operator runbook and
+exact review/approval/enablement commands are in `docs/RAW-CHATGPT-INGEST.md`
+and `examples/homelab/raw_chatgpt/`. Live raw export ingest and production PII
+review remain operator-blocked and unrun in this repository.
+
 ## Operations and policy (WP-I)
 
 WP-I adds the portable operations surface under `unified_context_core.ops`
