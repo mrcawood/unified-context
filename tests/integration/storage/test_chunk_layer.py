@@ -174,7 +174,8 @@ def test_index_writer_rejects_ordinal_gap(
 ) -> None:
     work = tmp_path / "work"
     work.mkdir()
-    base = chunk_document(documents[0], policy=profile.policy)[0]
+    explicit_documents = _long_documents(documents)[:1]
+    base = chunk_document(explicit_documents[0], policy=profile.policy)[0]
     second = replace(
         base,
         ordinal=2,
@@ -184,13 +185,14 @@ def test_index_writer_rejects_ordinal_gap(
         _build_generation(
             profile=profile,
             work=work,
-            documents=documents,
-            batches=_batches(documents),
+            documents=explicit_documents,
+            batches=_batches(explicit_documents),
             build_id="chunk-gap",
             backend_factory=builtin_registry().resolve("sqlite"),
             chunks=(base, second),
         )
     assert excinfo.value.reason == "CHUNK_INPUT_INVALID"
+    assert "contiguous" in str(excinfo.value)
 
 
 def test_reader_and_validator_reject_pre_chunk_schema(
@@ -289,6 +291,57 @@ def test_index_writer_rejects_empty_or_partial_chunk_coverage(
                 chunks=chunks,
             )
         assert excinfo.value.reason == "CHUNK_INPUT_INVALID"
+
+
+def test_explicit_chunks_roundtrip_short_fixture_and_empty_document(
+    profile, documents, tmp_path: Path
+) -> None:
+    work = tmp_path / "work-short"
+    work.mkdir()
+    generated = chunk_documents(documents, policy=profile.policy)
+    _index_path, _plan, metadata, _receipt = _build_generation(
+        profile=profile,
+        work=work,
+        documents=documents,
+        batches=_batches(documents),
+        build_id="chunk-short-roundtrip",
+        backend_factory=builtin_registry().resolve("sqlite"),
+        chunks=generated,
+    )
+    assert metadata.chunk_count == len(generated)
+    empty_base = documents[0]
+    empty_native = "chunk-empty-document"
+    empty_document = replace(
+        empty_base,
+        uri=document_uri(
+            empty_base.silo,
+            empty_base.source_kind,
+            empty_base.source_instance,
+            empty_native,
+        ),
+        native_id=empty_native,
+        display_path="chunk-empty.md",
+        title="Empty",
+        body="",
+    )
+    mixed = tuple(documents) + (empty_document,)
+    mixed_chunks = tuple(
+        chunk
+        for chunk in chunk_documents(mixed, policy=profile.policy)
+        if chunk.document_uri != empty_document.uri
+    )
+    second_work = tmp_path / "work-empty"
+    second_work.mkdir()
+    _index_path, _plan, metadata, _receipt = _build_generation(
+        profile=profile,
+        work=second_work,
+        documents=mixed,
+        batches=_batches(mixed),
+        build_id="chunk-empty-roundtrip",
+        backend_factory=builtin_registry().resolve("sqlite"),
+        chunks=mixed_chunks,
+    )
+    assert metadata.chunk_count == len(mixed_chunks)
 
 
 @pytest.mark.parametrize("mode", ("oversize", "undersize"))

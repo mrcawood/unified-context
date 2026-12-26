@@ -84,10 +84,17 @@ with repo, path, title, heading, and commit metadata. Chunk policy lives on
 `chunk_overlap_tokens`) and is included in `policy_fingerprint`.
 `IndexWriter.build` accepts an optional `chunks=` sequence or generates
 chunks from documents; explicit chunks must cover every eligible document
-and stay within the 200-400 token bounds. `IndexMetadata` records `chunk_count`,
-`chunker_version`, and `tokenizer_id`. `IndexReader` exposes
-`chunks_for_document` and `chunk_candidates`; RRF dedupe remains by parent
-document URI.
+that produces chunks and stay within the 200-400 token bounds, except
+short documents/sections (matching the chunker's short-section exemption)
+and empty-body documents. Sections shorter than the minimum yield shorter
+chunks. A single code line longer than the token budget is split at token
+boundaries as a last resort and wrapped in balanced fences. Sections that
+are shorter than `min_tokens`, or whose size cannot be partitioned into
+chunks between `min_tokens` and `max_tokens`, may yield shorter chunks. `IndexMetadata`
+records `chunk_count`, `chunker_version`, and `tokenizer_id`. `IndexReader`
+exposes `chunks_for_document` and `chunk_candidates`; RRF dedupe remains by
+parent document URI. Indexes built with storage schema 3.0.0 lack the chunk
+tables and must be rebuilt; readers raise `INDEX_SCHEMA_UNSUPPORTED`.
 
 ## Tests and offline use
 

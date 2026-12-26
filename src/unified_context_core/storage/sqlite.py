@@ -795,6 +795,17 @@ class SQLiteIndexWriter:
         else:
             chunk_records = tuple(chunks)
             eligible_uris = {document.uri for document in eligible_documents}
+            documents_with_chunks: set[str] = set()
+            exempt_short_documents: set[str] = set()
+            for document in eligible_documents:
+                generated = chunk_document(document, policy=self.policy)
+                if generated:
+                    documents_with_chunks.add(document.uri)
+                if not generated or any(
+                    generated_chunk.token_count < chunking_policy.min_tokens
+                    for generated_chunk in generated
+                ):
+                    exempt_short_documents.add(document.uri)
             seen_chunk_ids: set[str] = set()
             ordinals_by_document: dict[str, list[int]] = {}
             for chunk in chunk_records:
@@ -865,9 +876,9 @@ class SQLiteIndexWriter:
                         field_name="chunks",
                         reason="CHUNK_INPUT_INVALID",
                     )
-                if (
+                if chunk.token_count > chunking_policy.max_tokens or (
                     chunk.token_count < chunking_policy.min_tokens
-                    or chunk.token_count > chunking_policy.max_tokens
+                    and chunk.document_uri not in exempt_short_documents
                 ):
                     raise CoreError(
                         ErrorCode.POLICY_VIOLATION,
@@ -897,7 +908,9 @@ class SQLiteIndexWriter:
                         reason="CHUNK_INPUT_INVALID",
                     )
             missing_documents = sorted(
-                uri for uri in eligible_uris if uri not in ordinals_by_document
+                uri
+                for uri in documents_with_chunks
+                if uri not in ordinals_by_document
             )
             if missing_documents:
                 raise CoreError(
@@ -1541,8 +1554,13 @@ class SQLiteIndexReader:
                 "ORDER BY bm25(chunk_fts), uc_chunks.id LIMIT ?",
                 (fts_query, limit),
             ).fetchall()
-        except sqlite3.Error:
-            return []
+        except sqlite3.Error as exc:
+            raise CoreError(
+                ErrorCode.INDEX_CORRUPT,
+                "chunk FTS query failed",
+                field_name="index",
+                reason="INDEX_CORRUPT",
+            ) from exc
         return [str(row[0]) for row in rows]
 
     def _chunk_token_data(self) -> tuple[_TokenIndex, dict[str, tuple[str, ...]]]:
@@ -1599,7 +1617,15 @@ class SQLiteIndexReader:
         all_ids: set[str] = set()
         for term in query_terms:
             all_ids.update(token_index.postings.get(term, ()))
-        candidate_ids = self._chunk_fts_candidate_ids(query_terms, limit)
+        valid_ids = set(token_index.uri_index)
+        all_ids &= valid_ids
+        candidate_ids = [
+            chunk_id_value
+            for chunk_id_value in self._chunk_fts_candidate_ids(
+                query_terms, limit
+            )
+            if chunk_id_value in valid_ids
+        ]
         if len(candidate_ids) < limit:
             seen = set(candidate_ids)
             for chunk_id_value in sorted(

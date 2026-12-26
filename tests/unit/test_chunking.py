@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -128,9 +129,8 @@ def test_long_prefix_never_breaks_max_tokens() -> None:
 
 
 def test_min_tokens_changes_packing() -> None:
-    body = "# Long\n" + "\n\n".join(
-        " ".join(f"word{section}_{index}" for index in range(200))
-        for section in range(6)
+    body = "# Long\n" + " ".join(
+        f"word{index}" for index in range(850)
     )
     document = _document(body=body)
     default = chunk_document(document, policy=ChunkingPolicy(min_tokens=200))
@@ -138,9 +138,45 @@ def test_min_tokens_changes_packing() -> None:
     assert default
     assert higher
     assert [chunk.text for chunk in default] != [chunk.text for chunk in higher]
-    assert all(chunk.token_count <= 400 for chunk in default + higher)
-    assert all(chunk.token_count >= 200 for chunk in default)
-    assert all(chunk.token_count >= 300 for chunk in higher)
+    assert all(200 <= chunk.token_count <= 400 for chunk in default)
+    assert all(300 <= chunk.token_count <= 400 for chunk in higher)
+
+
+def test_min_tokens_floor_residue_sizes() -> None:
+    for size in (390, 570, 630, 810):
+        body = "# One\n" + " ".join(
+            f"residue{size}_{index}" for index in range(size)
+        )
+        document = _document(body=body)
+        chunks = chunk_document(document, policy=ChunkingPolicy(min_tokens=200))
+        assert len(chunks) >= 2
+        assert all(200 <= chunk.token_count <= 400 for chunk in chunks), (
+            size,
+            [chunk.token_count for chunk in chunks],
+        )
+    body = (
+        "# A\n" + " ".join(f"a{index}" for index in range(200)) + "\n\n"
+        "# B\n" + " ".join(f"b{index}" for index in range(390))
+    )
+    chunks = chunk_document(_document(body=body), policy=ChunkingPolicy(min_tokens=200))
+    assert all(200 <= chunk.token_count <= 400 for chunk in chunks), [
+        chunk.token_count for chunk in chunks
+    ]
+
+
+def test_chunking_module_has_no_model_or_embedding_imports() -> None:
+    import unified_context_core.chunking as chunking_module
+
+    source = Path(chunking_module.__file__).read_text()
+    for forbidden in (
+        "sentence_transformers",
+        "transformers",
+        "openai",
+        "embedding(",
+        "embed_documents",
+        "model.encode",
+    ):
+        assert forbidden not in source
 
 
 def test_short_document_fitting_max_tokens_is_not_split() -> None:

@@ -175,14 +175,14 @@ def _split_text_by_tokens(text: str, max_tokens: int) -> list[str]:
     count = 0
     for token_start, _token_end in spans:
         if count >= max_tokens:
-            piece = text[start:token_start].strip()
-            if piece:
+            piece = text[start:token_start]
+            if piece.strip():
                 parts.append(piece)
             start = token_start
             count = 0
         count += 1
-    tail = text[start:].strip()
-    if tail:
+    tail = text[start:]
+    if tail.strip():
         parts.append(tail)
     return parts
 
@@ -422,86 +422,186 @@ def _resolve_chunking_policy(policy: object | None) -> ChunkingPolicy:
     return ChunkingPolicy()
 
 
-def _pack_pieces(
-    pieces: Sequence[str],
+def _try_partition_atoms(
+    atoms: Sequence[str],
+    cumulative: Sequence[int],
+    total: int,
+    count: int,
     max_body: int,
-    min_body: int,
-    first_max_body: int | None = None,
-) -> list[list[str]]:
-    atoms: list[str] = []
-    for piece in pieces:
-        if _count_tokens(piece) > max_body:
-            atoms.extend(_split_block(piece, max_body))
-        else:
-            atoms.append(piece)
-    total_atoms = sum(_count_tokens(atom) for atom in atoms)
-    first_capacity = max(first_max_body or max_body, max_body)
-    if total_atoms <= first_capacity:
-        return [atoms] if atoms else []
+    first_capacity: int,
+) -> list[list[str]] | None:
     groups: list[list[str]] = []
-    current: list[str] = []
-    current_tokens = 0
-    capacity = first_capacity
-    for atom in atoms:
-        tokens = _count_tokens(atom)
-        if current and (
-            current_tokens + tokens > capacity or current_tokens >= min_body
-        ):
-            groups.append(current)
-            current = []
-            current_tokens = 0
-            capacity = max_body
-        current.append(atom)
-        current_tokens += tokens
-    if current:
-        groups.append(current)
-    attempts = 0
-    while attempts < 20:
-        attempts += 1
-        changed = False
-        for index in range(len(groups)):
-            if sum(_count_tokens(atom) for atom in groups[index]) >= min_body:
-                continue
-            if len(groups) == 1:
-                break
-            neighbor = index + 1 if index + 1 < len(groups) else index - 1
-            left_index = min(index, neighbor)
-            right_index = max(index, neighbor)
-            combined = groups[left_index] + groups[right_index]
-            total = sum(_count_tokens(atom) for atom in combined)
-            if total <= max_body:
-                replacement = [combined]
-            else:
-                largest = max(_count_tokens(atom) for atom in combined)
-                if largest > total / 2:
-                    continue
-                target = total / 2
-                left: list[str] = []
-                right: list[str] = []
-                left_tokens = 0
-                for atom in combined:
-                    tokens = _count_tokens(atom)
-                    if not right and left_tokens + tokens <= max_body and (
-                        left_tokens < target or not left
-                    ):
-                        left.append(atom)
-                        left_tokens += tokens
-                    else:
-                        right.append(atom)
-                if not left or not right:
-                    continue
-                right_tokens = sum(_count_tokens(atom) for atom in right)
-                if right_tokens > max_body:
-                    continue
-                if left_tokens < min_body and right_tokens < min_body:
-                    continue
-                replacement = [left, right]
-            if replacement == groups[left_index : right_index + 1]:
-                continue
-            groups[left_index : right_index + 1] = replacement
-            changed = True
+    start = 0
+    for group_index in range(count):
+        cap = first_capacity if group_index == 0 else max_body
+        if group_index == count - 1:
+            if total - cumulative[start] > cap:
+                return None
+            groups.append(list(atoms[start:]))
             break
-        if not changed:
+        remaining_groups = count - group_index - 1
+        remaining_capacity = remaining_groups * max_body
+        desired = total * (group_index + 1) / count
+        max_index = len(atoms) - remaining_groups
+        best_index: int | None = None
+        best_difference: float | None = None
+        for index in range(start + 1, max_index + 1):
+            group_tokens = cumulative[index] - cumulative[start]
+            if group_tokens > cap:
+                break
+            remaining_tokens = total - cumulative[index]
+            if remaining_tokens > remaining_capacity:
+                continue
+            difference = abs(group_tokens - desired)
+            if (
+                best_index is None
+                or best_difference is None
+                or difference < best_difference
+            ):
+                best_index = index
+                best_difference = difference
+        if best_index is None:
+            return None
+        groups.append(list(atoms[start:best_index]))
+        start = best_index
+    return groups
+
+
+def _partition_atoms(
+    atoms: Sequence[str], max_body: int, first_max_body: int | None = None
+) -> list[list[str]]:
+    if not atoms:
+        return []
+    cumulative = [0]
+    for atom in atoms:
+        cumulative.append(cumulative[-1] + _count_tokens(atom))
+    total = cumulative[-1]
+    first_capacity = max(first_max_body or max_body, max_body)
+    if total <= first_capacity:
+        return [list(atoms)]
+    minimum_count = max(2, math.ceil(total / max_body))
+    for count in range(minimum_count, len(atoms) + 1):
+        candidate = _try_partition_atoms(
+            atoms,
+            cumulative,
+            total,
+            count,
+            max_body,
+            first_capacity,
+        )
+        if candidate is not None:
+            return candidate
+    return [list(atoms)]
+
+
+def _compose_chunks(
+    groups: Sequence[Sequence[str]],
+    prefix: str,
+    chunking: ChunkingPolicy,
+    previous_body: str,
+) -> list[tuple[str, int, str]]:
+    composed: list[tuple[str, int, str]] = []
+    previous = previous_body
+    for group in groups:
+        body_text = "".join(group).strip()
+        if not body_text:
+            continue
+        previous_tokens = _count_tokens(previous)
+        overlap_limit = min(
+            chunking.overlap_tokens,
+            max(0, int(round(previous_tokens * 0.15))),
+        )
+        overlap = _tail_text(previous, overlap_limit)
+        if (
+            "```" in overlap
+            or "```" in body_text
+            or "~~~" in overlap
+            or "~~~" in body_text
+        ):
+            overlap = ""
+        final_text = prefix + "\n" + (
+            overlap + "\n" if overlap else ""
+        ) + body_text
+        final_text = final_text.strip()
+        while _count_tokens(final_text) > chunking.max_tokens and overlap:
+            overlap_limit = max(0, overlap_limit - 1)
+            overlap = _tail_text(previous, overlap_limit)
+            final_text = (
+                prefix
+                + "\n"
+                + (overlap + "\n" if overlap else "")
+                + body_text
+            ).strip()
+        composed.append((final_text, _count_tokens(final_text), body_text))
+        previous = body_text
+    return composed
+
+
+def _adjust_groups(
+    groups: list[list[str]],
+    prefix: str,
+    chunking: ChunkingPolicy,
+    previous_body: str,
+) -> list[list[str]]:
+    if len(groups) <= 1:
+        return groups
+
+    def counts(candidate: list[list[str]]) -> list[int]:
+        return [
+            token_count
+            for _text, token_count, _body in _compose_chunks(
+                candidate, prefix, chunking, previous_body
+            )
+        ]
+
+    def penalty(values: list[int]) -> int:
+        return sum(
+            max(0, chunking.min_tokens - value)
+            + max(0, value - chunking.max_tokens)
+            for value in values
+        )
+
+    for _ in range(120):
+        current_counts = counts(groups)
+        current_penalty = penalty(current_counts)
+        if current_penalty == 0:
+            break
+        worst_index = max(
+            range(len(groups)),
+            key=lambda index: max(
+                0, chunking.min_tokens - current_counts[index]
+            )
+            + max(0, current_counts[index] - chunking.max_tokens),
+        )
+        neighbors = sorted(
+            [
+                index
+                for index in (worst_index - 1, worst_index + 1)
+                if 0 <= index < len(groups)
+            ],
+            key=lambda index: current_counts[index],
+            reverse=True,
+        )
+        improved = False
+        for neighbor in neighbors:
+            if len(groups[neighbor]) <= 1:
+                continue
+            trial = [list(group) for group in groups]
+            if neighbor > worst_index:
+                atom = trial[neighbor].pop(0)
+                trial[worst_index].append(atom)
+            else:
+                atom = trial[neighbor].pop()
+                trial[worst_index].insert(0, atom)
+            trial_counts = counts(trial)
+            if (
+                all(value <= chunking.max_tokens for value in trial_counts)
+                and penalty(trial_counts) < current_penalty
+            ):
+                groups = trial
+                improved = True
+                break
+        if not improved:
             break
     return groups
 
@@ -526,47 +626,18 @@ def chunk_document(
         prefix_tokens = _count_tokens(prefix)
         max_body = max(1, chunking.max_tokens - prefix_tokens - max_overlap_cap)
         first_max_body = max(max_body, chunking.max_tokens - prefix_tokens)
-        min_body = max(1, chunking.min_tokens - prefix_tokens)
-        min_body = min(min_body, max_body)
-        atom_size = max(20, min(60, max_body // 5))
+        atom_size = max(5, min(10, max_body // 30))
         pieces: list[str] = []
         for text in texts:
             if _is_fence_block(text):
                 pieces.extend(_split_block(text, max_body))
             else:
                 pieces.extend(_split_block(text, atom_size))
-        for group in _pack_pieces(pieces, max_body, min_body, first_max_body):
-            body_text = "".join(group).strip()
-            if not body_text:
-                continue
-            previous_tokens = _count_tokens(previous_body)
-            overlap_limit = min(
-                chunking.overlap_tokens,
-                max(0, int(round(previous_tokens * 0.15))),
-            )
-            overlap = _tail_text(previous_body, overlap_limit)
-            if (
-                "```" in overlap
-                or "```" in body_text
-                or "~~~" in overlap
-                or "~~~" in body_text
-            ):
-                overlap = ""
-            prefix_heading = _prefix(document, heading, prefix_budget)
-            final_text = prefix_heading + "\n" + (
-                overlap + "\n" if overlap else ""
-            ) + body_text
-            final_text = final_text.strip()
-            while _count_tokens(final_text) > chunking.max_tokens and overlap:
-                overlap_limit = max(0, overlap_limit - 1)
-                overlap = _tail_text(previous_body, overlap_limit)
-                final_text = (
-                    prefix_heading
-                    + "\n"
-                    + (overlap + "\n" if overlap else "")
-                    + body_text
-                ).strip()
-            token_count = _count_tokens(final_text)
+        groups = _partition_atoms(pieces, max_body, first_max_body)
+        groups = _adjust_groups(groups, prefix, chunking, previous_body)
+        for final_text, token_count, body_text in _compose_chunks(
+            groups, prefix, chunking, previous_body
+        ):
             chunks.append(
                 Chunk(
                     chunk_id=chunk_id(str(getattr(document, "uri", "")), ordinal),
