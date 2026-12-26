@@ -51,6 +51,27 @@ An unknown caller, an ungranted tool, or an empty intersection receives the
 same non-disclosure error as a missing resource; private source names and
 foreign silo existence are not revealed.
 
+## Loopback adapter auth (WP-E)
+
+The upstream MCP adapter (`unified_context_core.adapter`) closes the core
+loopback authn gap by verifying `Authorization: Bearer <token>` on every HTTP
+request even in loopback mode. Bind addresses are validated to `127.0.0.1` or
+`::1` before any listener is constructed; `0.0.0.0`, `::`, LAN addresses, and
+non-loopback modes fail closed.
+
+Per-client tokens load from one operator-owned token file that must be a
+regular non-symlink file, owned by the current/trusted UID, mode `0600`, and
+bounded in size. Entries carry `client_id`, `token`, and optional RFC3339
+`expires_at` with timezone. The adapter hashes candidate and stored tokens to
+fixed-length digests and calls `hmac.compare_digest` against every entry
+without short-circuiting. Missing, malformed, wrong, and expired credentials
+return the same content-free 401 response; negative tests cover all four.
+Successful calls record only the authenticated client id and contract audit
+fields. Adapter requests are bounded by `limits.request_timeout_ms` and
+`limits.max_request_bytes`; raw exception text, queries, headers, paths, and
+tokens never enter errors or audit. Raw-content audit is rejected
+(`AUDIT_CONTENT_FORBIDDEN`).
+
 ## Content-free audit schema
 
 Audit is content-free by default. `build_audit_record` accepts only the

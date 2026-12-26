@@ -121,6 +121,27 @@ against absolute criteria rather than incumbent parity. See
 `docs/GOLDEN-HARNESS-RUNBOOK.md` for the production-to-production runbook,
 thresholds, and rollback config flip.
 
+## MCP adapter, auth, and cutover (WP-E)
+
+The upstream adapter package is `unified_context_core.adapter`. It wraps the
+core nine-tool MCP surface and serves the disposition-approved compatibility
+aliases (`search_homelab_kb`, `get_homelab_doc`, `kb_index_stats`), injecting
+a backend-resolved reader for SQLite or Postgres. `session_inventory` is
+retired by default with an optional post-WP-H alias flag; `search_personal_corpus`
+is retired and the two OpenRouter tools move to WP-I and stay absent from the
+core MCP surface.
+
+The adapter enforces loopback-only bind (`127.0.0.1` or `::1`), per-client
+bearer tokens loaded from a mode `0600` token file with constant-time digest
+comparison and expiry checks, content-free JSONL audit, bounded request
+timeout/errors, and no raw-content audit. `examples/homelab/mcp_adapter/`
+holds the adapter config example, token-file template, `uc-mcp.service` unit
+template, and the Hermes and Cursor config change proposals. See
+`docs/MCP-ADAPTER.md` for the disposition table, exact operator apply and
+rollback steps, and pending acceptance gates. No live host config, unit, or
+service was changed by WP-E; every disposition row remains pending operator
+acceptance.
+
 ## Conversation archive connector
 
 `builtin.conversation-archive` (`kind=session`) projects a local

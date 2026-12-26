@@ -1,0 +1,190 @@
+# MCP adapter, auth, and cutover (WP-E)
+
+This document describes the upstream adapter in this repository, its
+loopback authentication and audit contract, the tool disposition surface, and
+the operator-only apply/rollback procedure. WP-E commits code, tests,
+templates, and this runbook only; no live host config, unit, or service is
+changed by the repository work.
+
+## Adapter package
+
+The adapter is `unified_context_core.adapter` and is launched with:
+
+```bash
+python -m unified_context_core.adapter --config <adapter-config.json>
+```
+
+`--check-config` validates the adapter config and token file, prints a
+content-safe JSON surface report, and does not open a listener:
+
+```bash
+python -m unified_context_core.adapter \
+  --config examples/homelab/mcp_adapter/adapter-config.example.json \
+  --check-config
+```
+
+The example config points at `../config.example.json` and a non-existent
+placeholder token path; an operator copies it and creates the real token file
+with mode `0600`. The adapter config is strict JSON and rejects unknown keys,
+non-loopback binds, wildcard modes, raw-content audit, and missing auth.
+
+## Tool surface and disposition
+
+The adapter always exposes the nine core tools and serves the compatibility
+aliases that the disposition table marks as aliases. `session_inventory` is
+retired by default and may only be enabled as a post-WP-H alias with
+`tools.enable_session_inventory_alias=true`; `search_personal_corpus` is
+retired, and the two OpenRouter tools move to the WP-I homelab ops surface and
+are absent from the adapter/core MCP surface.
+
+| Name | Surface | Adapter behavior | Acceptance status |
+| --- | --- | --- | --- |
+| `search_homelab_kb` | incumbent | alias to `search_context`; returns string dossier | replaced/aliased in code; operator acceptance pending |
+| `get_homelab_doc` | incumbent | alias to `kb_get_page`; ambiguity fails closed | replaced/aliased in code; operator acceptance pending |
+| `kb_index_stats` | incumbent | compatibility JSON wrapper over `context_health_v1` with counts, build id, last success, git lag | replaced/aliased in code; operator acceptance pending |
+| `session_inventory` | incumbent | retired by default; optional alias to content-free session counts after WP-H flag | operator acceptance pending |
+| `search_personal_corpus` | incumbent | retired for v1; personal corpus remains outside core | operator acceptance pending |
+| `get_openrouter_balance` | incumbent | moved to WP-I ops surface; absent from MCP | operator acceptance pending |
+| `get_openrouter_usage` | incumbent | moved to WP-I ops surface; absent from MCP | operator acceptance pending |
+| `search_context` | core | retained legacy tool; alias target | contract tested; operator acceptance pending |
+| `kb_get_page` | core | retained legacy tool; alias target | contract tested; operator acceptance pending |
+| `workstream_get` | core | retained legacy tool | contract tested; operator acceptance pending |
+| `session_get` | core | retained legacy tool; gated on `sessions.enabled` with typed disabled error | contract tested; operator acceptance pending |
+| `context_capabilities_v1` | core | retained structured tool | contract tested; operator acceptance pending |
+| `context_health_v1` | core | retained structured tool; alias target for `kb_index_stats` | contract tested; operator acceptance pending |
+| `context_search_v1` | core | retained structured tool | contract tested; operator acceptance pending |
+| `context_get_document_v1` | core | retained structured tool | contract tested; operator acceptance pending |
+| `context_get_session_v1` | core | retained structured tool; gated on `sessions.enabled` | contract tested; operator acceptance pending |
+
+Every row remains `operator_accepted=false` in
+`examples/homelab/golden/tool-disposition-v1.json` until the operator records
+acceptance. WP-G retirement is blocked on that acceptance.
+
+## Backend-resolved reader injection
+
+Adapter startup loads the configured core config and backend registry and
+resolves the configured `index.backend` (`sqlite` or `postgres`) through the
+explicit `builtin:sqlite` / `builtin:postgres` registry. The resolved reader
+is injected through `AdapterService.reader()`, so the core tool layer never
+silently falls back to `SQLiteIndexReader`. SQLite and Postgres dispatch are
+covered by tests; Postgres readers refresh the active generation on each tool
+call so activation/rollback flips are visible without restarting the adapter.
+The service closes the reader lease on shutdown.
+
+## Loopback auth, audit, and bounded requests
+
+- Bind is restricted to `127.0.0.1` or `::1`; `0.0.0.0`, `::`, LAN addresses,
+  and non-loopback modes fail validation before listener construction.
+- The adapter verifies `Authorization: Bearer <token>` on every HTTP request
+  because core transport authn/authz only activates for non-loopback modes.
+- Per-client tokens load from one operator-owned token file (regular
+  non-symlink, owned by the current/trusted UID, mode `0600`, bounded size).
+  The file is JSON with a `tokens` array; entries require `client_id` and
+  `token` and may carry `expires_at` as an RFC3339 timestamp with timezone.
+- Token comparison hashes credentials to a fixed-length digest and calls
+  `hmac.compare_digest` for every configured entry without short-circuiting.
+  Missing, malformed, wrong, and expired tokens share one content-free 401
+  response and are covered by negative tests.
+- Structured audit accepts only contract fields (`timestamp`, `client_id`,
+  `tool`, `source_instances`, optional `silo`, `outcome`, `error_code`,
+  `latency_ms`, optional `index_build_id`). Queries, bodies, paths, headers,
+  and token values are dropped and never written.
+- Tool calls run under `limits.request_timeout_ms` with stable bounded
+  `TIMEOUT`/`INTERNAL` errors; raw exception text is never returned. Request
+  bodies over `limits.max_request_bytes` are rejected with a bounded 413.
+
+## Unit and client config proposal
+
+- Unit template: `examples/homelab/mcp_adapter/uc-mcp.service`. It never sets
+  an interface address; the adapter reads the loopback bind from validated
+  config. Operator substitutes `@UC_PYTHON@` and `@UC_ADAPTER_CONFIG@`.
+- Hermes snippet proposal: `examples/homelab/mcp_adapter/hermes-mcp.proposed.yaml`
+  changes the `homelab-kb` server URL to `http://127.0.0.1:8787/mcp`, adds a
+  bearer `Authorization` header, and includes the core tools plus aliases.
+- Cursor snippet proposal: `examples/homelab/mcp_adapter/cursor-mcp.proposed.json`
+  uses the same loopback URL and bearer header.
+- Token template: `examples/homelab/mcp_adapter/tokens.example.json` contains
+  placeholders only and must be replaced by operator-generated tokens outside
+  the repository.
+
+These are proposals only; the live Hermes config, Cursor config, and user
+systemd units were not edited by WP-E.
+
+## Operator apply procedure (not executed by this work package)
+
+Use operator-supplied values for the placeholders below. Do not paste token
+values into chat, shell history, or committed files.
+
+1. Preflight on the target host:
+   - Confirm the deployed core package and config validate read-only.
+   - Create the token file outside the repository with mode `0600` and
+     per-client entries; verify with `stat -c '%a' "$TOKEN_FILE"` expecting
+     `600`.
+   - Copy `adapter-config.example.json` to `$ADAPTER_CONFIG`, set
+     `core_config`, `auth.token_file`, and `audit.path`, and keep
+     `transport.mode=loopback` with `bind_address` `127.0.0.1`.
+   - Run `"$UC_PYTHON" -m unified_context_core.adapter --config
+     "$ADAPTER_CONFIG" --check-config` and confirm the JSON lists all nine
+     core tools and the three served aliases, loopback-only transport, and no
+     token/path material.
+2. Install and start the user unit:
+   - Substitute placeholders in `uc-mcp.service` into `$UNIT_DIR/uc-mcp.service`.
+   - Run `systemctl --user daemon-reload` then
+     `systemctl --user enable --now uc-mcp.service`.
+   - Run `systemctl --user status uc-mcp.service --no-pager` and
+     `ss -ltnp | grep -F ':8787'`; require only `127.0.0.1:8787` (or `[::1]`),
+     never `0.0.0.0` or `:::8787`.
+3. Verify auth negatives against loopback before client cutover:
+   - Request without `Authorization` must return HTTP 401.
+   - Request with a wrong bearer must return HTTP 401 with the same body.
+   - An expired token (if present) must return HTTP 401.
+   - A valid bearer request must list the adapter tool surface and return a
+     dossier/search result; read the token from the file in the verification
+     script without echoing it.
+4. Apply the Hermes and Cursor config proposals:
+   - Back up the current Hermes config and Cursor MCP config to operator
+     rollback paths first; record paths.
+   - Apply the proposed loopback URL, bearer header, and tool include list,
+     substituting the operator token without printing it.
+   - Reload/restart the Hermes gateway and reload Cursor; verify a search and
+     document fetch through each client still work.
+5. Leave the incumbent running until WP-G acceptance; cutover is this client
+   config change, not a deletion of incumbent units or indexes.
+
+## Rollback procedure (not executed by this work package)
+
+1. Restore the pre-change Hermes config and Cursor MCP config from the backups
+   recorded in apply step 4; reload/restart the clients and verify the prior
+   MCP path works. This is the config-flip rollback.
+2. Stop and disable the adapter unit:
+   `systemctl --user disable --now uc-mcp.service`, optionally remove
+   `$UNIT_DIR/uc-mcp.service`, then `systemctl --user daemon-reload`.
+3. Confirm no adapter listener remains on the port with
+   `ss -ltnp | grep -F ':8787'`; keep the audit log and token file for review
+   unless the operator directs rotation/removal.
+4. Keep the core index/generation and incumbent index untouched; no index
+   rebuild is part of rollback.
+
+## WP-E acceptance status
+
+Passed in repository tests:
+
+- Adapter config rejects non-loopback/wildcard binds and missing auth.
+- Missing, wrong, malformed, and expired bearer tokens are rejected; token
+  comparison covers every entry with constant-time digest comparisons.
+- Content-free audit drops queries, bodies, headers, and tokens.
+- Tool timeout and unexpected exceptions return bounded stable errors.
+- SQLite and Postgres backend reader dispatch is injected and tested.
+- All nine core tools and served compatibility aliases are listed; retired
+  and moved incumbent tools are absent; session tools return typed disabled
+  errors while sessions are disabled.
+- Unit template, config example, and Hermes/Cursor proposal contain no live
+  host changes and no real credentials.
+
+Pending and not claimed:
+
+- Operator acceptance for every disposition row (all rows remain
+  `operator_accepted=false`).
+- Live host apply of the user unit, token file, Hermes config, and Cursor
+  config; no live listener or service state was observed or changed by WP-E.
+- WP-G retirement and production parity/dual-run gates.
