@@ -342,6 +342,84 @@ def test_new_capability_absolute_gate_with_fixture_turns(
             assert record["top_uris"]
 
 
+def test_new_capability_partial_binding_does_not_pass_absolute_gate(
+    profile, tmp_path: Path
+) -> None:
+    work = tmp_path / "partial-binding-work"
+    work.mkdir()
+    session_id = "sess-partial-01"
+    marker = "partialmarker01"
+    turns = [_turn("silo-a", session_id, 0, marker)]
+    bound = [
+        {
+            "id": "bound-session-01",
+            "split": "new_capability",
+            "category": "session",
+            "query_text": marker,
+            "limit": 10,
+            "pending_binding": False,
+            "expected": {"session_ids": [session_id]},
+            "gate_after": ["WP-C", "WP-H"],
+            "provenance": {
+                "source": "tests/integration/test_golden_harness.py#partial",
+                "grounding": "synthetic_test_only",
+            },
+        }
+    ]
+    pending = []
+    for index in range(9):
+        category = "session" if index < 4 else "archive"
+        pending.append(
+            {
+                "id": f"pending-{category}-{index + 1:02d}",
+                "split": "new_capability",
+                "category": category,
+                "query_text": f"pending topic {index}",
+                "limit": 10,
+                "pending_binding": True,
+                "intended_expectation": f"pending {category} intent",
+                "gate_after": ["WP-C", "WP-H"],
+                "provenance": {
+                    "source": "tests/integration/test_golden_harness.py#partial-pending",
+                    "grounding": "synthetic_test_only",
+                },
+            }
+        )
+    index_path, metadata = _build_index(profile, work, turns=turns)
+    payload = golden_payload(new_capability=[*bound, *pending])
+    golden = GoldenSet(path=None, payload=payload)
+    reader = SQLiteIndexReader(index_path, policy=profile.policy)
+    try:
+        from unified_context_core.retrieval.pipeline import RetrievalPipeline
+
+        pipeline = RetrievalPipeline(policy=profile.policy, repository=reader)
+        report = run_golden_harness(
+            golden,
+            search=lambda query, limit, route: pipeline.search(query, limit),
+            session_search=lambda query, limit: reader.session_search(query, limit),
+            mode="lexical",
+            policy=profile.policy,
+            index_info={
+                "build_id": metadata.index_build_id,
+                "document_count": metadata.document_count,
+                "chunk_count": metadata.chunk_count,
+            },
+            scale_label="synthetic",
+            include_new_capability=True,
+            session_corpus_count=len(turns),
+        )
+    finally:
+        reader.close()
+    new_summary = report["summary"]["new_capability"]
+    assert new_summary["status"] == "NOT_RUN_PARTIAL"
+    assert new_summary["executed_count"] == 1
+    assert new_summary["declared_count"] == 10
+    absolute = report["gate"]["checks"]["new_capability_absolute"]
+    assert absolute["status"] == "NOT_RUN"
+    assert absolute["reason"] == "PARTIAL_NEW_CAPABILITY_EXECUTION"
+    assert report["gate"]["status"] == "NOT_RUN"
+
+
 def test_new_capability_pending_binding_is_skipped_not_failed(
     profile, tmp_path: Path
 ) -> None:
@@ -437,11 +515,16 @@ def test_golden_score_and_compare_cli(
     assert baseline["summary"]["comparable"]["ndcg_at_10"] == 1.0
     assert baseline["summary"]["comparable"]["negative_false_positive_rate"] == 0.0
     assert baseline["scale"]["scale_satisfied"] is True
+    baseline["golden_status"] = "PROVISIONAL"
     baseline_path = tmp_path / "baseline.json"
     baseline_path.write_text(json.dumps(baseline))
     candidate = json.loads(json.dumps(baseline))
     candidate["summary"]["prompt_injection"] = {"leaks": 0}
     candidate["summary"]["new_capability"]["status"] = "NOT_RUN_PENDING_WP_C"
+    candidate["gate"] = {
+        "status": "PASS",
+        "checks": {"hybrid_vector_leg": {"status": "PASS"}},
+    }
     candidate_path = tmp_path / "candidate.json"
     candidate_path.write_text(json.dumps(candidate))
     compared = _run_cli(

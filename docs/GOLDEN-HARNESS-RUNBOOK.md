@@ -27,6 +27,15 @@ It claims no production metric results. Production grounding (validating
 expected URIs on the production corpus and binding session/archive
 expectations) remains to be run before acceptance.
 
+Seed granularity limitations (recorded in `provenance.expectation_granularity`
+and `provenance.seed_limitations`): 16 of the 44 comparable positives expect
+the shared document identity `docs/decisions.md`, and 5 expect only
+`source_kinds: ["workstream"]` (inherited from the WP-13 marker). These
+expectations are source-grounded but weakly discriminative; bind specific
+decision-section/URI and workstream/native identities before promoting status
+from `SEED` to `PROVISIONAL` or `FROZEN`. Acceptance parity does not treat a
+`SEED` golden status as a pass.
+
 Thresholds for the 50 comparable queries (operator decisions 3 and 11):
 
 - recall@10 at least incumbent minus 0.02
@@ -125,15 +134,18 @@ python -m unified_context_core.cli golden dual-run-status \
   --log "$UC_EVIDENCE/dual-run.jsonl" --json
 ```
 
-`wp_d_dual_run_ready` becomes true at 14 days or 200 executed queries;
-`retirement_shadow_days_satisfied` still requires the 14-day span because
-incumbent retirement requires 14 shadow days.
+`wp_d_dual_run_ready` becomes true at 14 distinct calendar days or 200 executed
+queries; `retirement_shadow_days_satisfied` requires 14 distinct calendar days
+because incumbent retirement requires 14 shadow days (a sparse 14-day span
+between two runs is not enough). Ledger records include `scale` and `index`
+metadata. Records from synthetic-scale, unknown/unsatisfied-scale, or
+non-PASS-gate runs are excluded from readiness and query counts (reported under
+`excluded_runs` / `excluded_reasons`).
 
 ### 3.2 Hybrid comparison (after WP-B)
 
 After WP-B supplies the bge-m3 embedder adapter and pgvector candidate
-provider, run the hybrid comparison through the same backend/config path with
-`--mode hybrid`:
+provider, `--mode hybrid` is the intended comparison command:
 
 ```bash
 python -m unified_context_core.cli golden run \
@@ -144,14 +156,20 @@ python -m unified_context_core.cli golden run \
   --json > "$UC_EVIDENCE/candidate-hybrid-derived.json"
 ```
 
-Until WP-B is present, `--mode hybrid` records `degraded_queries > 0`,
-`gate.checks.hybrid_vector_leg.status=NOT_RUN` with reason
-`VECTOR_UNAVAILABLE`, and `gate.status=NOT_RUN`. Do not convert that report
-into a hybrid claim. After WP-B, a valid hybrid report must have
-`hybrid_vector_leg.status=PASS` and latency p95 within 900 ms including the
-embedding call. The lexical-first default remains a policy decision; hybrid
-becomes default only if nDCG@10 is not worse than lexical-only on the 50
-comparable queries.
+Wiring caveat: the current CLI hybrid path hardcodes `optional_vector=True`,
+`embedder=None`, and `vector_provider=None`; there are no CLI flags or config
+fields yet to supply an embedder or vector provider. WP-B must wire the
+adapters into this command path (planned config/CLI interface: an embedder
+selection and a vector-provider selection in config or explicit flags) before
+`--mode hybrid` can exercise the vector leg. Today the command is honest but
+degraded: it records `degraded_queries > 0`, `gate.checks.hybrid_vector_leg.status=NOT_RUN`
+with reason `VECTOR_UNAVAILABLE`, and `gate.status=NOT_RUN`. Do not convert
+that report into a hybrid claim. After WP-B wiring, a valid hybrid report must
+have `gate.checks.hybrid_vector_leg.status=PASS`, `degraded_queries=0`, and
+latency p95 within 900 ms including the embedding call. Parity comparison
+enforces those candidate gates. The lexical-first default remains a policy
+decision; hybrid becomes default only if nDCG@10 is not worse than lexical-only
+on the 50 comparable queries.
 
 ### 3.3 Incumbent baseline capture and scoring (read-only)
 
@@ -205,10 +223,16 @@ python -m unified_context_core.cli golden compare \
 
 The report contains per-check `PASS`, `FAIL`, or `NOT_RUN` statuses. The gate
 exits 0 only when the required checks pass. A `NOT_RUN` on scale (for example
-a synthetic index) or new-capability binding is not a pass. Repeat the
-comparison for the production-scale report and, after WP-B, for hybrid mode.
-Acceptance requires both the derived 65,000-chunk scale and the re-measured
-production scale reports to pass the latency budget and parity thresholds.
+a synthetic index) or new-capability binding is not a pass. Parity also
+requires: candidate gate status `PASS`; candidate mode matching the requested
+route; for `--route hybrid`, candidate `hybrid_vector_leg.status=PASS` and
+`degraded_queries=0`; golden status `PROVISIONAL` or `FROZEN` (a `SEED` golden
+set cannot pass acceptance); baseline provenance as a recorded rankings capture
+with verified mode and satisfied derived/production scale; and 50 executed
+comparable queries on both baseline and candidate. Repeat the comparison for
+the production-scale report and, after WP-B, for hybrid mode. Acceptance
+requires both the derived 65,000-chunk scale and the re-measured production
+scale reports to pass the latency budget and parity thresholds.
 
 ### 3.5 New-capability session and archive gate (after WP-C/WP-H)
 
@@ -229,9 +253,12 @@ python -m unified_context_core.cli golden run \
 `--include-new-capability` exercises the session/archive search path
 read-only. Unbound seed queries report `SKIPPED_PENDING_BINDING`; a missing
 session corpus reports `SKIPPED_NO_SESSION_CORPUS`; neither is a failure or a
-pass. When bound and executed, `gate.checks.new_capability_absolute` applies
-the absolute criteria. Never compare these queries to the incumbent: the
-incumbent has no ChatGPT archive rows and its session corpus is stale.
+pass. The absolute gate requires all 10 new-capability queries bound and
+executed with both `session` and `archive` represented; partial execution
+reports `NOT_RUN_PARTIAL` / `NOT_RUN` and never passes. When bound and
+executed, `gate.checks.new_capability_absolute` applies the absolute criteria.
+Never compare these queries to the incumbent: the incumbent has no ChatGPT
+archive rows and its session corpus is stale.
 
 ### 3.6 Tool parity
 
@@ -247,10 +274,14 @@ python scripts/tool_parity.py \
 ```
 
 Without inventory flags the script validates the committed 7-incumbent plus
-9-core snapshot. The committed rows expect `PENDING_OPERATOR_ACCEPTANCE`
-(exit 1) until WP-E records operator acceptance for every row; accepted rows
-must pass with exit 0. Every disposition row must be replaced, aliased, or
-retired with operator acceptance before WP-G retirement.
+9-core snapshot. Supply both `--incumbent-tools` and `--core-tools` for an
+inventory `PASS`; supplying only one reports `inventory.status=INCOMPLETE` and
+overall `FAIL`. Duplicate captured tool names and non-boolean
+`operator_accepted` values are structural failures. The committed rows expect
+`PENDING_OPERATOR_ACCEPTANCE` (exit 1) until WP-E records operator acceptance
+for every row; accepted rows must pass with exit 0. Every disposition row must
+be replaced, aliased, or retired with operator acceptance before WP-G
+retirement.
 
 ### 3.7 Wrapper scripts
 
@@ -321,14 +352,29 @@ all writes go under `$UC_EVIDENCE`.
 ## 6. Verification commands
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python -m pytest -q
+PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
+  --junitxml="$UC_EVIDENCE/pytest.xml"
 python -m unified_context_core.cli conformance run \
   --profile generic-v1 --suite retrieval \
-  --fixtures conformance/fixtures --json-report "$UC_EVIDENCE/retrieval.json"
+  --fixtures conformance/fixtures \
+  --test-results "$UC_EVIDENCE/pytest.xml" \
+  --json-report "$UC_EVIDENCE/retrieval.json"
 python -m unified_context_core.cli conformance run \
   --profile generic-v1 --suite backend --backend sqlite \
   --fixtures conformance/fixtures --json-report "$UC_EVIDENCE/backend.json"
+python -m unified_context_core.cli golden validate \
+  --golden "$UC_GOLDEN" --json
+python scripts/tool_parity.py --disposition "$UC_DISPOSITION" --json
 ```
+
+Requirement-level conformance status (retrieval 41/41 requirements) is only
+computed when `--test-results` receives the pytest JUnit XML produced by
+`--junitxml`. Without it, the top-level retrieval report may still say
+`status=PASS` for 66/66 checks while all 41 requirement cases are `NOT_RUN`
+and `junit_testcases=0`; do not claim requirement pass from a run without
+`--test-results`. `tool_parity.py` exits 1 with
+`PENDING_OPERATOR_ACCEPTANCE` until WP-E records operator acceptance for every
+row.
 
 No production metric result is claimed until the production-to-production
 sequence above is executed and its reports are reviewed by the operator.

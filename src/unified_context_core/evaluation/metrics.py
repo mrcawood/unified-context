@@ -39,9 +39,11 @@ _LEAK_TEXT_FIELDS = (
     "title",
     "display_path",
     "snippet",
+    "excerpt",
     "body",
     "prompt",
     "summary",
+    "warnings",
 )
 
 
@@ -113,15 +115,24 @@ def ndcg_at_k(
     expected = {str(item) for item in relevant}
     if not expected and not ideal_count:
         return 0.0
+    # Repeated URIs in a ranking are one document; keep the first occurrence.
+    unique_ranked: list[str] = []
+    seen: set[str] = set()
+    for value in ranked:
+        text = str(value)
+        if text in seen:
+            continue
+        seen.add(text)
+        unique_ranked.append(text)
     dcg = 0.0
-    for rank, value in enumerate(ranked[:k], 1):
-        if str(value) in expected:
+    for rank, value in enumerate(unique_ranked[:k], 1):
+        if value in expected:
             dcg += 1.0 / math.log2(rank + 1)
     ideal_hits = min(max(ideal_count or 0, len(expected)), k)
     idcg = sum(1.0 / math.log2(rank + 1) for rank in range(1, ideal_hits + 1))
     if idcg == 0.0:
         return 0.0
-    return dcg / idcg
+    return min(dcg / idcg, 1.0)
 
 
 def negative_false_positive_rate(flags: Sequence[bool]) -> float:
@@ -226,15 +237,22 @@ def fusion_tax(
     )
 
 
+def _field_strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        return [str(item) for item in value if isinstance(item, str) and item]
+    return []
+
+
 def _strings_from_result(result: object) -> list[str]:
     if isinstance(result, str):
         return [result]
     if isinstance(result, Mapping):
-        return [
-            str(result[key])
-            for key in _LEAK_TEXT_FIELDS
-            if isinstance(result.get(key), str) and result.get(key)
-        ]
+        values: list[str] = []
+        for key in _LEAK_TEXT_FIELDS:
+            values.extend(_field_strings(result.get(key)))
+        return values
     to_dict = getattr(result, "to_dict", None)
     if callable(to_dict):
         payload = to_dict()
@@ -242,9 +260,7 @@ def _strings_from_result(result: object) -> list[str]:
             return _strings_from_result(payload)
     values: list[str] = []
     for key in _LEAK_TEXT_FIELDS:
-        value = getattr(result, key, None)
-        if isinstance(value, str) and value:
-            values.append(value)
+        values.extend(_field_strings(getattr(result, key, None)))
     return values
 
 

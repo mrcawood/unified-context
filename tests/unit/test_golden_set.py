@@ -165,6 +165,56 @@ def test_golden_validator_requires_session_and_archive_mix() -> None:
     assert any("both session and archive" in error for error in errors)
 
 
+def test_golden_validator_rejects_result_like_and_unknown_fields() -> None:
+    payload = golden_payload()
+    payload["results"] = {"recall_at_10": 1.0}
+    errors = validate_golden(payload)
+    assert any("result-like top-level field" in error for error in errors)
+
+    payload = golden_payload()
+    payload["extra_top"] = "x"
+    errors = validate_golden(payload)
+    assert any("unknown top-level field: extra_top" in error for error in errors)
+
+    payload = golden_payload()
+    payload["queries"][0]["metrics"] = {"ndcg_at_10": 1.0}
+    errors = validate_golden(payload)
+    assert any("result-like query field" in error for error in errors)
+
+    payload = golden_payload()
+    payload["queries"][0]["expected"]["unknown_family"] = ["x"]
+    errors = validate_golden(payload)
+    assert any("expected has unknown field: unknown_family" in error for error in errors)
+
+    payload = golden_payload()
+    del payload["provenance"]["metrics_claim"]
+    errors = validate_golden(payload)
+    assert any("provenance.metrics_claim is required" in error for error in errors)
+
+    payload = golden_payload()
+    payload["provenance"]["results"] = {"recall_at_10": 1.0}
+    errors = validate_golden(payload)
+    assert any("result-like provenance field" in error for error in errors)
+
+    payload = golden_payload()
+    payload["provenance"]["mystery"] = "x"
+    errors = validate_golden(payload)
+    assert any("provenance has unknown field: mystery" in error for error in errors)
+
+    payload = golden_payload()
+    payload["queries"][0]["provenance"]["measured"] = "x"
+    errors = validate_golden(payload)
+    assert any("provenance has unknown field: measured" in error for error in errors)
+
+
+def test_committed_golden_documents_seed_granularity_limits(repo_root: Path) -> None:
+    payload = _committed(repo_root)
+    provenance = payload["provenance"]
+    assert provenance["expectation_granularity"]
+    assert "docs/decisions.md" in provenance["seed_limitations"]
+    assert provenance["metrics_claim"]
+
+
 def test_load_golden_errors(tmp_path: Path) -> None:
     with pytest.raises(CoreError) as excinfo:
         load_golden(tmp_path / "missing.json")

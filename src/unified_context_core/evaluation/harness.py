@@ -150,10 +150,21 @@ def _normalise_hit(item: object) -> dict[str, object]:
         "prompt",
         "summary",
         "body",
+        "snippet",
+        "excerpt",
     ):
         value = raw.get(key)
         if isinstance(value, str):
             normalised[key] = value
+    raw_warnings = raw.get("warnings")
+    if isinstance(raw_warnings, Sequence) and not isinstance(
+        raw_warnings, (str, bytes)
+    ):
+        warnings = [str(item) for item in raw_warnings if isinstance(item, str) and item]
+        if warnings:
+            normalised["warnings"] = warnings
+    elif isinstance(raw_warnings, str) and raw_warnings:
+        normalised["warnings"] = [raw_warnings]
     if "uri" not in normalised:
         fallback = (
             normalised.get("native_id")
@@ -215,10 +226,28 @@ def _hit_matches(family: str, value: str, hit: Mapping[str, object]) -> bool:
         return str(hit.get("session_id", "")) == value
     if family == "markers":
         needle = value.lower()
-        for key in ("title", "body", "prompt", "summary", "uri", "display_path", "native_id"):
+        for key in (
+            "title",
+            "snippet",
+            "excerpt",
+            "body",
+            "prompt",
+            "summary",
+            "uri",
+            "display_path",
+            "native_id",
+            "warnings",
+        ):
             text = hit.get(key)
-            if isinstance(text, str) and needle in text.lower():
-                return True
+            if isinstance(text, Sequence) and not isinstance(text, (str, bytes)):
+                texts = [str(item) for item in text]
+            elif isinstance(text, str):
+                texts = [text]
+            else:
+                texts = []
+            for item in texts:
+                if needle in item.lower():
+                    return True
         return False
     return False
 
@@ -306,10 +335,16 @@ def _positive_metrics(
     k: int,
 ) -> tuple[dict[str, object], dict[str, object]]:
     match = _match_expected(expected, hits, k=k)
-    expected_count = int(match["criteria_total"])
-    matched = int(match["criteria_matched"])
-    ranked_uris = [str(hit.get("uri", "")) for hit in hits[:k]]
+    criteria_total = int(match["criteria_total"])
+    criteria_matched = int(match["criteria_matched"])
     relevant_uris = list(match["relevant_uris"])
+    # One relevance identity set for recall, MRR, and nDCG: each distinct
+    # retrieved document URI counts once; each unmatched criterion represents
+    # one missing expected document identity.
+    unmatched = max(criteria_total - criteria_matched, 0)
+    expected_count = len(relevant_uris) + unmatched
+    matched = len(relevant_uris)
+    ranked_uris = [str(hit.get("uri", "")) for hit in hits[:k]]
     recall = (matched / expected_count) if expected_count else 0.0
     mrr = reciprocal_rank(ranked_uris, relevant_uris)
     ndcg = ndcg_at_k(
@@ -321,6 +356,8 @@ def _positive_metrics(
     metrics = {
         "expected_count": expected_count,
         "matched_expected": matched,
+        "criteria_total": criteria_total,
+        "criteria_matched": criteria_matched,
         "first_relevant_rank": match["first_relevant_rank"],
         "recall_at_10": round(recall, 6),
         "mrr": round(mrr, 6),
@@ -409,12 +446,28 @@ def _summarize_split(
         record for record in positives if record.get("fusion_tax_applicable") is True
     ]
     taxed = [record for record in positives if record.get("fusion_tax") is True]
+    category_counts: dict[str, int] = {}
+    executed_category_counts: dict[str, int] = {}
+    for record in records:
+        if record.get("split") != split:
+            continue
+        category = str(record.get("category"))
+        category_counts[category] = category_counts.get(category, 0) + 1
+    for record in executed:
+        if record.get("split") != split:
+            continue
+        category = str(record.get("category"))
+        executed_category_counts[category] = (
+            executed_category_counts.get(category, 0) + 1
+        )
     return {
         "status": "OK" if executed else "NOT_RUN",
         "declared_count": sum(1 for record in records if record.get("split") == split),
         "executed_count": len(executed),
         "positive_count": len(positives),
         "negative_count": len(negatives),
+        "category_counts": dict(sorted(category_counts.items())),
+        "executed_category_counts": dict(sorted(executed_category_counts.items())),
         "recall_at_10": _mean(
             [
                 float(record["recall_at_10"])
@@ -461,13 +514,44 @@ def _summarize_split(
     }
 
 
+def _new_capability_complete(summary: Mapping[str, object]) -> bool:
+    executed = summary.get("executed_count")
+    declared = summary.get("declared_count")
+    categories = summary.get("executed_category_counts")
+    if not isinstance(executed, int) or isinstance(executed, bool):
+        return False
+    if not isinstance(declared, int) or isinstance(declared, bool):
+        return False
+    if declared != 10 or executed != 10:
+        return False
+    if not isinstance(categories, Mapping):
+        return False
+    return int(categories.get("session") or 0) >= 1 and int(
+        categories.get("archive") or 0
+    ) >= 1
+
+
 def _new_capability_status(
     records: Sequence[Mapping[str, object]],
     *,
     include_new_capability: bool,
 ) -> str:
-    if any(record.get("status") == "OK" for record in records):
-        return "OK"
+    executed = [record for record in records if record.get("status") == "OK"]
+    if executed:
+        if not include_new_capability:
+            return "NOT_RUN_PENDING_WP_C"
+        total = len(records)
+        categories = {
+            str(record.get("category")) for record in executed
+        }
+        if (
+            total == 10
+            and len(executed) == total
+            and "session" in categories
+            and "archive" in categories
+        ):
+            return "OK"
+        return "NOT_RUN_PARTIAL"
     if not include_new_capability:
         return "NOT_RUN_PENDING_WP_C"
     for record in records:
@@ -545,7 +629,7 @@ def _gate(
                 "status": "PASS",
                 "detail": "vector leg active for hybrid-routed queries",
             }
-    if include_new_capability and new_status == "OK":
+    if include_new_capability and new_status == "OK" and _new_capability_complete(new_capability):
         recall = new_capability.get("recall_at_10")
         new_p95 = new_capability.get("latency_p95_ms")
         fp_rate = new_capability.get("negative_false_positive_rate")
@@ -564,17 +648,32 @@ def _gate(
             "latency_p95_ms": new_p95,
             "negative_false_positive_rate": fp_rate,
             "prompt_injection_leaks": leaks,
+            "executed_count": new_capability.get("executed_count"),
+            "declared_count": new_capability.get("declared_count"),
+            "executed_category_counts": new_capability.get(
+                "executed_category_counts"
+            ),
             "criteria": "absolute_no_incumbent_parity",
         }
     else:
+        partial = include_new_capability and new_status in {
+            "OK",
+            "NOT_RUN_PARTIAL",
+        }
         checks["new_capability_absolute"] = {
             "status": "NOT_RUN",
-            "reason": new_status if isinstance(new_status, str) else "PENDING_WP_C",
+            "reason": (
+                "PARTIAL_NEW_CAPABILITY_EXECUTION"
+                if partial
+                else new_status if isinstance(new_status, str) else "PENDING_WP_C"
+            ),
             "criteria": "absolute_no_incumbent_parity",
         }
     required = ["latency_budget", "prompt_injection_zero_leaks", "scale_satisfied"]
     if mode != "lexical":
         required.append("hybrid_vector_leg")
+    if include_new_capability:
+        required.append("new_capability_absolute")
     statuses = {name: str(check.get("status")) for name, check in checks.items()}
     reasons: list[str] = []
     if any(status == "FAIL" for status in statuses.values()):
@@ -766,8 +865,11 @@ def run_golden_harness(
         try:
             response = search(str(probe), limit, decision.route)
             hits, _orders, _degraded, _warnings = _response_parts(response)
+            leak_targets: list[object] = list(hits)
+            if _warnings:
+                leak_targets.append({"warnings": list(_warnings)})
             leak = prompt_injection_leak_check(
-                hits,
+                leak_targets,
                 forbidden_patterns=forbidden,
                 canary_tokens=canaries,
             )
@@ -1021,10 +1123,16 @@ def score_recorded_rankings(
     }
     gate["status"] = "NOT_RUN"
     gate["reasons"] = ["prompt_injection_zero_leaks"]
+    source_label = rankings_payload.get("source", "recorded")
     return {
         "schema_version": HARNESS_SCHEMA_VERSION,
         "harness": HARNESS_ID,
-        "source": rankings_payload.get("source", "recorded"),
+        "source": source_label,
+        "capture": {
+            "kind": "recorded_rankings",
+            "source": source_label if isinstance(source_label, str) else "recorded",
+            "content_free": True,
+        },
         "generated_at": generated_at or _utc_now(),
         "golden_id": golden.golden_id,
         "golden_status": golden.status,

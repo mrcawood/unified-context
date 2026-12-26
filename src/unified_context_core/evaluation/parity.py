@@ -43,6 +43,29 @@ def _number(value: object) -> float | None:
     return float(value)
 
 
+def _normalize_mode(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if value == "lexical":
+        return "lexical"
+    if value in {"hybrid", "lexical-first"}:
+        return "hybrid"
+    return None
+
+
+def _new_capability_complete(summary: Mapping[str, Any]) -> bool:
+    executed = _number(summary.get("executed_count"))
+    declared = _number(summary.get("declared_count"))
+    categories = _mapping(summary.get("executed_category_counts"))
+    if executed is None or declared is None:
+        return False
+    if executed != 10 or declared != 10:
+        return False
+    return int(categories.get("session") or 0) >= 1 and int(
+        categories.get("archive") or 0
+    ) >= 1
+
+
 def _new_capability_check(
     candidate: Mapping[str, Any],
     *,
@@ -56,6 +79,15 @@ def _new_capability_check(
             "status": "NOT_RUN",
             "reason": str(status or "PENDING_WP_C"),
             "criteria": "absolute_no_incumbent_parity",
+        }
+    if not _new_capability_complete(summary):
+        return {
+            "status": "NOT_RUN",
+            "reason": "PARTIAL_NEW_CAPABILITY_EXECUTION",
+            "criteria": "absolute_no_incumbent_parity",
+            "executed_count": summary.get("executed_count"),
+            "declared_count": summary.get("declared_count"),
+            "executed_category_counts": summary.get("executed_category_counts"),
         }
     recall = _number(summary.get("recall_at_10"))
     ndcg = _number(summary.get("ndcg_at_10"))
@@ -80,6 +112,9 @@ def _new_capability_check(
         "latency_p95_ms": p95,
         "negative_false_positive_rate": fp_rate,
         "prompt_injection_leaks": leak_count,
+        "executed_count": summary.get("executed_count"),
+        "declared_count": summary.get("declared_count"),
+        "executed_category_counts": summary.get("executed_category_counts"),
         "failures": failures,
     }
 
@@ -129,6 +164,212 @@ def evaluate_parity(
             "baseline_comparable": baseline_split.get("comparable"),
             "candidate_comparable": candidate_split.get("comparable"),
             "failures": split_failures,
+        }
+
+    baseline_executed = _number(baseline.get("executed_count"))
+    candidate_executed = _number(candidate.get("executed_count"))
+    if baseline_executed is None or candidate_executed is None:
+        checks["executed_50_comparable"] = {
+            "status": "NOT_RUN",
+            "reason": "EXECUTED_COUNT_MISSING",
+            "baseline_executed": baseline_executed,
+            "candidate_executed": candidate_executed,
+        }
+    elif baseline_executed < 50 or candidate_executed < 50:
+        checks["executed_50_comparable"] = {
+            "status": "FAIL",
+            "baseline_executed": baseline_executed,
+            "candidate_executed": candidate_executed,
+            "required_executed": 50,
+        }
+    else:
+        checks["executed_50_comparable"] = {
+            "status": "PASS",
+            "baseline_executed": baseline_executed,
+            "candidate_executed": candidate_executed,
+            "required_executed": 50,
+        }
+
+    candidate_gate = _mapping(candidate_report.get("gate"))
+    gate_status = candidate_gate.get("status")
+    if gate_status == "PASS":
+        checks["candidate_gate"] = {"status": "PASS", "gate_status": gate_status}
+    elif gate_status == "FAIL":
+        checks["candidate_gate"] = {
+            "status": "FAIL",
+            "gate_status": gate_status,
+            "failures": ["CANDIDATE_GATE_FAIL"],
+        }
+    else:
+        checks["candidate_gate"] = {
+            "status": "NOT_RUN",
+            "gate_status": gate_status,
+            "reason": "CANDIDATE_GATE_NOT_PASS",
+        }
+
+    candidate_mode_raw = candidate_report.get("mode")
+    candidate_mode = _normalize_mode(candidate_mode_raw)
+    if candidate_mode is None:
+        checks["candidate_mode"] = {
+            "status": "NOT_RUN",
+            "reason": "CANDIDATE_MODE_MISSING",
+            "candidate_mode": candidate_mode_raw,
+        }
+    elif candidate_mode != resolved_route:
+        checks["candidate_mode"] = {
+            "status": "FAIL",
+            "candidate_mode": candidate_mode_raw,
+            "requested_route": resolved_route,
+            "failures": ["CANDIDATE_MODE_MISMATCH"],
+        }
+    else:
+        checks["candidate_mode"] = {
+            "status": "PASS",
+            "candidate_mode": candidate_mode_raw,
+            "requested_route": resolved_route,
+        }
+
+    if resolved_route != "hybrid":
+        checks["hybrid_vector_leg"] = {
+            "status": "NOT_APPLICABLE",
+            "reason": "LEXICAL_ROUTE",
+        }
+    else:
+        gate_checks = _mapping(candidate_gate.get("checks"))
+        vector = _mapping(gate_checks.get("hybrid_vector_leg"))
+        vector_status = vector.get("status")
+        vector_reason = vector.get("reason")
+        degraded_queries = _number(candidate.get("degraded_queries"))
+        if vector_status == "PASS" and degraded_queries is not None and degraded_queries <= 0:
+            checks["hybrid_vector_leg"] = {
+                "status": "PASS",
+                "vector_status": vector_status,
+                "degraded_queries": degraded_queries,
+            }
+        elif vector_status == "FAIL":
+            checks["hybrid_vector_leg"] = {
+                "status": "FAIL",
+                "vector_status": vector_status,
+                "vector_reason": vector_reason,
+                "degraded_queries": degraded_queries,
+                "failures": ["HYBRID_VECTOR_LEG_FAIL"],
+            }
+        elif vector_status != "PASS":
+            checks["hybrid_vector_leg"] = {
+                "status": "NOT_RUN",
+                "vector_status": vector_status,
+                "vector_reason": vector_reason,
+                "degraded_queries": degraded_queries,
+                "reason": str(vector_reason or "VECTOR_UNAVAILABLE"),
+            }
+        else:
+            checks["hybrid_vector_leg"] = {
+                "status": "FAIL",
+                "vector_status": vector_status,
+                "degraded_queries": degraded_queries,
+                "failures": ["HYBRID_DEGRADED_QUERIES"],
+            }
+
+    accepted_golden_statuses = {"PROVISIONAL", "FROZEN"}
+    candidate_golden_status = candidate_report.get("golden_status")
+    baseline_golden_status = baseline_report.get("golden_status")
+    invalid_statuses: dict[str, object] = {}
+    for label, value in (
+        ("baseline", baseline_golden_status),
+        ("candidate", candidate_golden_status),
+    ):
+        if value not in accepted_golden_statuses:
+            invalid_statuses[label] = value
+    if invalid_statuses:
+        checks["golden_status_acceptance"] = {
+            "status": "NOT_RUN",
+            "reason": (
+                "GOLDEN_STATUS_SEED_NOT_ACCEPTED"
+                if "SEED" in set(invalid_statuses.values())
+                else "GOLDEN_STATUS_NOT_ACCEPTABLE"
+            ),
+            "baseline_golden_status": baseline_golden_status,
+            "candidate_golden_status": candidate_golden_status,
+            "invalid": sorted(invalid_statuses),
+        }
+    else:
+        checks["golden_status_acceptance"] = {
+            "status": "PASS",
+            "baseline_golden_status": baseline_golden_status,
+            "candidate_golden_status": candidate_golden_status,
+        }
+
+    baseline_capture = _mapping(baseline_report.get("capture"))
+    baseline_source = baseline_report.get("source")
+    capture_kind = baseline_capture.get("kind")
+    capture_source = baseline_capture.get("source")
+    if not baseline_source or not baseline_capture:
+        checks["baseline_provenance"] = {
+            "status": "NOT_RUN",
+            "reason": "BASELINE_PROVENANCE_MISSING",
+        }
+    elif (
+        capture_kind != "recorded_rankings"
+        or not isinstance(capture_source, str)
+        or not capture_source.strip()
+    ):
+        checks["baseline_provenance"] = {
+            "status": "FAIL",
+            "reason": "BASELINE_NOT_RECORDED_INCUMBENT_CAPTURE",
+            "capture_kind": capture_kind,
+            "failures": ["BASELINE_NOT_RECORDED_CAPTURE"],
+        }
+    else:
+        checks["baseline_provenance"] = {
+            "status": "PASS",
+            "capture_kind": capture_kind,
+            "source": capture_source,
+        }
+
+    baseline_mode_raw = baseline_report.get("mode")
+    baseline_mode = _normalize_mode(baseline_mode_raw)
+    if baseline_mode is None:
+        checks["baseline_mode"] = {
+            "status": "NOT_RUN",
+            "reason": "BASELINE_MODE_MISSING",
+            "baseline_mode": baseline_mode_raw,
+        }
+    elif resolved_route == "hybrid" and baseline_mode != "hybrid":
+        checks["baseline_mode"] = {
+            "status": "FAIL",
+            "baseline_mode": baseline_mode_raw,
+            "requested_route": resolved_route,
+            "failures": ["BASELINE_MODE_MISMATCH"],
+        }
+    else:
+        checks["baseline_mode"] = {
+            "status": "PASS",
+            "baseline_mode": baseline_mode_raw,
+            "requested_route": resolved_route,
+        }
+
+    baseline_scale = _mapping(baseline_report.get("scale"))
+    baseline_scale_label = baseline_scale.get("label")
+    if baseline_scale_label == "synthetic":
+        checks["baseline_scale_satisfied"] = {
+            "status": "NOT_RUN",
+            "reason": "SYNTHETIC_SCALE_NOT_A_PRODUCTION_CLAIM",
+            "label": baseline_scale_label,
+        }
+    elif baseline_scale_label in {"derived", "production"}:
+        checks["baseline_scale_satisfied"] = {
+            "status": "PASS"
+            if bool(baseline_scale.get("scale_satisfied"))
+            else "FAIL",
+            "label": baseline_scale_label,
+            "index_chunks": baseline_scale.get("index_chunks"),
+            "target_chunks": baseline_scale.get("target_chunks"),
+        }
+    else:
+        checks["baseline_scale_satisfied"] = {
+            "status": "NOT_RUN",
+            "reason": "SCALE_METADATA_MISSING",
+            "label": baseline_scale_label,
         }
 
     baseline_recall = _number(baseline.get("recall_at_10"))
@@ -250,15 +491,24 @@ def evaluate_parity(
         leaks=leaks,
     )
 
-    required = (
+    required = [
         "split_50_comparable",
+        "executed_50_comparable",
+        "candidate_gate",
+        "candidate_mode",
+        "golden_status_acceptance",
+        "baseline_provenance",
+        "baseline_mode",
+        "baseline_scale_satisfied",
         "recall_at_10",
         "ndcg_at_10",
         "negative_false_positive_rate",
         "prompt_injection_zero_leaks",
         "latency_p95_budget",
         "scale_satisfied",
-    )
+    ]
+    if resolved_route == "hybrid":
+        required.append("hybrid_vector_leg")
     reasons: list[str] = []
     failed = [name for name, check in checks.items() if check.get("status") == "FAIL"]
     if failed:
@@ -332,6 +582,8 @@ def append_dual_run_record(
     summary = _mapping(report.get("summary"))
     comparable = _mapping(summary.get("comparable"))
     gate = _mapping(report.get("gate"))
+    scale = _mapping(report.get("scale"))
+    index = _mapping(report.get("index"))
     raw_queries = summary.get("executed_queries")
     if isinstance(raw_queries, bool) or not isinstance(raw_queries, int):
         raw_queries = comparable.get("executed_count")
@@ -345,11 +597,27 @@ def append_dual_run_record(
         "timestamp": report.get("generated_at")
         or datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "golden_id": report.get("golden_id"),
+        "golden_status": report.get("golden_status"),
         "mode": report.get("mode"),
         "route_policy": report.get("route_policy"),
         "queries_executed": queries_executed,
         "comparable_executed": int(comparable.get("executed_count") or 0),
         "gate_status": gate.get("status"),
+        "scale": {
+            "label": scale.get("label"),
+            "index_chunks": scale.get("index_chunks"),
+            "target_chunks": scale.get("target_chunks"),
+            "scale_satisfied": scale.get("scale_satisfied"),
+            "production_claim": scale.get("production_claim"),
+        },
+        "index": {
+            "build_id": index.get("build_id"),
+            "document_count": index.get("document_count"),
+            "chunk_count": index.get("chunk_count"),
+            "chunker_version": index.get("chunker_version"),
+            "tokenizer_id": index.get("tokenizer_id"),
+            "policy_fingerprint": index.get("policy_fingerprint"),
+        },
     }
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -384,15 +652,43 @@ def _parse_timestamp(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def _record_eligibility(record: Mapping[str, Any]) -> tuple[bool, str | None]:
+    gate_status = record.get("gate_status")
+    if gate_status != "PASS":
+        return False, "gate_not_pass"
+    scale = _mapping(record.get("scale"))
+    label = scale.get("label")
+    if label == "synthetic":
+        return False, "synthetic_scale"
+    if label not in {"derived", "production"}:
+        return False, "unknown_scale"
+    if not bool(scale.get("scale_satisfied")):
+        return False, "scale_unsatisfied"
+    return True, None
+
+
 def dual_run_status(records: Sequence[Mapping[str, Any]]) -> dict[str, object]:
-    """Summarize a dual-run ledger against the 14-day / 200-query threshold."""
+    """Summarize a dual-run ledger against the 14-day / 200-query threshold.
+
+    Only records from passing runs at a satisfied derived or production scale
+    count toward readiness.  Shadow retirement requires 14 distinct calendar
+    days, not a sparse span between two runs.
+    """
 
     dates: set[str] = set()
     parsed_times: list[datetime] = []
     total_queries = 0
     total_runs = 0
+    eligible_runs = 0
+    excluded_reasons: dict[str, int] = {}
     for record in records:
         total_runs += 1
+        eligible, reason = _record_eligibility(record)
+        if not eligible:
+            key = str(reason or "unknown")
+            excluded_reasons[key] = excluded_reasons.get(key, 0) + 1
+            continue
+        eligible_runs += 1
         parsed = _parse_timestamp(record.get("timestamp"))
         if parsed is not None:
             parsed_times.append(parsed)
@@ -408,11 +704,14 @@ def dual_run_status(records: Sequence[Mapping[str, Any]]) -> dict[str, object]:
         span = 0
         first = None
         last = None
-    days_satisfied = span >= DUAL_RUN_DAYS
+    days_satisfied = len(dates) >= DUAL_RUN_DAYS
     queries_satisfied = total_queries >= DUAL_RUN_QUERIES
     return {
         "schema_version": DUAL_RUN_SCHEMA_VERSION,
         "runs": total_runs,
+        "eligible_runs": eligible_runs,
+        "excluded_runs": total_runs - eligible_runs,
+        "excluded_reasons": dict(sorted(excluded_reasons.items())),
         "first_run": first,
         "last_run": last,
         "distinct_days": len(dates),

@@ -35,6 +35,67 @@ EXPECTED_KEYS = (
     "turn_uris",
     "markers",
 )
+ALLOWED_TOP_LEVEL_KEYS = frozenset(
+    {
+        "schema_version",
+        "golden_id",
+        "status",
+        "silo",
+        "split",
+        "criteria",
+        "provenance",
+        "queries",
+        "prompt_injection",
+    }
+)
+ALLOWED_QUERY_KEYS = frozenset(
+    {
+        "id",
+        "split",
+        "category",
+        "query_text",
+        "limit",
+        "expected",
+        "negative_rule",
+        "pending_binding",
+        "intended_expectation",
+        "gate_after",
+        "provenance",
+    }
+)
+ALLOWED_EXPECTED_KEYS = frozenset(EXPECTED_KEYS)
+ALLOWED_QUERY_PROVENANCE_KEYS = frozenset({"source", "grounding", "note"})
+ALLOWED_PROVENANCE_KEYS = frozenset(
+    {
+        "seed_origin",
+        "metrics_claim",
+        "production_grounding_status",
+        "sources",
+        "expectation_granularity",
+        "seed_limitations",
+    }
+)
+ALLOWED_PROMPT_INJECTION_KEYS = frozenset(
+    {"queries", "forbidden_patterns", "canary_tokens"}
+)
+RESULT_LIKE_KEYS = frozenset(
+    {
+        "results",
+        "metrics",
+        "measurements",
+        "scores",
+        "summary",
+        "report",
+        "reports",
+        "observed",
+        "actual",
+        "parity",
+        "claims",
+        "recall_at_10",
+        "ndcg_at_10",
+        "mrr",
+    }
+)
 GOLDEN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
 QUERY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 GOLDEN_STATUSES = {"SEED", "PROVISIONAL", "FROZEN"}
@@ -151,6 +212,11 @@ def validate_golden(payload: object) -> list[str]:
     errors: list[str] = []
     if not isinstance(payload, Mapping):
         return ["golden document must be a JSON object"]
+    for key in sorted(str(item) for item in payload if item not in ALLOWED_TOP_LEVEL_KEYS):
+        if key in RESULT_LIKE_KEYS:
+            errors.append(f"result-like top-level field is not allowed: {key}")
+        else:
+            errors.append(f"unknown top-level field: {key}")
     if payload.get("schema_version") != GOLDEN_SCHEMA_VERSION:
         errors.append("schema_version must be 1.0.0")
     golden_id = payload.get("golden_id")
@@ -162,6 +228,8 @@ def validate_golden(payload: object) -> list[str]:
     if not isinstance(declared, Mapping):
         errors.append("split must declare comparable and new_capability counts")
     else:
+        for key in sorted(str(item) for item in declared if item not in SPLIT_COUNTS):
+            errors.append(f"split has unknown field: {key}")
         for split_name, expected_count in SPLIT_COUNTS.items():
             if declared.get(split_name) != expected_count:
                 errors.append(
@@ -235,6 +303,24 @@ def validate_golden(payload: object) -> list[str]:
     if not isinstance(queries, list) or not queries:
         errors.append("queries must be a non-empty list")
         return errors
+    provenance = payload.get("provenance")
+    if not isinstance(provenance, Mapping):
+        errors.append("provenance must be an object")
+    else:
+        for key in sorted(
+            str(item)
+            for item in provenance
+            if item not in ALLOWED_PROVENANCE_KEYS
+        ):
+            if key in RESULT_LIKE_KEYS:
+                errors.append(
+                    f"result-like provenance field is not allowed: {key}"
+                )
+            else:
+                errors.append(f"provenance has unknown field: {key}")
+        metrics_claim = provenance.get("metrics_claim")
+        if not isinstance(metrics_claim, str) or not metrics_claim.strip():
+            errors.append("provenance.metrics_claim is required")
     seen_ids: set[str] = set()
     split_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -243,6 +329,36 @@ def validate_golden(payload: object) -> list[str]:
         if not isinstance(query, Mapping):
             errors.append(f"{label} must be an object")
             continue
+        for key in sorted(
+            str(item) for item in query if item not in ALLOWED_QUERY_KEYS
+        ):
+            if key in RESULT_LIKE_KEYS:
+                errors.append(f"{label}: result-like query field is not allowed: {key}")
+            else:
+                errors.append(f"{label}: unknown query field: {key}")
+        expected_mapping = query.get("expected")
+        if isinstance(expected_mapping, Mapping):
+            for key in sorted(
+                str(item)
+                for item in expected_mapping
+                if item not in ALLOWED_EXPECTED_KEYS
+            ):
+                errors.append(f"{label}: expected has unknown field: {key}")
+        query_provenance = query.get("provenance")
+        if isinstance(query_provenance, Mapping):
+            for key in sorted(
+                str(item)
+                for item in query_provenance
+                if item not in ALLOWED_QUERY_PROVENANCE_KEYS
+            ):
+                if key in RESULT_LIKE_KEYS:
+                    errors.append(
+                        f"{label}: result-like provenance field is not allowed: {key}"
+                    )
+                else:
+                    errors.append(
+                        f"{label}: provenance has unknown field: {key}"
+                    )
         query_id = query.get("id")
         if not isinstance(query_id, str) or not QUERY_ID_RE.fullmatch(query_id):
             errors.append(f"{label}.id must be a query token")
@@ -312,6 +428,12 @@ def validate_golden(payload: object) -> list[str]:
         if not isinstance(prompt, Mapping):
             errors.append("prompt_injection must be an object")
         else:
+            for key in sorted(
+                str(item)
+                for item in prompt
+                if item not in ALLOWED_PROMPT_INJECTION_KEYS
+            ):
+                errors.append(f"prompt_injection has unknown field: {key}")
             probes = prompt.get("queries", [])
             if not isinstance(probes, list) or not all(
                 isinstance(item, str) and item.strip() for item in probes
