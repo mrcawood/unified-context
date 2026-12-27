@@ -389,7 +389,7 @@ def per_generation_hnsw_ddl(
         raise ValueError("HNSW ef_construction must be an integer >= 4")
     name = hnsw_index_name(generation_id)
     return (
-        f"/* uc:create_hnsw */ CREATE INDEX IF NOT EXISTS {schema}.{name} "
+        f"/* uc:create_hnsw */ CREATE INDEX IF NOT EXISTS {name} "
         f"ON {schema}.uc_chunk USING hnsw (embedding vector_cosine_ops) "
         f"WITH (m = {m}, ef_construction = {ef_construction}) "
         f"WHERE generation_id = '{generation_id}'"
