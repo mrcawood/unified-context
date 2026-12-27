@@ -341,6 +341,9 @@ def test_per_generation_partial_hnsw_ddl() -> None:
     assert "m = 16" in ddl and "ef_construction = 64" in ddl
     assert hnsw_index_name("gen-a") != hnsw_index_name("gen-b")
     assert ddl.startswith("/* uc:create_hnsw */")
+    assert f"CREATE INDEX IF NOT EXISTS {hnsw_index_name('gen-a')} " in ddl
+    assert "ON public.uc_chunk USING hnsw" in ddl
+    assert f"public.{hnsw_index_name('gen-a')} " not in ddl
     assert "DROP INDEX IF EXISTS public." + hnsw_index_name("gen-a") in drop_hnsw_ddl(
         "gen-a"
     )
