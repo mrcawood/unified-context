@@ -17,7 +17,7 @@ import hashlib
 import json
 import math
 import os
-from typing import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Callable, Mapping, Sequence
 from urllib import error as urlerror
 from urllib import request as urlrequest
 
@@ -28,6 +28,9 @@ from .vector import (
     EmbedderUnavailable,
     VectorQuery,
 )
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .cache import QueryEmbeddingCache
 
 OLLAMA_EMBEDDER_VERSION = "1.0.0"
 DEFAULT_OLLAMA_ENDPOINT_ENV = "UNIFIED_CONTEXT_OLLAMA_ENDPOINT"
@@ -101,6 +104,7 @@ class OllamaEmbedder:
     transport: EmbeddingTransport | None = None
     endpoint_env: str = DEFAULT_OLLAMA_ENDPOINT_ENV
     model_env: str = DEFAULT_OLLAMA_MODEL_ENV
+    cache: "QueryEmbeddingCache | None" = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.dimensions, int) or isinstance(self.dimensions, bool):
@@ -201,8 +205,14 @@ class OllamaEmbedder:
         return self.embed_texts((text,))[0]
 
     def embed_query(self, query: VectorQuery) -> tuple[float, ...]:
+        cache = self.cache
+        fingerprint = str(self.fingerprint)
+        if cache is not None:
+            cached = cache.get(fingerprint, query.text)
+            if cached is not None:
+                return cached
         try:
-            return self.embed_text(query.text)
+            vector = self.embed_text(query.text)
         except EmbedderUnavailable:
             raise
         except CoreError as exc:
@@ -211,6 +221,9 @@ class OllamaEmbedder:
             raise EmbedderUnavailable("EMBEDDER_UNAVAILABLE") from exc
         except Exception as exc:  # noqa: BLE001 - typed visible degradation
             raise EmbedderUnavailable("EMBEDDER_UNAVAILABLE") from exc
+        if cache is not None:
+            cache.put(fingerprint, query.text, vector)
+        return vector
 
 
 __all__ = [

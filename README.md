@@ -313,6 +313,11 @@ production config/CLI selection of a query embedder/provider remains
 adapter/WP-I scope; the adapters are importable building blocks now, not
 automatically selected by `index.backend_options`.
 
+Retrieval uses process-local, bounded in-memory query-embedding and
+candidate-pool caches keyed by embedder/query and by query, limit, filters,
+active build, policy, and config fingerprints (presentation verbosity is
+excluded). See `docs/CACHING.md` for keys, limits, invalidation, and counters.
+
 Offline verification uses an injectable client and an in-memory tagged-SQL
 test double (`storage/postgres_memory.py`):
 
