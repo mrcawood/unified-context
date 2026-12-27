@@ -29,7 +29,7 @@ def test_committed_golden_set_is_valid_50_plus_10(repo_root: Path) -> None:
     assert validate_golden(payload) == []
     loaded = load_golden(repo_root / "examples" / "homelab" / "golden" / "homelab-golden-v1.json")
     summary = loaded.summary()
-    assert summary["status"] == "SEED"
+    assert summary["status"] == "PROVISIONAL"
     assert summary["split"] == {
         "comparable": COMPARABLE_COUNT,
         "new_capability": NEW_CAPABILITY_COUNT,
