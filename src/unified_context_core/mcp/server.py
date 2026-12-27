@@ -50,14 +50,19 @@ def build_server(
 
     mcp = FastMCP(name)
 
-    def search_context(query: str, limit: int = 10) -> str:
+    def search_context(
+        query: str, limit: int = 10, verbosity: int = 2
+    ) -> str:
         """Search the configured local context corpus (KB/Markdown, Git
         history, workstreams, and optional session projections). Use for
         bounded retrieval before drill-down. Returns a string dossier with
-        provenance/freshness labels; ambiguity is explicit and session history
-        is optional."""
+        bounded snippets, provenance/freshness labels, and presentation
+        metadata; ambiguity is explicit and session history is optional.
+        verbosity defaults to 2 (at most 5 hits, allowed 0-5)."""
 
-        return tool_impl.legacy_search_context(service(), query, limit)
+        return tool_impl.legacy_search_context(
+            service(), query, limit, verbosity
+        )
 
     def kb_get_page(path: str) -> str:
         """Fetch one full document from the configured local corpus by stable
@@ -115,11 +120,13 @@ def build_server(
         source_kinds: list[str] | None = None,
         include_sessions: bool = True,
         session_silos: list[str] | None = None,
+        verbosity: int = 2,
     ) -> dict:
         """Run bounded structured retrieval over the configured local corpus
         with optional source-kind and session-silo filters. Returns normalized
-        hits, a selected text dossier, policy metadata, warnings, and
-        freshness; optional vector degradation is explicit."""
+        hits with bounded excerpts (no full bodies), presentation/omission
+        metadata, a selected text dossier, policy metadata, warnings, and
+        freshness; verbosity defaults to 2 (at most 5 hits, allowed 0-5)."""
 
         return tool_impl.context_search_v1(
             service(),
@@ -128,6 +135,7 @@ def build_server(
             source_kinds,
             include_sessions,
             session_silos,
+            verbosity,
         )
 
     def context_get_document_v1(uri: str) -> dict:

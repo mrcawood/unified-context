@@ -32,6 +32,11 @@ from ..api import ContextService
 from ..conformance.runner import load_profile
 from ..errors import AmbiguousAliasError, CoreError, ErrorCode, IdentityError
 from ..formatting.dossier import format_dossier
+from ..formatting.presentation import (
+    DEFAULT_VERBOSITY,
+    select_results,
+    validate_verbosity,
+)
 from ..identity import (
     DocumentURI,
     SessionURI,
@@ -63,9 +68,11 @@ from .transport_security import public_transport_report
 SEARCH_CONTEXT_DOC = """Search the configured local context corpus (KB/Markdown,
 Git history, workstreams, and optional session projections). Use for bounded
 retrieval before drilling into a document, workstream, or session. Returns a
-string dossier with provenance/freshness labels; ambiguous identifiers are
-reported instead of first-match selected. Session history appears only when
-enabled and available."""
+string dossier with bounded snippets, URI/path/score/tier metadata, and
+provenance/freshness labels; ambiguous identifiers are reported instead of
+first-match selected. verbosity defaults to 2 (at most 5 hits); raise it up to
+5 for more results and use the fetch tools for full documents. Session history
+appears only when enabled and available."""
 
 KB_GET_PAGE_DOC = """Fetch one full document from the configured local corpus by
 stable URI or unique legacy alias. Use after search when complete normalized
@@ -92,8 +99,12 @@ raw queries."""
 
 SEARCH_V1_DOC = """Run bounded structured retrieval over the configured local
 corpus with optional source-kind and session-silo filters. Returns normalized
-hits, a selected text dossier, policy/profile metadata, warnings, and
-freshness; optional vector degradation and session failures are explicit."""
+hits with bounded excerpts, URI/path/score/tier metadata and strength bands, a
+selected text dossier, presentation/omission metadata, policy/profile metadata,
+warnings, and freshness. verbosity defaults to 2 (at most 5 hits, allowed 0-5)
+and full document bodies are not included; use context_get_document_v1 or
+kb_get_page for full text. Optional vector degradation and session failures are
+explicit."""
 
 GET_DOCUMENT_V1_DOC = """Fetch one full normalized document by exact stable document
 URI. Returns a structured response containing the normalized document,
@@ -453,6 +464,13 @@ def _validate_legacy_limit(config: object, limit: object) -> int:
     return limit
 
 
+def _validate_verbosity_arg(verbosity: object) -> int:
+    try:
+        return validate_verbosity(verbosity)
+    except ValueError as exc:
+        raise ValueError(f"Error: {exc}") from exc
+
+
 def _validate_query(config: object, query: object) -> str:
     limits = getattr(config, "limits")
     try:
@@ -643,12 +661,14 @@ def _search_operation(
     source_kinds: object = None,
     include_sessions: bool = True,
     session_silos: object = None,
+    verbosity: object = DEFAULT_VERBOSITY,
     reader: object = None,
 ) -> tuple[dict[str, object], list[object], dict[str, object]]:
     config = _config(service)
     try:
         text = _validate_query(config, query)
         validated_limit = _validate_legacy_limit(config, limit)
+        validated_verbosity = validate_verbosity(verbosity)
         kinds = _source_kind_filter(source_kinds)
         if not isinstance(include_sessions, bool):
             raise ValueError("include_sessions must be boolean")
@@ -758,7 +778,14 @@ def _search_operation(
         dict.fromkeys([*freshness.get("warnings", []), *warnings])
     )
     descriptor = _policy_descriptor(policy)
-    hits = [result.to_dict() for result in results]
+    presentation_policy = _presentation(policy)
+    selection = select_results(
+        results,
+        verbosity=validated_verbosity,
+        caller_limit=validated_limit,
+        presentation=presentation_policy,
+    )
+    hits = [dict(item) for item in selection.items]
     meta = dict(metadata)
     meta["session_results"] = [
         {
@@ -776,15 +803,23 @@ def _search_operation(
     dossier = format_dossier(
         results,
         meta=meta,
-        presentation=_presentation(policy),
+        presentation=presentation_policy,
+        verbosity=validated_verbosity,
+        caller_limit=validated_limit,
+        selection=selection,
     )
     if session_failed:
         dossier = f"{dossier}\n> Warning: SESSION_QUERY_FAILED"
+    presentation_summary = selection.summary()
     data = {
         "hits": hits,
-        "results": hits,
         "session_hits": session_hits,
         "dossier": dossier,
+        "verbosity": validated_verbosity,
+        "effective_limit": selection.effective_limit,
+        "omitted_count": selection.omitted,
+        "escalation_hint": selection.escalation_hint,
+        "presentation": presentation_summary,
         "profile": {
             "policy_id": descriptor.get("policy_id"),
             "version": descriptor.get("version"),
@@ -809,6 +844,7 @@ def context_search_v1(
     source_kinds: list[str] | None = None,
     include_sessions: bool = True,
     session_silos: list[str] | None = None,
+    verbosity: int = DEFAULT_VERBOSITY,
 ) -> dict[str, object]:
     """Structured bounded search; see ``SEARCH_V1_DOC``."""
 
@@ -819,22 +855,29 @@ def context_search_v1(
         source_kinds=source_kinds,
         include_sessions=include_sessions,
         session_silos=session_silos,
+        verbosity=verbosity,
     )
     return envelope
 
 
 def legacy_search_context(
-    service: object, query: str, limit: int = 10
+    service: object,
+    query: str,
+    limit: int = 10,
+    verbosity: int = DEFAULT_VERBOSITY,
 ) -> str:
     """Legacy string search; see ``SEARCH_CONTEXT_DOC``."""
 
     config = _config(service)
     try:
         _validate_legacy_limit(config, limit)
+        _validate_verbosity_arg(verbosity)
         _validate_query(config, query)
     except ValueError as exc:
         return str(exc)
-    envelope, _results, _meta = _search_operation(service, query, limit)
+    envelope, _results, _meta = _search_operation(
+        service, query, limit, verbosity=verbosity
+    )
     if not envelope.get("ok"):
         error = envelope.get("error") or {}
         if isinstance(error, Mapping):

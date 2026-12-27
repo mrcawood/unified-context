@@ -183,6 +183,38 @@ class PresentationPolicy:
     session_token_budget: int = 350
     excerpt_chars: int = 280
     truncation_marker: str = "\n... [TRUNCATED_TO_TOKEN_BUDGET]"
+    default_verbosity: int = 2
+    strong_excerpt_chars: int = 400
+    moderate_excerpt_chars: int = 200
+
+    def __post_init__(self) -> None:
+        for name in (
+            "dossier_max_tokens",
+            "tier_token_budget",
+            "session_token_budget",
+            "excerpt_chars",
+            "strong_excerpt_chars",
+            "moderate_excerpt_chars",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} must be an integer")
+        if self.dossier_max_tokens < 1:
+            raise ValueError("dossier_max_tokens must be >= 1")
+        if self.excerpt_chars < 1:
+            raise ValueError("excerpt_chars must be >= 1")
+        if (
+            isinstance(self.default_verbosity, bool)
+            or not isinstance(self.default_verbosity, int)
+            or not 0 <= self.default_verbosity <= 5
+        ):
+            raise ValueError("default_verbosity must be an integer between 0 and 5")
+        if not 1 <= self.strong_excerpt_chars <= 400:
+            raise ValueError("strong_excerpt_chars must be between 1 and 400")
+        if not 1 <= self.moderate_excerpt_chars <= self.strong_excerpt_chars:
+            raise ValueError(
+                "moderate_excerpt_chars must be between 1 and strong_excerpt_chars"
+            )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -191,6 +223,9 @@ class PresentationPolicy:
             "session_token_budget": self.session_token_budget,
             "excerpt_chars": self.excerpt_chars,
             "truncation_marker": self.truncation_marker,
+            "default_verbosity": self.default_verbosity,
+            "strong_excerpt_chars": self.strong_excerpt_chars,
+            "moderate_excerpt_chars": self.moderate_excerpt_chars,
         }
 
 
