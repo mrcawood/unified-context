@@ -10,6 +10,7 @@ from unified_context_core.formatting.dossier import (
     format_dossier,
 )
 from unified_context_core.formatting.presentation import (
+    DEFAULT_ANCHOR_WINDOW_HITS,
     DEFAULT_VERBOSITY,
     MAX_SNIPPET_CHARS,
     VERBOSITY_MAX_HITS,
@@ -406,3 +407,45 @@ def test_dossier_shows_uri_score_tier_excerpt_and_omission_hint() -> None:
     assert "metadata only" in relaxed_dossier
     assert "WEAK-TAIL-MARKER" not in relaxed_dossier
     assert "Presentation: verbosity 4 | shown 2 of 2" in relaxed_dossier
+
+
+def test_default_anchor_window_finds_strong_hit_beyond_nominal_cap() -> None:
+    hits = [
+        _hit(f"weak-{index}", strength="weak", score=0.1 + index * 0.01)
+        for index in range(6)
+    ]
+    hits.append(
+        _hit(
+            "anchor",
+            strength="strong",
+            tier=1,
+            score=0.5,
+            is_identifier_hit=True,
+            matched_identifier="REDACTED",
+            body="anchor body",
+        )
+    )
+    selection = select_results(
+        hits,
+        verbosity=2,
+        caller_limit=10,
+        presentation=PresentationPolicy(),
+    )
+    assert DEFAULT_ANCHOR_WINDOW_HITS == 10
+    assert selection.max_hits == 5
+    assert selection.effective_limit == 7
+    assert selection.suppression_applied is True
+    assert selection.shown == 1
+    assert [item["uri"] for item in selection.items] == ["anchor"]
+    assert selection.items[0]["strength_band"] == "very_strong"
+
+    # Without a strong anchor beyond the nominal cap, default stays at five.
+    weak_only = hits[:6]
+    bounded = select_results(
+        weak_only,
+        verbosity=2,
+        caller_limit=10,
+        presentation=PresentationPolicy(),
+    )
+    assert bounded.effective_limit == 5
+    assert bounded.shown == 5

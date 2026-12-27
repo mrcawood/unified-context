@@ -938,6 +938,7 @@ def _search_operation(
     dossier = format_dossier(
         results,
         meta=meta,
+        max_tokens=presentation_policy.dossier_max_tokens,
         presentation=presentation_policy,
         verbosity=validated_verbosity,
         caller_limit=validated_limit,

@@ -70,6 +70,9 @@ acceptance. WP-G retirement is blocked on that acceptance.
 adapter wrapper for `context_search_v1`) accept `verbosity` in `0..5`, default
 2. Effective results are `min(limit, verbosity max hits)` with default level 2
 targeting at most 5 hits (level max hits: 0=1, 1=2, 2=5, 3=10, 4=20, 5=50).
+At default verbosity, if a strong or tier-1 anchor appears between hit 6 and
+the caller limit up to 10, the anchor window expands to include it; weak-only
+queries stay at the nominal five-hit default.
 Presence/omission accounting is content-free and visible in both surfaces:
 the dossier adds a `> Presentation:` line when results are omitted or
 non-default verbosity is requested, and structured responses include

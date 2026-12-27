@@ -901,8 +901,9 @@ probe state, and grep fallback. Real producers write the state atomically
   the policy-pack authority tier (`tier` label from the pack annotation when
   exposed, not the result pin tier), and `--grep-fallback` when the documented
   grep fallback answered the query. `search --verbosity 0..5` selects the
-  strength-based presentation level (default 2, at most 5 hits; `--limit`
-  remains the caller maximum); structured JSON responses carry `presentation`
+  strength-based presentation level (default 2, nominal 5 hits with a strong
+  anchor window up to the caller limit of 10; `--limit` remains the caller
+  maximum); structured JSON responses carry `presentation`
   omission/hint metadata and bounded `excerpt` fields instead of full
   documents, which remain available through the fetch tools. Response
   formatting changes are validated by repository tests only and require no
