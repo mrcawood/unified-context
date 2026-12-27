@@ -347,6 +347,15 @@ def _schema_name(config: object | None) -> str:
     return schema
 
 
+def _embed_batch_size() -> int:
+    raw = os.environ.get("UNIFIED_CONTEXT_EMBED_BATCH_SIZE", "64")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 64
+    return value if value >= 1 else 64
+
+
 def _embedding_dimensions_from_options(config: object | None) -> int:
     value = _resolve_options(config).get("embedding_dimensions")
     if value is None:
@@ -1134,12 +1143,28 @@ class PostgresIndexWriter:
             getattr(self.embedder, "embed_texts", None)
         ):
             try:
-                embedded = self.embedder.embed_texts(  # type: ignore[attr-defined]
-                    [chunk.text for chunk in chunk_records]
-                )
-                if len(embedded) != len(chunk_records):
+                batch_size = _embed_batch_size()
+                collected: list[tuple[float, ...]] = []
+                for start in range(0, len(chunk_records), batch_size):
+                    batch_texts = [
+                        chunk.text
+                        for chunk in chunk_records[start : start + batch_size]
+                    ]
+                    embedded = self.embedder.embed_texts(  # type: ignore[attr-defined]
+                        batch_texts
+                    )
+                    if len(embedded) != len(batch_texts):
+                        raise VectorLegUnavailable("EMBEDDER_RESPONSE_INVALID")
+                    collected.extend(embedded)
+                if len(collected) != len(chunk_records):
                     raise VectorLegUnavailable("EMBEDDER_RESPONSE_INVALID")
-                embeddings = tuple(embedded)
+                embeddings = tuple(collected)
+                binding_getter = getattr(self.embedder, "binding", None)
+                binding = binding_getter() if callable(binding_getter) else None
+                if isinstance(binding, EmbedderBinding):
+                    metadata = replace(
+                        metadata, embedder_bindings=(binding,)
+                    )
             except VectorLegUnavailable:
                 embeddings = tuple(None for _ in chunk_records)
                 degraded = True
@@ -1513,6 +1538,18 @@ class PostgresIndexWriter:
         )
 
 
+class _ReaderVectorClient:
+    """Adapt a reader's pinned snapshot fetch to the vector provider SPI."""
+
+    def __init__(self, reader: "PostgresIndexReader") -> None:
+        self._reader = reader
+
+    def fetchall(
+        self, sql: str, params: Sequence[Any] = ()
+    ) -> list[Mapping[str, Any]]:
+        return self._reader._fetchall(sql, params)
+
+
 class PostgresIndexReader:
     """Candidate-only reader pinned to one generation."""
 
@@ -1621,6 +1658,33 @@ class PostgresIndexReader:
                     rollback()
                 except Exception:
                     pass
+
+    def vector_provider(self) -> object | None:
+        """Return a pgvector candidate provider for the active generation.
+
+        Returns ``None`` when the generation has no embedder binding, so the
+        caller can visibly degrade to lexical-only instead of guessing a model.
+        """
+
+        try:
+            metadata = self.metadata()
+            bindings = tuple(metadata.embedder_bindings)
+        except CoreError:
+            return None
+        if not bindings:
+            return None
+        try:
+            generation_id = self._generation_id()
+        except CoreError:
+            return None
+        from ..retrieval.pgvector import PgVectorProvider
+
+        return PgVectorProvider(
+            _ReaderVectorClient(self),
+            generation_id=generation_id,
+            binding=bindings[0],
+            schema=_schema_name(self.config),
+        )
 
     def refresh_active_generation(self) -> str:
         """Revalidate the active generation for a shared long-lived reader.

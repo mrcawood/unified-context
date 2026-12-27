@@ -85,6 +85,18 @@ The adapter wheel must not be added to the handover to satisfy a sub-check.
   embedding-dimension drift fails with `EMBEDDING_DIMENSIONS_MISMATCH`.
   Index build/validate/prune/activate/rollback/search/health CLI commands
   dispatch on `config.index.backend` (production `builtin:postgres` wiring).
+- Production hybrid wiring: when a policy scope lists `vector` in
+  `retrieval_legs.optional` or `required`, `index build` resolves
+  `OllamaEmbedder` from `UNIFIED_CONTEXT_OLLAMA_ENDPOINT` (model from
+  `UNIFIED_CONTEXT_OLLAMA_MODEL`, dimensions from
+  `index.backend_options.embedding_dimensions`), embeds chunks in batches
+  (`UNIFIED_CONTEXT_EMBED_BATCH_SIZE`, default 64), and stores the embedder
+  binding in generation metadata. CLI and adapter search construct the same
+  embedder plus a `PgVectorProvider` over the active generation; missing
+  bindings or an unavailable embedder degrade visibly to lexical-only with
+  `VECTOR_UNAVAILABLE` / `LEXICAL_ONLY` warnings. A build with `vector`
+  configured fails closed with `EMBEDDER_ENDPOINT_UNAVAILABLE` when the
+  endpoint env var is unset.
 - Offline Postgres conformance (31 cases) uses an injectable in-memory
   tagged-SQL test double that models JSONB casts/decoded rows, constraints,
   tsquery AND/fallback, cosine vector ordering, DDL catalog retention, and

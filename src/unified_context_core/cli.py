@@ -917,11 +917,49 @@ def _is_postgres_backend(config: object) -> bool:
     return _index_backend(config) == "postgres"
 
 
+def _vector_leg_configured(config: object) -> bool:
+    scopes = getattr(config, "policy_scopes", {}) or {}
+    for scope in scopes.values():
+        legs = getattr(scope, "retrieval_legs", None)
+        if legs is None:
+            continue
+        configured = tuple(getattr(legs, "required", ())) + tuple(
+            getattr(legs, "optional", ())
+        )
+        if "vector" in configured:
+            return True
+    return False
+
+
+def _embedder_for_config(config: object) -> object | None:
+    if not _vector_leg_configured(config):
+        return None
+    from .retrieval.ollama import (
+        DEFAULT_OLLAMA_ENDPOINT_ENV,
+        OllamaEmbedder,
+    )
+
+    if not os.environ.get(DEFAULT_OLLAMA_ENDPOINT_ENV):
+        return None
+    options = getattr(getattr(config, "index", None), "backend_options", {})
+    value = options.get("embedding_dimensions") if isinstance(options, Mapping) else None
+    try:
+        dimensions = int(value) if value is not None else 1024
+    except (TypeError, ValueError):
+        dimensions = 1024
+    if dimensions < 1:
+        dimensions = 1024
+    return OllamaEmbedder(dimensions=dimensions, timeout=60.0)
+
+
 def _postgres_backend(config: object, policy: object, work_dir: Path):
     from .storage.postgres import PostgresBackend
 
     return PostgresBackend(
-        config=config, policy=policy, work_dir=work_dir
+        config=config,
+        policy=policy,
+        work_dir=work_dir,
+        embedder=_embedder_for_config(config),
     )
 
 
@@ -1150,6 +1188,18 @@ def _index_build(args: argparse.Namespace) -> int:
         if _is_postgres_backend(config)
         else None
     )
+    if (
+        backend is not None
+        and _vector_leg_configured(config)
+        and getattr(backend.writer, "embedder", None) is None
+    ):
+        backend.close()
+        raise CoreError(
+            ErrorCode.VECTOR_MODEL_MISMATCH,
+            "vector retrieval leg is configured but the embedding endpoint is unavailable",
+            field_name="retrieval_legs.optional",
+            reason="EMBEDDER_ENDPOINT_UNAVAILABLE",
+        )
     try:
         batches = _collect_batches(config, clock, tombstones)
         gate_ok, gate_warnings = publication_gate(tuple(batches))

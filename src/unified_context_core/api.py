@@ -22,7 +22,6 @@ from .retrieval.compat import (
 from .retrieval.pipeline import RetrievalPipeline, SearchResponse
 from .storage.registry import BackendRegistry, load_backend_registry
 
-
 @dataclass(frozen=True)
 class ValidateConfigRequest:
     config_path: Path
@@ -39,6 +38,26 @@ class ValidateConfigResponse:
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.effective)
+
+
+def _vector_leg_configured(scope: object) -> bool:
+    legs = getattr(scope, "retrieval_legs", None)
+    if legs is None:
+        return False
+    configured = tuple(getattr(legs, "required", ())) + tuple(
+        getattr(legs, "optional", ())
+    )
+    return "vector" in configured
+
+
+def _embedding_dimensions(config: object) -> int:
+    options = getattr(getattr(config, "index", None), "backend_options", {})
+    value = options.get("embedding_dimensions") if isinstance(options, Mapping) else None
+    try:
+        dimensions = int(value) if value is not None else 1024
+    except (TypeError, ValueError):
+        return 1024
+    return dimensions if dimensions >= 1 else 1024
 
 
 class ContextService:
@@ -129,10 +148,42 @@ class ContextService:
             if callable(factory):
                 authority_policy = factory()
                 authority_enabled = True
+        embedder = None
+        vector_provider = None
+        actual_embedder_binding = None
+        optional_vector = False
+        if scope is not None and _vector_leg_configured(scope):
+            optional_vector = True
+            try:
+                from .retrieval.ollama import OllamaEmbedder
+
+                embedder = OllamaEmbedder(
+                    dimensions=_embedding_dimensions(self.config)
+                )
+            except Exception:
+                embedder = None
+            provider_factory = getattr(reader, "vector_provider", None)
+            if callable(provider_factory):
+                try:
+                    vector_provider = provider_factory()
+                except Exception:
+                    vector_provider = None
+            try:
+                metadata = reader.metadata()
+                bindings = tuple(getattr(metadata, "embedder_bindings", ()))
+                if bindings:
+                    actual_embedder_binding = bindings[0]
+            except Exception:
+                actual_embedder_binding = None
         pipeline = RetrievalPipeline(
             policy=policy,  # type: ignore[arg-type]
             repository=reader,  # type: ignore[arg-type]
             limits=self.config.limits,
+            embedder=embedder,
+            vector_provider=vector_provider,
+            actual_embedder_binding=actual_embedder_binding,
+            optional_vector=optional_vector,
+            degrade_on_binding_mismatch=optional_vector,
             authority_policy=authority_policy,
             authority_enabled=authority_enabled,
         )
