@@ -949,7 +949,14 @@ def _embedder_for_config(config: object) -> object | None:
         dimensions = 1024
     if dimensions < 1:
         dimensions = 1024
-    return OllamaEmbedder(dimensions=dimensions, timeout=60.0)
+    raw_timeout = os.environ.get("UNIFIED_CONTEXT_EMBED_TIMEOUT", "300")
+    try:
+        timeout = float(raw_timeout)
+    except (TypeError, ValueError):
+        timeout = 300.0
+    if timeout <= 0:
+        timeout = 300.0
+    return OllamaEmbedder(dimensions=dimensions, timeout=timeout)
 
 
 def _postgres_backend(config: object, policy: object, work_dir: Path):

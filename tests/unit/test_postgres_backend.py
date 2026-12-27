@@ -429,7 +429,7 @@ def test_cli_embedder_for_config_requires_vector_and_endpoint(
     embedder = _embedder_for_config(config)
     assert isinstance(embedder, OllamaEmbedder)
     assert embedder.dimensions == 1024
-    assert embedder.timeout == 60.0
+    assert embedder.timeout == 300.0
 
 
 def test_reader_missing_schema_maps_to_index_unavailable(tmp_path: Path) -> None:
