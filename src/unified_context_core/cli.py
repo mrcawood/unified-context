@@ -2043,6 +2043,22 @@ def _golden_run_command(args: argparse.Namespace) -> int:
                 repository=reader,
                 limits=config.limits,
             )
+            authority_policy = None
+            authority_enabled = False
+            scope = config.policy_scopes.get(config.default_policy_ref)
+            if getattr(scope, "authority_enabled", False):
+                factory = getattr(policy, "authority_policy", None)
+                if callable(factory):
+                    authority_policy = factory()
+                    authority_enabled = True
+            if authority_enabled:
+                lexical_pipeline = RetrievalPipeline(
+                    policy=policy,
+                    repository=reader,
+                    limits=config.limits,
+                    authority_policy=authority_policy,
+                    authority_enabled=True,
+                )
             hybrid_pipeline = lexical_pipeline
             if args.mode != "lexical":
                 optional_vector = True
@@ -2069,6 +2085,8 @@ def _golden_run_command(args: argparse.Namespace) -> int:
                     vector_provider=vector_provider,
                     actual_embedder_binding=actual_embedder_binding,
                     degrade_on_binding_mismatch=optional_vector,
+                    authority_policy=authority_policy,
+                    authority_enabled=authority_enabled,
                 )
 
             def search(query: str, limit: int, route: str):
