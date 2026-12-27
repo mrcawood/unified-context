@@ -19,6 +19,10 @@ DEFAULT_VERBOSITY = 2
 # Levels 0-3 apply adaptive weak-tail suppression; 4-5 relax it so a caller
 # can explicitly inspect the bounded candidate set.
 SUPPRESSION_ACTIVE_MAX_VERBOSITY = 3
+# At default verbosity, inspect up to this many ranked candidates when the
+# nominal default cap would hide a strong or tier-1 anchor.  The anchor window
+# never exceeds the caller's limit and does not apply to verbosity 0 or 1.
+DEFAULT_ANCHOR_WINDOW_HITS = 10
 # A strong hit that leads the next candidate by this score margin is treated
 # as very strong (an additional presentation signal; it never changes ranking).
 DOMINANT_MARGIN_RATIO = 1.25
@@ -286,7 +290,6 @@ def select_results(
     caller_limit = max(0, int(caller_limit))
     max_hits = VERBOSITY_MAX_HITS[validated_verbosity]
     effective_limit = min(caller_limit, max_hits)
-    bounded = candidates[:effective_limit]
 
     scores = [_score(item) for item in candidates]
     bands_all = [
@@ -296,6 +299,21 @@ def select_results(
         )
         for index, item in enumerate(candidates)
     ]
+    if (
+        validated_verbosity == DEFAULT_VERBOSITY
+        and caller_limit > effective_limit
+    ):
+        anchor_window = min(
+            caller_limit,
+            len(candidates),
+            max(effective_limit, DEFAULT_ANCHOR_WINDOW_HITS),
+        )
+        if any(
+            band in STRONG_BANDS
+            for band in bands_all[effective_limit:anchor_window]
+        ):
+            effective_limit = anchor_window
+    bounded = candidates[:effective_limit]
     bounded_bands = bands_all[: len(bounded)]
     band_counts = {band: 0 for band in ("very_strong", "strong", "moderate", "weak")}
     for band in bands_all:
@@ -362,6 +380,7 @@ def select_results(
 
 
 __all__ = [
+    "DEFAULT_ANCHOR_WINDOW_HITS",
     "DEFAULT_VERBOSITY",
     "DOMINANT_MARGIN_RATIO",
     "MAX_SNIPPET_CHARS",

@@ -149,6 +149,9 @@ and the CLI `search --verbosity`) accept a `verbosity` level from 0 to 5
 (default 2). The effective result count is `min(caller limit, level max hits)`;
 level 2 therefore targets the proposal default of at most 5 hits while `limit`
 remains the caller maximum (level max hits: 0=1, 1=2, 2=5, 3=10, 4=20, 5=50).
+At default verbosity, if a strong or tier-1 anchor appears between hit 6 and
+the caller limit up to 10, the anchor window expands so that anchor is not
+silently cut off; weak-only queries stay at the nominal 5-hit default.
 `config.limits.default_limit` defaults to 5.
 
 Presentation is strength-based and separate from ranking. Exact/tier-1 and
@@ -158,7 +161,9 @@ weak hits metadata only (URI, title, path, score, tier, source) with no body.
 At verbosity 0-3 a single strong hit suppresses a weak tail; multiple strong
 hits are kept and weak results are suppressed; with no strong hit the normal
 bounded candidate set is returned. Verbosity 4-5 relax suppression so the
-caller can inspect the bounded weak set.
+caller can inspect the bounded weak set. The homelab policy raises the dossier
+token budget to 1800 so ten bounded hits at high verbosity are not truncated
+before the expected documents appear.
 
 Both the compatibility dossier and `context_search_v1` expose
 shown/omitted/presentation metadata, for example

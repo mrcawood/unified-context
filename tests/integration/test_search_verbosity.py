@@ -66,17 +66,16 @@ def _retrieval_documents(count: int = 8) -> list[Document]:
     ]
 
 
-def test_default_five_hits_no_duplicate_no_bodies_and_verbosity_levels(
+def test_default_anchor_window_and_verbosity_levels(
     tmp_path: Path, profile
 ) -> None:
     service = _service(tmp_path, profile, _retrieval_documents(8))
 
-    # Backward-compatible call without verbosity still returns a dossier and
-    # targets the proposal default of at most five hits.
+    # Backward-compatible call without verbosity expands past the nominal
+    # five-hit default when strong anchors exist in the bounded caller window.
     dossier = tools.legacy_search_context(service, "retrieval", 10)
     assert isinstance(dossier, str) and not dossier.startswith("Error:")
-    assert "Hits: 5" in dossier
-    assert "shown 5 of 8; 3 results omitted; use verbosity 5 for more" in dossier
+    assert "Hits: 8" in dossier
     assert "URI: ucdoc:v1:silo-a:kb:kb-main:doc-0.md" in dossier
     assert "[tier 2, score" in dossier
     assert "FULLBODYTAIL" not in dossier
@@ -85,18 +84,16 @@ def test_default_five_hits_no_duplicate_no_bodies_and_verbosity_levels(
     assert structured["ok"] is True
     data = structured["data"]
     assert "results" not in data
-    assert len(data["hits"]) == 5
+    assert len(data["hits"]) == 8
     assert data["presentation"]["verbosity"] == 2
-    assert data["presentation"]["effective_limit"] == 5
+    assert data["presentation"]["effective_limit"] == 8
     assert data["presentation"]["candidate_count"] == 8
-    assert data["presentation"]["shown"] == 5
-    assert data["presentation"]["omitted"] == 3
-    assert data["presentation"]["escalation_hint"] == (
-        "shown 5 of 8; 3 results omitted; use verbosity 5 for more"
-    )
+    assert data["presentation"]["shown"] == 8
+    assert data["presentation"]["omitted"] == 0
+    assert data["presentation"]["escalation_hint"] == ""
     assert data["verbosity"] == 2
-    assert data["effective_limit"] == 5
-    assert data["omitted_count"] == 3
+    assert data["effective_limit"] == 8
+    assert data["omitted_count"] == 0
     for hit in data["hits"]:
         assert "body" not in hit
         assert hit["uri"] and hit["title"] and hit["display_path"]
@@ -108,7 +105,7 @@ def test_default_five_hits_no_duplicate_no_bodies_and_verbosity_levels(
     serialized = json.dumps(data)
     assert "FULLBODYTAIL" not in serialized
 
-    expected_shown = {0: 1, 1: 2, 2: 5, 3: 8, 4: 8, 5: 8}
+    expected_shown = {0: 1, 1: 2, 2: 8, 3: 8, 4: 8, 5: 8}
     for level, shown in expected_shown.items():
         response = tools.context_search_v1(
             service, "retrieval", 10, verbosity=level
@@ -117,10 +114,13 @@ def test_default_five_hits_no_duplicate_no_bodies_and_verbosity_levels(
         level_data = response["data"]
         assert level_data["presentation"]["verbosity"] == level
         assert len(level_data["hits"]) == shown
-        assert (
-            level_data["presentation"]["effective_limit"]
-            == min(10, level_data["presentation"]["max_hits"])
-        )
+        if level == 2:
+            assert level_data["presentation"]["effective_limit"] == 8
+        else:
+            assert (
+                level_data["presentation"]["effective_limit"]
+                == min(10, level_data["presentation"]["max_hits"])
+            )
         assert "FULLBODYTAIL" not in json.dumps(level_data)
 
     # Caller limit remains a maximum even at high verbosity.
