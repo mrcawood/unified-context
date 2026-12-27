@@ -262,6 +262,18 @@ def _score_text(item: object) -> str:
         return "n/a"
 
 
+def _time_text(item: object) -> str:
+    """Return a compact artifact-time label, preferring updated over observed."""
+
+    updated = _field(item, "updated_at", None)
+    if isinstance(updated, str) and updated.strip():
+        return f"updated {updated.strip()[:10]}"
+    observed = _field(item, "observed_at", None)
+    if isinstance(observed, str) and observed.strip():
+        return f"observed {observed.strip()[:10]}"
+    return ""
+
+
 def _dossier_item_lines(items: Sequence[object], *, tier1: bool) -> list[str]:
     lines: list[str] = []
     for item in items:
@@ -275,11 +287,15 @@ def _dossier_item_lines(items: Sequence[object], *, tier1: bool) -> list[str]:
         title = _field(item, "title", "")
         tier = _field(item, "tier", 1 if tier1 else 2)
         score_text = _score_text(item)
+        time_text = _time_text(item)
         location = ""
         if uri:
             location += f"`URI: {uri}` "
         location += f"`Path: {path_info}`"
-        metadata = f"[tier {tier}, score {score_text}]"
+        metadata_parts = [f"tier {tier}", f"score {score_text}"]
+        if time_text:
+            metadata_parts.append(time_text)
+        metadata = f"[{', '.join(metadata_parts)}]"
         if tier1:
             matched_id = _field(item, "matched_identifier", "")
             prefix = (

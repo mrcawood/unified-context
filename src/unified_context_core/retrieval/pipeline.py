@@ -87,6 +87,8 @@ class SearchResult:
             "title": self.document.title,
             "body": self.document.body,
             "display_path": self.document.display_path,
+            "updated_at": self.document.updated_at,
+            "observed_at": self.document.observed_at,
             "temporal": self.document.temporal,
             "status": self.document.status,
             "score": self.score,

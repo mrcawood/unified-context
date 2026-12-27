@@ -78,6 +78,7 @@ def test_default_anchor_window_and_verbosity_levels(
     assert "Hits: 8" in dossier
     assert "URI: ucdoc:v1:silo-a:kb:kb-main:doc-0.md" in dossier
     assert "[tier 2, score" in dossier
+    assert "observed 2026-01-02" in dossier
     assert "FULLBODYTAIL" not in dossier
 
     structured = tools.context_search_v1(service, "retrieval", 10)
@@ -100,6 +101,8 @@ def test_default_anchor_window_and_verbosity_levels(
         assert hit["score"] is not None
         assert hit["tier"] in (1, 2)
         assert hit["source"] == "kb"
+        assert hit["updated_at"] is None
+        assert hit["observed_at"] == "2026-01-02T00:00:00+00:00"
         assert hit["excerpt"] and len(hit["excerpt"]) <= 400
         assert hit["strength_band"] in ("very_strong", "strong", "moderate", "weak")
     serialized = json.dumps(data)
