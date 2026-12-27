@@ -405,6 +405,33 @@ def test_retrieval_exports_optional_adapters() -> None:
         assert hasattr(retrieval, name), name
 
 
+def test_cli_embedder_for_config_requires_vector_and_endpoint(
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from unified_context_core.cli import _embedder_for_config
+    from unified_context_core.retrieval.ollama import OllamaEmbedder
+
+    config = SimpleNamespace(
+        policy_scopes={
+            "default": SimpleNamespace(
+                retrieval_legs=SimpleNamespace(
+                    required=("lexical",), optional=("vector",)
+                )
+            )
+        },
+        index=SimpleNamespace(backend_options={"embedding_dimensions": 1024}),
+    )
+    monkeypatch.delenv("UNIFIED_CONTEXT_OLLAMA_ENDPOINT", raising=False)
+    assert _embedder_for_config(config) is None
+    monkeypatch.setenv("UNIFIED_CONTEXT_OLLAMA_ENDPOINT", "http://127.0.0.1:9")
+    embedder = _embedder_for_config(config)
+    assert isinstance(embedder, OllamaEmbedder)
+    assert embedder.dimensions == 1024
+    assert embedder.timeout == 60.0
+
+
 def test_reader_missing_schema_maps_to_index_unavailable(tmp_path: Path) -> None:
     class UndefinedTable(Exception):
         sqlstate = "42P01"
