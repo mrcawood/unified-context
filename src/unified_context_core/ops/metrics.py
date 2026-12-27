@@ -44,6 +44,11 @@ REQUIRED_METRICS: tuple[str, ...] = (
     "uc_mcp_up",
     "uc_grep_fallback_total",
 )
+CACHE_METRICS: tuple[str, ...] = (
+    "uc_cache_hits_total",
+    "uc_cache_misses_total",
+    "uc_cache_evictions_total",
+)
 _LABEL_SAFE = set("REDACTED._:-")
 
 
@@ -107,6 +112,7 @@ class MetricsStore:
     vector_degraded_total: int = 0
     grep_fallback_total: int = 0
     authority_tier_hits_total: dict[str, int] = field(default_factory=dict)
+    cache_counters: dict[str, dict[str, int]] = field(default_factory=dict)
     golden_recall: float | None = None
     golden_precision: float | None = None
     golden_ndcg: float | None = None
@@ -233,6 +239,26 @@ class MetricsStore:
         self.mcp_up = 1 if up else 0
         self._touch(now)
 
+    def record_cache(
+        self,
+        cache: str,
+        *,
+        hits: int = 0,
+        misses: int = 0,
+        evictions: int = 0,
+        now: str | datetime | None = None,
+    ) -> None:
+        """Fold content-free cache delta counters into the metrics state."""
+
+        label = _label(cache, "cache")
+        entry = self.cache_counters.setdefault(
+            label, {"hits": 0, "misses": 0, "evictions": 0}
+        )
+        entry["hits"] += _count(hits, "hits")
+        entry["misses"] += _count(misses, "misses")
+        entry["evictions"] += _count(evictions, "evictions")
+        self._touch(now)
+
     def to_dict(self) -> dict[str, object]:
         return {
             "schema_version": SCHEMA_VERSION,
@@ -258,6 +284,9 @@ class MetricsStore:
             "mcp_up": self.mcp_up,
             "vector_degraded_active": self.vector_degraded_active,
             "grep_fallback_total": self.grep_fallback_total,
+            "cache": {
+                name: dict(values) for name, values in sorted(self.cache_counters.items())
+            },
         }
 
     @classmethod
@@ -274,6 +303,7 @@ class MetricsStore:
             "mcp_up",
             "vector_degraded_active",
             "grep_fallback_total",
+            "cache",
         }
         unknown = set(payload) - allowed_top
         if unknown:
@@ -365,6 +395,23 @@ class MetricsStore:
         store.grep_fallback_total = _count(
             payload.get("grep_fallback_total", 0), "grep_fallback_total"
         )
+        cache = payload.get("cache", {})
+        if not isinstance(cache, Mapping):
+            raise ValueError("metrics cache must be an object")
+        for name, values in cache.items():
+            if not isinstance(name, str):
+                raise ValueError("metrics cache name must be a string")
+            if not isinstance(values, Mapping):
+                raise ValueError("metrics cache entry must be an object")
+            if set(values) - {"hits", "misses", "evictions"}:
+                raise ValueError("metrics cache entry contains unknown fields")
+            store.record_cache(
+                name,
+                hits=values.get("hits", 0),
+                misses=values.get("misses", 0),
+                evictions=values.get("evictions", 0),
+                now=str(payload.get("updated_at", "")) or None,
+            )
         updated = payload.get("updated_at")
         if updated is not None and not isinstance(updated, str):
             raise ValueError("metrics updated_at must be a string")
@@ -578,6 +625,49 @@ def render_prometheus(store: MetricsStore) -> str:
             )
         ],
     )
+    cache_names = sorted(store.cache_counters) or ["none"]
+    cache_hit_samples = [
+        _metric_line(
+            "uc_cache_hits_total",
+            {"silo": silo, "cache": name},
+            store.cache_counters.get(name, {}).get("hits", 0),
+        )
+        for name in cache_names
+    ]
+    cache_miss_samples = [
+        _metric_line(
+            "uc_cache_misses_total",
+            {"silo": silo, "cache": name},
+            store.cache_counters.get(name, {}).get("misses", 0),
+        )
+        for name in cache_names
+    ]
+    cache_eviction_samples = [
+        _metric_line(
+            "uc_cache_evictions_total",
+            {"silo": silo, "cache": name},
+            store.cache_counters.get(name, {}).get("evictions", 0),
+        )
+        for name in cache_names
+    ]
+    family(
+        "uc_cache_hits_total",
+        "counter",
+        "Total process-local retrieval cache hits.",
+        cache_hit_samples,
+    )
+    family(
+        "uc_cache_misses_total",
+        "counter",
+        "Total process-local retrieval cache misses.",
+        cache_miss_samples,
+    )
+    family(
+        "uc_cache_evictions_total",
+        "counter",
+        "Total process-local retrieval cache evictions/expirations.",
+        cache_eviction_samples,
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -753,6 +843,7 @@ def record_metrics(
     mcp_up: bool | None = None,
     mcp_probe: object = None,
     chunks: Mapping[str, int] | None = None,
+    cache: Mapping[str, Mapping[str, int]] | None = None,
     now: str | datetime | None = None,
 ) -> dict[str, object]:
     """Real producer path: update and atomically save content-free metrics state.
@@ -807,6 +898,22 @@ def record_metrics(
         store.set_mcp_up(bool(mcp_probe()), now=now)
     elif mcp_up is not None:
         store.set_mcp_up(bool(mcp_up), now=now)
+    if cache is not None:
+        if not isinstance(cache, Mapping):
+            raise ValueError("cache metrics must be an object")
+        for name, values in cache.items():
+            if not isinstance(values, Mapping):
+                raise ValueError("cache metrics entry must be an object")
+            unknown_cache = set(values) - {"hits", "misses", "evictions"}
+            if unknown_cache:
+                raise ValueError("cache metrics entry contains unknown fields")
+            store.record_cache(
+                str(name),
+                hits=values.get("hits", 0),
+                misses=values.get("misses", 0),
+                evictions=values.get("evictions", 0),
+                now=now,
+            )
     store.save(target)
     return {
         "status": "RECORDED",
@@ -818,6 +925,7 @@ def record_metrics(
 
 
 __all__ = [
+    "CACHE_METRICS",
     "DEFAULT_SILO",
     "DEFAULT_SOURCE",
     "MAX_LATENCY_SAMPLES",

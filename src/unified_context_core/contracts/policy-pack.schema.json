@@ -143,7 +143,10 @@
         "tier_token_budget": {"minimum": 0, "type": "integer"},
         "session_token_budget": {"minimum": 0, "type": "integer"},
         "excerpt_chars": {"minimum": 1, "type": "integer"},
-        "truncation_marker": {"minLength": 1, "type": "string"}
+        "truncation_marker": {"minLength": 1, "type": "string"},
+        "default_verbosity": {"minimum": 0, "maximum": 5, "type": "integer"},
+        "strong_excerpt_chars": {"minimum": 1, "maximum": 400, "type": "integer"},
+        "moderate_excerpt_chars": {"minimum": 1, "maximum": 400, "type": "integer"}
       }
     },
     "collection_keys": {

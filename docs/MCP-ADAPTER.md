@@ -43,26 +43,48 @@ are absent from the adapter/core MCP surface.
 
 | Name | Surface | Adapter behavior | Acceptance status |
 | --- | --- | --- | --- |
-| `search_homelab_kb` | incumbent | alias to `search_context`; returns string dossier | replaced/aliased in code; operator acceptance pending |
+| `search_homelab_kb` | incumbent | alias to `search_context`; returns string dossier with `verbosity` (default 2, 0-5) | replaced/aliased in code; operator acceptance pending |
 | `get_homelab_doc` | incumbent | alias to `kb_get_page`; ambiguity fails closed | replaced/aliased in code; operator acceptance pending |
 | `kb_index_stats` | incumbent | compatibility JSON wrapper over `context_health_v1` with counts, build id, last success, git lag | replaced/aliased in code; operator acceptance pending |
 | `session_inventory` | incumbent | retired by default; optional alias to content-free session counts after WP-H flag | operator acceptance pending |
 | `search_personal_corpus` | incumbent | retired for v1; personal corpus remains outside core | operator acceptance pending |
 | `get_openrouter_balance` | incumbent | moved to WP-I ops surface; absent from MCP | operator acceptance pending |
 | `get_openrouter_usage` | incumbent | moved to WP-I ops surface; absent from MCP | operator acceptance pending |
-| `search_context` | core | retained legacy tool; alias target | contract tested; operator acceptance pending |
+| `search_context` | core | retained legacy tool; alias target; accepts `verbosity` (default 2, 0-5) | contract tested; operator acceptance pending |
 | `kb_get_page` | core | retained legacy tool; alias target | contract tested; operator acceptance pending |
 | `workstream_get` | core | retained legacy tool | contract tested; operator acceptance pending |
 | `session_get` | core | retained legacy tool; gated on `sessions.enabled` with typed disabled error | contract tested; operator acceptance pending |
 | `context_capabilities_v1` | core | retained structured tool | contract tested; operator acceptance pending |
 | `context_health_v1` | core | retained structured tool; alias target for `kb_index_stats` | contract tested; operator acceptance pending |
-| `context_search_v1` | core | retained structured tool | contract tested; operator acceptance pending |
+| `context_search_v1` | core | retained structured tool; accepts `verbosity` (default 2, 0-5); bounded excerpts, no duplicate `results`, no full bodies | contract tested; operator acceptance pending |
 | `context_get_document_v1` | core | retained structured tool | contract tested; operator acceptance pending |
 | `context_get_session_v1` | core | retained structured tool; gated on `sessions.enabled` | contract tested; operator acceptance pending |
 
 Every row remains `operator_accepted=false` in
 `examples/homelab/golden/tool-disposition-v1.json` until the operator records
 acceptance. WP-G retirement is blocked on that acceptance.
+
+## Search verbosity and response shape
+
+`search_context`, `search_homelab_kb`, and `context_search_v1` (and the
+adapter wrapper for `context_search_v1`) accept `verbosity` in `0..5`, default
+2. Effective results are `min(limit, verbosity max hits)` with default level 2
+targeting at most 5 hits (level max hits: 0=1, 1=2, 2=5, 3=10, 4=20, 5=50).
+Presence/omission accounting is content-free and visible in both surfaces:
+the dossier adds a `> Presentation:` line when results are omitted or
+non-default verbosity is requested, and structured responses include
+`presentation` (`verbosity`, `max_hits`, `caller_limit`, `effective_limit`,
+`candidate_count`, `shown`, `omitted`, `suppressed_low_confidence`,
+`suppression_applied`, `escalation_hint`, `strength_bands`) plus mirrored
+`verbosity`, `effective_limit`, `omitted_count`, and `escalation_hint`.
+
+`context_search_v1` returns one bounded hit list under `hits`. It no longer
+serializes the same list again under `results`, and hit objects carry bounded
+`excerpt`/`strength_band` metadata without a `body` field. Full documents are
+fetched through `context_get_document_v1`, `kb_get_page`, `get_homelab_doc`,
+`workstream_get`, or the session fetch tools. See the repository README for
+the strength-band and weak-tail suppression rules; these are code and
+contract tests only, not a live adapter deployment.
 
 ## Backend-resolved reader injection
 

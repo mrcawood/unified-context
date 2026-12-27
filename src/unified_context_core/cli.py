@@ -172,7 +172,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search.add_argument("--config", required=True, help="path to config JSON")
     search.add_argument("--query", required=True, help="bounded search query")
-    search.add_argument("--limit", type=int, default=10, help="result limit")
+    search.add_argument("--limit", type=int, default=10, help="result limit (caller maximum)")
+    search.add_argument(
+        "--verbosity",
+        type=int,
+        default=2,
+        help="presentation verbosity 0-5 (default 2: at most 5 hits)",
+    )
     search.add_argument("--metrics-state", help="record content-free search metrics state")
     search.add_argument(
         "--grep-fallback",
@@ -1709,7 +1715,9 @@ def _search_command(args: argparse.Namespace) -> int:
     try:
         service = _mcp_service(args)
         if args.json:
-            payload = context_search_v1(service, args.query, args.limit)
+            payload = context_search_v1(
+                service, args.query, args.limit, verbosity=args.verbosity
+            )
             if args.metrics_state:
                 _record_search_metrics(
                     args,
@@ -1720,7 +1728,9 @@ def _search_command(args: argparse.Namespace) -> int:
                 )
             _emit(payload)
             return 0 if payload.get("ok") else 2
-        text = legacy_search_context(service, args.query, args.limit)
+        text = legacy_search_context(
+            service, args.query, args.limit, verbosity=args.verbosity
+        )
         failed = text.startswith("Error:")
         if args.metrics_state:
             _record_search_metrics(

@@ -32,6 +32,11 @@ from ..api import ContextService
 from ..conformance.runner import load_profile
 from ..errors import AmbiguousAliasError, CoreError, ErrorCode, IdentityError
 from ..formatting.dossier import format_dossier
+from ..formatting.presentation import (
+    DEFAULT_VERBOSITY,
+    select_results,
+    validate_verbosity,
+)
 from ..identity import (
     DocumentURI,
     SessionURI,
@@ -41,6 +46,12 @@ from ..identity import (
     validate_source_kind,
 )
 from ..models import Document, Turn
+from ..retrieval.cache import (
+    CandidatePoolCache,
+    build_candidate_pool_key,
+    compact_candidate_pool,
+    hydrate_candidate_pool,
+)
 from ..retrieval.query import validate_query_text
 from ..sessions.models import (
     SessionVisibilityScope,
@@ -63,9 +74,11 @@ from .transport_security import public_transport_report
 SEARCH_CONTEXT_DOC = """Search the configured local context corpus (KB/Markdown,
 Git history, workstreams, and optional session projections). Use for bounded
 retrieval before drilling into a document, workstream, or session. Returns a
-string dossier with provenance/freshness labels; ambiguous identifiers are
-reported instead of first-match selected. Session history appears only when
-enabled and available."""
+string dossier with bounded snippets, URI/path/score/tier metadata, and
+provenance/freshness labels; ambiguous identifiers are reported instead of
+first-match selected. verbosity defaults to 2 (at most 5 hits); raise it up to
+5 for more results and use the fetch tools for full documents. Session history
+appears only when enabled and available."""
 
 KB_GET_PAGE_DOC = """Fetch one full document from the configured local corpus by
 stable URI or unique legacy alias. Use after search when complete normalized
@@ -92,8 +105,12 @@ raw queries."""
 
 SEARCH_V1_DOC = """Run bounded structured retrieval over the configured local
 corpus with optional source-kind and session-silo filters. Returns normalized
-hits, a selected text dossier, policy/profile metadata, warnings, and
-freshness; optional vector degradation and session failures are explicit."""
+hits with bounded excerpts, URI/path/score/tier metadata and strength bands, a
+selected text dossier, presentation/omission metadata, policy/profile metadata,
+warnings, and freshness. verbosity defaults to 2 (at most 5 hits, allowed 0-5)
+and full document bodies are not included; use context_get_document_v1 or
+kb_get_page for full text. Optional vector degradation and session failures are
+explicit."""
 
 GET_DOCUMENT_V1_DOC = """Fetch one full normalized document by exact stable document
 URI. Returns a structured response containing the normalized document,
@@ -441,6 +458,78 @@ def _presentation(policy: object) -> object:
     return presentation() if callable(presentation) else None
 
 
+def _candidate_pool_cache(service: object) -> CandidatePoolCache:
+    """Return the process-local candidate pool cache owned by this service."""
+
+    core = _core(service)
+    cache = getattr(core, "candidate_pool_cache", None)
+    if isinstance(cache, CandidatePoolCache):
+        return cache
+    cache = getattr(service, "_mcp_candidate_pool_cache", None)
+    if isinstance(cache, CandidatePoolCache):
+        return cache
+    with _MCP_READER_CACHE_LOCK:
+        cache = getattr(core, "candidate_pool_cache", None)
+        if not isinstance(cache, CandidatePoolCache):
+            cache = getattr(service, "_mcp_candidate_pool_cache", None)
+        if not isinstance(cache, CandidatePoolCache):
+            cache = CandidatePoolCache()
+            try:
+                setattr(core, "candidate_pool_cache", cache)
+            except Exception:
+                try:
+                    setattr(service, "_mcp_candidate_pool_cache", cache)
+                except Exception:
+                    pass
+        return cache
+
+
+def _config_fingerprint(config: object) -> str:
+    to_dict = getattr(config, "to_dict", None)
+    try:
+        payload = to_dict() if callable(to_dict) else {}
+    except Exception:
+        payload = {}
+    return _canonical_fingerprint(
+        {
+            "config": payload,
+            "silo": getattr(config, "silo", None),
+            "default_policy_ref": getattr(config, "default_policy_ref", None),
+        }
+    )
+
+
+def _candidate_cache_identity(
+    service: object, policy: object, metadata: Mapping[str, object]
+) -> tuple[str, str, str] | None:
+    build_id = metadata.get("index_build_id")
+    if not isinstance(build_id, str) or not build_id.strip():
+        return None
+    descriptor = _policy_descriptor(policy)
+    policy_fingerprint = descriptor.get("fingerprint") or metadata.get(
+        "policy_fingerprint"
+    )
+    if not isinstance(policy_fingerprint, str) or not policy_fingerprint:
+        return None
+    return build_id, policy_fingerprint, _config_fingerprint(_config(service))
+
+
+def _candidate_pool_cacheable(
+    response: object, metadata: Mapping[str, object]
+) -> bool:
+    if getattr(response, "degraded", False):
+        return False
+    if getattr(response, "freshness_status", "CURRENT") != "CURRENT":
+        return False
+    if tuple(getattr(response, "warnings", ()) or ()):
+        return False
+    if metadata.get("degraded") is True:
+        return False
+    if metadata.get("publishable") is False:
+        return False
+    return True
+
+
 def _legacy_limit_error(config: object) -> str:
     maximum = int(getattr(getattr(config, "limits", None), "max_limit", 50))
     return f"Error: limit must be between 1 and {maximum}"
@@ -451,6 +540,13 @@ def _validate_legacy_limit(config: object, limit: object) -> int:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= maximum:
         raise ValueError(_legacy_limit_error(config))
     return limit
+
+
+def _validate_verbosity_arg(verbosity: object) -> int:
+    try:
+        return validate_verbosity(verbosity)
+    except ValueError as exc:
+        raise ValueError(f"Error: {exc}") from exc
 
 
 def _validate_query(config: object, query: object) -> str:
@@ -643,12 +739,14 @@ def _search_operation(
     source_kinds: object = None,
     include_sessions: bool = True,
     session_silos: object = None,
+    verbosity: object = DEFAULT_VERBOSITY,
     reader: object = None,
 ) -> tuple[dict[str, object], list[object], dict[str, object]]:
     config = _config(service)
     try:
         text = _validate_query(config, query)
         validated_limit = _validate_legacy_limit(config, limit)
+        validated_verbosity = validate_verbosity(verbosity)
         kinds = _source_kind_filter(source_kinds)
         if not isinstance(include_sessions, bool):
             raise ValueError("include_sessions must be boolean")
@@ -659,14 +757,123 @@ def _search_operation(
         search_limit = (
             int(getattr(config.limits, "max_limit", 50)) if kinds else validated_limit
         )
-        response = _core(service).search(
-            text, search_limit, reader=active_reader, policy=policy
-        )
-        results = [
-            result
-            for result in response.results
-            if not kinds or result.source_kind in kinds
-        ][:validated_limit]
+        metadata: dict[str, object] = {}
+        try:
+            # Metadata supplies active build id and fingerprints for the
+            # candidate cache key; an unreadable metadata payload must not
+            # prevent lexical search, so cache use is skipped instead.
+            metadata = _metadata_dict(service, active_reader)
+        except CoreError:
+            metadata = {}
+        pool_cache = _candidate_pool_cache(service)
+        cache_key = None
+        identity = _candidate_cache_identity(service, policy, metadata)
+        if identity is not None:
+            build_id, policy_fingerprint, config_fingerprint = identity
+            # Verbosity/presentation is deliberately not part of this key.
+            cache_key = build_candidate_pool_key(
+                query=text,
+                limit=validated_limit,
+                source_kinds=kinds,
+                session_silos=requested_silos,
+                include_sessions=include_sessions,
+                build_id=build_id,
+                policy_fingerprint=policy_fingerprint,
+                config_fingerprint=config_fingerprint,
+                scope=str(getattr(config, "silo", "") or ""),
+            )
+        response = None
+        results: list[object] = []
+        session_hits: list[dict[object, object]] = []
+        session_failed = False
+        cache_hit = False
+        if cache_key is not None:
+            cached_pool = pool_cache.get(cache_key)
+            if cached_pool is not None:
+                try:
+                    hydrated = hydrate_candidate_pool(cached_pool, active_reader)
+                except Exception:
+                    hydrated = None
+                if hydrated is not None:
+                    response, cached_sessions = hydrated
+                    results = list(response.results)
+                    session_hits = list(cached_sessions)
+                    cache_hit = True
+                else:
+                    # Cached URIs no longer resolve under this generation;
+                    # drop the entry and run a fresh retrieval pass.
+                    pool_cache.discard(cache_key)
+        if not cache_hit:
+            response = _core(service).search(
+                text, search_limit, reader=active_reader, policy=policy
+            )
+            results = [
+                result
+                for result in response.results
+                if not kinds or getattr(result, "source", None) in kinds
+            ][:validated_limit]
+            if include_sessions and getattr(config.sessions, "enabled", False):
+                try:
+                    ranked_search = getattr(active_reader, "session_search", None)
+                    if callable(ranked_search):
+                        turns = ranked_search(
+                            text, validated_limit, silos=requested_silos
+                        )
+                    else:
+                        turns = filter_session_turns(
+                            active_reader.all_turns(), tombstones
+                        )
+                        terms = tuple(
+                            token.lower()
+                            for token in re.findall(r"[A-Za-z0-9_./:-]+", text)
+                            if len(token) > 1
+                        )
+                        turns = tuple(
+                            turn
+                            for turn in turns
+                            if turn.silo in requested_silos
+                            and (
+                                not terms
+                                or any(
+                                    term in (
+                                        f"{turn.session_id}\n{turn.title}\n"
+                                        f"{turn.prompt}\n{turn.summary}"
+                                    ).lower()
+                                    for term in terms
+                                )
+                            )
+                        )[:validated_limit]
+                    for turn in turns:
+                        session_hits.append(turn.to_dict())
+                except Exception:
+                    session_failed = True
+            if session_failed and not results:
+                return (
+                    error_envelope(
+                        ErrorCode.SOURCE_UNAVAILABLE,
+                        "session source is unavailable",
+                        warnings=tuple(
+                            dict.fromkeys([*response.warnings, "SESSION_QUERY_FAILED"])
+                        ),
+                    ),
+                    [],
+                    {},
+                )
+            if (
+                cache_key is not None
+                and not session_failed
+                and _candidate_pool_cacheable(response, metadata)
+            ):
+                pool = compact_candidate_pool(
+                    results,
+                    session_hits,
+                    warnings=response.warnings,
+                    required_legs=response.required_legs,
+                    optional_legs=response.optional_legs,
+                    degraded=response.degraded,
+                    partial=session_failed,
+                )
+                pool_cache.put(cache_key, pool)
     except LookupError:
         return (
             error_envelope(
@@ -692,62 +899,10 @@ def _search_operation(
     except Exception:
         return exception_envelope(RuntimeError("search failed")), [], {}
 
-    try:
-        metadata = _metadata_dict(service, active_reader)
-    except CoreError:
-        # Search may still return lexical hits; health below reports the
-        # authoritative UNAVAILABLE/INDEX_CORRUPT state.
-        metadata = {}
     warnings = list(response.warnings)
-    session_hits: list[dict[object, object]] = []
-    session_failed = False
-    if include_sessions and getattr(config.sessions, "enabled", False):
-        try:
-            ranked_search = getattr(active_reader, "session_search", None)
-            if callable(ranked_search):
-                turns = ranked_search(
-                    text, validated_limit, silos=requested_silos
-                )
-            else:
-                turns = filter_session_turns(
-                    active_reader.all_turns(), tombstones
-                )
-                terms = tuple(
-                    token.lower()
-                    for token in re.findall(r"[A-Za-z0-9_./:-]+", text)
-                    if len(token) > 1
-                )
-                turns = tuple(
-                    turn
-                    for turn in turns
-                    if turn.silo in requested_silos
-                    and (
-                        not terms
-                        or any(
-                            term in (
-                                f"{turn.session_id}\n{turn.title}\n"
-                                f"{turn.prompt}\n{turn.summary}"
-                            ).lower()
-                            for term in terms
-                        )
-                    )
-                )[:validated_limit]
-            for turn in turns:
-                session_hits.append(turn.to_dict())
-        except Exception:
-            session_failed = True
-            warnings.append("SESSION_QUERY_FAILED")
-    if session_failed and not results:
-        return (
-            error_envelope(
-                ErrorCode.SOURCE_UNAVAILABLE,
-                "session source is unavailable",
-                warnings=tuple(dict.fromkeys(warnings)),
-            ),
-            [],
-            {},
-        )
-
+    session_failed = bool(session_failed)
+    if session_failed:
+        warnings.append("SESSION_QUERY_FAILED")
     health = build_health(service, reader=active_reader)
     freshness = _freshness_from_health(health)
     if response.degraded:
@@ -758,7 +913,14 @@ def _search_operation(
         dict.fromkeys([*freshness.get("warnings", []), *warnings])
     )
     descriptor = _policy_descriptor(policy)
-    hits = [result.to_dict() for result in results]
+    presentation_policy = _presentation(policy)
+    selection = select_results(
+        results,
+        verbosity=validated_verbosity,
+        caller_limit=validated_limit,
+        presentation=presentation_policy,
+    )
+    hits = [dict(item) for item in selection.items]
     meta = dict(metadata)
     meta["session_results"] = [
         {
@@ -776,15 +938,23 @@ def _search_operation(
     dossier = format_dossier(
         results,
         meta=meta,
-        presentation=_presentation(policy),
+        presentation=presentation_policy,
+        verbosity=validated_verbosity,
+        caller_limit=validated_limit,
+        selection=selection,
     )
     if session_failed:
         dossier = f"{dossier}\n> Warning: SESSION_QUERY_FAILED"
+    presentation_summary = selection.summary()
     data = {
         "hits": hits,
-        "results": hits,
         "session_hits": session_hits,
         "dossier": dossier,
+        "verbosity": validated_verbosity,
+        "effective_limit": selection.effective_limit,
+        "omitted_count": selection.omitted,
+        "escalation_hint": selection.escalation_hint,
+        "presentation": presentation_summary,
         "profile": {
             "policy_id": descriptor.get("policy_id"),
             "version": descriptor.get("version"),
@@ -809,6 +979,7 @@ def context_search_v1(
     source_kinds: list[str] | None = None,
     include_sessions: bool = True,
     session_silos: list[str] | None = None,
+    verbosity: int = DEFAULT_VERBOSITY,
 ) -> dict[str, object]:
     """Structured bounded search; see ``SEARCH_V1_DOC``."""
 
@@ -819,22 +990,29 @@ def context_search_v1(
         source_kinds=source_kinds,
         include_sessions=include_sessions,
         session_silos=session_silos,
+        verbosity=verbosity,
     )
     return envelope
 
 
 def legacy_search_context(
-    service: object, query: str, limit: int = 10
+    service: object,
+    query: str,
+    limit: int = 10,
+    verbosity: int = DEFAULT_VERBOSITY,
 ) -> str:
     """Legacy string search; see ``SEARCH_CONTEXT_DOC``."""
 
     config = _config(service)
     try:
         _validate_legacy_limit(config, limit)
+        _validate_verbosity_arg(verbosity)
         _validate_query(config, query)
     except ValueError as exc:
         return str(exc)
-    envelope, _results, _meta = _search_operation(service, query, limit)
+    envelope, _results, _meta = _search_operation(
+        service, query, limit, verbosity=verbosity
+    )
     if not envelope.get("ok"):
         error = envelope.get("error") or {}
         if isinstance(error, Mapping):

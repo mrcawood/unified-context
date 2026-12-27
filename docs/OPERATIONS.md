@@ -545,7 +545,9 @@ nested `backup` report.
 `examples/homelab/policy/homelab-v1.json` is the homelab `PolicyPack` data:
 lexical profile including one `text_search_config` (`english`), identifier
 patterns, additional redaction rules, authority tiers 1-7 (tier 7 session
-demotion and working/tier-6 warnings), and presentation. The core loader is
+demotion and working/tier-6 warnings), and presentation (`default_verbosity=2`,
+`strong_excerpt_chars=400`, `moderate_excerpt_chars=200`; the policy-pack
+schema bounds `strong_excerpt_chars` to at most 400). The core loader is
 data-driven and portable: `unified_context_core.policy.pack.load_policy_pack`
 (or a config `policy_scopes.<scope>.path` pointing at the pack). Every pack
 is validated against `contracts/policy-pack.schema.json` (required sections
@@ -898,7 +900,13 @@ probe state, and grep fallback. Real producers write the state atomically
   cycle; `search --metrics-state ...` records latency/failure/degradation,
   the policy-pack authority tier (`tier` label from the pack annotation when
   exposed, not the result pin tier), and `--grep-fallback` when the documented
-  grep fallback answered the query.
+  grep fallback answered the query. `search --verbosity 0..5` selects the
+  strength-based presentation level (default 2, at most 5 hits; `--limit`
+  remains the caller maximum); structured JSON responses carry `presentation`
+  omission/hint metadata and bounded `excerpt` fields instead of full
+  documents, which remain available through the fetch tools. Response
+  formatting changes are validated by repository tests only and require no
+  index rebuild or live service change.
 - `ops golden run|score --metrics-state ...` records golden
   recall/precision/ndcg from the harness `summary.comparable` shape; fields
   the harness does not emit (for example `precision_at_10`) are stored as

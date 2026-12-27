@@ -632,6 +632,50 @@ def test_sqlite_schema_version_does_not_mask_programming_error() -> None:
         connection.close()
 
 
+def test_adapter_search_surfaces_accept_verbosity_and_omit_bodies(
+    tmp_path: Path, profile
+) -> None:
+    runtime = _sqlite_runtime(tmp_path, profile)
+    try:
+        server = build_adapter_server(runtime)
+        compat_default = _tool(server, "search_homelab_kb")("synthetic")
+        assert isinstance(compat_default, str)
+        assert not compat_default.startswith("Error:")
+        assert "Hits:" in compat_default
+        assert "URI: ucdoc:" in compat_default
+        assert "Presentation:" not in compat_default  # 4 of 4 fits default
+        compat_minimal = _tool(server, "search_homelab_kb")(
+            "synthetic", verbosity=0
+        )
+        assert "Hits: 1" in compat_minimal
+        assert "verbosity 0" in compat_minimal
+
+        legacy = _tool(server, "search_context")("synthetic", 10, 1)
+        assert "Hits:" in legacy and "verbosity 1" in legacy
+
+        structured = _tool(server, "context_search_v1")(
+            "synthetic", 10, None, True, None, 5
+        )
+        assert structured["ok"] is True
+        data = structured["data"]
+        assert "results" not in data
+        assert data["presentation"]["verbosity"] == 5
+        assert all("body" not in hit for hit in data["hits"])
+        assert all(hit["excerpt"] and len(hit["excerpt"]) <= 400 for hit in data["hits"])
+
+        invalid = _tool(server, "search_homelab_kb")(
+            "synthetic", verbosity=9
+        )
+        assert invalid.startswith("Error: verbosity must be an integer")
+        invalid_structured = _tool(server, "context_search_v1")(
+            "synthetic", verbosity=9
+        )
+        assert invalid_structured["ok"] is False
+        assert invalid_structured["error"]["code"] == "INVALID_ARGUMENT"
+    finally:
+        runtime.close()
+
+
 def test_check_config_example_fails_closed_until_operator_token_exists(
     repo_root: Path, capsys
 ) -> None:

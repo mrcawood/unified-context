@@ -14,6 +14,7 @@ from typing import Any, Mapping
 
 from .config import ConfigLoadResult, load_config
 from .identity import IdentityMap
+from .retrieval.cache import CandidatePoolCache, QueryEmbeddingCache
 from .retrieval.compat import (
     CompatibilityProjection,
     CompatibilityRetriever,
@@ -73,6 +74,8 @@ class ContextService:
         *,
         backend_registry: BackendRegistry | None = None,
         identity_map: IdentityMap | None = None,
+        query_embedding_cache: QueryEmbeddingCache | None = None,
+        candidate_pool_cache: CandidatePoolCache | None = None,
     ) -> None:
         if isinstance(config, ConfigLoadResult):
             self._loaded = config
@@ -86,6 +89,13 @@ class ContextService:
         # Resolve only: a config-time check must not open a backend.
         self.backend_registry.resolve(self.config.index.backend)
         self.identity_map = identity_map or IdentityMap()
+        # Process-local, bounded retrieval caches owned by the service so they
+        # persist across tool calls and active generations but never leave the
+        # process or get shared across services.
+        self.query_embedding_cache = (
+            query_embedding_cache or QueryEmbeddingCache()
+        )
+        self.candidate_pool_cache = candidate_pool_cache or CandidatePoolCache()
 
     @classmethod
     def from_config(
@@ -126,6 +136,14 @@ class ContextService:
     def effective_config(self) -> Mapping[str, Any]:
         return self.validate_config().effective
 
+    def retrieval_cache_stats(self) -> dict[str, object]:
+        """Content-free observable counters for process-local retrieval caches."""
+
+        return {
+            "query_embedding": self.query_embedding_cache.stats(),
+            "candidate_pool": self.candidate_pool_cache.stats(),
+        }
+
     def search(
         self,
         query: object,
@@ -158,7 +176,8 @@ class ContextService:
                 from .retrieval.ollama import OllamaEmbedder
 
                 embedder = OllamaEmbedder(
-                    dimensions=_embedding_dimensions(self.config)
+                    dimensions=_embedding_dimensions(self.config),
+                    cache=self.query_embedding_cache,
                 )
             except Exception:
                 embedder = None
