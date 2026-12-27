@@ -210,6 +210,14 @@ class MarkdownKBConnector:
             source = request.source
             started_at = request.clock.now().isoformat()
             options = dict(source.options)
+            source_kind_option = str(options.get("source_kind", "kb"))
+            if source_kind_option != "kb":
+                from ..identity import validate_source_kind
+
+                validate_source_kind(
+                    source_kind_option,
+                    field_name="sources.options.source_kind",
+                )
             recursive = bool(options.get("recursive", True))
             include_globs = option_tuple(options.get("include_globs", ()))
             exclude_globs = option_tuple(options.get("exclude_globs", ()))
@@ -342,7 +350,7 @@ class MarkdownKBConnector:
                     RedactionContext(
                         silo=request.silo,
                         source_instance=source.id,
-                        source_kind=source.kind,
+                        source_kind=source_kind_option,
                         field_path="metadata",
                     ),
                 )
@@ -401,7 +409,7 @@ class MarkdownKBConnector:
                         request.policy,
                         request.secrets,
                         silo=request.silo,
-                        source_kind="kb",
+                        source_kind=source_kind_option,
                         source_instance=source.id,
                         native_id=relative,
                         title=title,
