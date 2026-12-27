@@ -1,5 +1,15 @@
 """Core retrieval: query AST, lexical scorers, RRF, vector SPI, pipeline."""
 
+from .cache import (
+    CandidatePool,
+    CandidatePoolCache,
+    CandidatePoolEntry,
+    CandidatePoolKey,
+    QueryEmbeddingCache,
+    build_candidate_pool_key,
+    compact_candidate_pool,
+    hydrate_candidate_pool,
+)
 from .lexical import (
     LexicalCandidate,
     LexicalFeatures,
@@ -38,10 +48,18 @@ from .vector import (
 )
 
 __all__ = [
+    "CandidatePool",
+    "CandidatePoolCache",
+    "CandidatePoolEntry",
+    "CandidatePoolKey",
     "EmbedderBinding",
     "EmbedderDescriptor",
     "FakeQueryEmbedder",
     "FakeVectorProvider",
+    "QueryEmbeddingCache",
+    "build_candidate_pool_key",
+    "compact_candidate_pool",
+    "hydrate_candidate_pool",
     "InMemoryRepository",
     "CompatibilityProjection",
     "CompatibilityRetriever",
