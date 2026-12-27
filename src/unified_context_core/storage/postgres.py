@@ -1150,9 +1150,24 @@ class PostgresIndexWriter:
                         chunk.text
                         for chunk in chunk_records[start : start + batch_size]
                     ]
-                    embedded = self.embedder.embed_texts(  # type: ignore[attr-defined]
-                        batch_texts
-                    )
+                    embedded = None
+                    last_error: Exception | None = None
+                    for attempt in range(3):
+                        try:
+                            embedded = self.embedder.embed_texts(  # type: ignore[attr-defined]
+                                batch_texts
+                            )
+                            break
+                        except VectorLegUnavailable as exc:
+                            last_error = exc
+                            if attempt < 2:
+                                import time as _time
+
+                                _time.sleep(0.5 * (attempt + 1))
+                    if embedded is None:
+                        if last_error is not None:
+                            raise last_error
+                        raise VectorLegUnavailable("EMBEDDER_UNAVAILABLE")
                     if len(embedded) != len(batch_texts):
                         raise VectorLegUnavailable("EMBEDDER_RESPONSE_INVALID")
                     collected.extend(embedded)
