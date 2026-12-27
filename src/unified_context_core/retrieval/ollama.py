@@ -154,7 +154,7 @@ class OllamaEmbedder:
             {
                 "model": model,
                 "input": list(texts),
-                "truncate": False,
+                "truncate": True,
             },
             sort_keys=True,
         ).encode("utf-8")

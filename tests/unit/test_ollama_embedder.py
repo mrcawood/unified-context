@@ -53,6 +53,7 @@ def test_ollama_embedder_request_and_normalization() -> None:
     assert calls and calls[0][0] == "http://example.invalid:11434/api/embed"
     assert calls[0][1]["model"] == "bge-m3"
     assert calls[0][1]["input"] == ["synthetic query"]
+    assert calls[0][1]["truncate"] is True
     descriptor = embedder.describe()
     assert descriptor.id == "ollama"
     assert descriptor.dimensions == 4
