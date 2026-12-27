@@ -2045,13 +2045,30 @@ def _golden_run_command(args: argparse.Namespace) -> int:
             )
             hybrid_pipeline = lexical_pipeline
             if args.mode != "lexical":
+                optional_vector = True
+                embedder = _embedder_for_config(config)
+                vector_provider = None
+                provider_factory = getattr(reader, "vector_provider", None)
+                if callable(provider_factory):
+                    try:
+                        vector_provider = provider_factory()
+                    except Exception:
+                        vector_provider = None
+                actual_embedder_binding = None
+                bindings = tuple(
+                    getattr(metadata, "embedder_bindings", ()) or ()
+                )
+                if bindings:
+                    actual_embedder_binding = bindings[0]
                 hybrid_pipeline = RetrievalPipeline(
                     policy=policy,
                     repository=reader,
                     limits=config.limits,
-                    optional_vector=True,
-                    embedder=None,
-                    vector_provider=None,
+                    optional_vector=optional_vector,
+                    embedder=embedder,
+                    vector_provider=vector_provider,
+                    actual_embedder_binding=actual_embedder_binding,
+                    degrade_on_binding_mismatch=optional_vector,
                 )
 
             def search(query: str, limit: int, route: str):
