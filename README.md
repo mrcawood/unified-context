@@ -142,6 +142,34 @@ rollback steps, and pending acceptance gates. No live host config, unit, or
 service was changed by WP-E; every disposition row remains pending operator
 acceptance.
 
+### Search verbosity and progressive disclosure
+
+Search surfaces (`search_homelab_kb`, `search_context`, `context_search_v1`,
+and the CLI `search --verbosity`) accept a `verbosity` level from 0 to 5
+(default 2). The effective result count is `min(caller limit, level max hits)`;
+level 2 therefore targets the proposal default of at most 5 hits while `limit`
+remains the caller maximum (level max hits: 0=1, 1=2, 2=5, 3=10, 4=20, 5=50).
+`config.limits.default_limit` defaults to 5.
+
+Presentation is strength-based and separate from ranking. Exact/tier-1 and
+strong hits get a fuller excerpt (policy `strong_excerpt_chars`, at most 400),
+moderate hits a shorter excerpt (`moderate_excerpt_chars`, default 200), and
+weak hits metadata only (URI, title, path, score, tier, source) with no body.
+At verbosity 0-3 a single strong hit suppresses a weak tail; multiple strong
+hits are kept and weak results are suppressed; with no strong hit the normal
+bounded candidate set is returned. Verbosity 4-5 relax suppression so the
+caller can inspect the bounded weak set.
+
+Both the compatibility dossier and `context_search_v1` expose
+shown/omitted/presentation metadata, for example
+`shown 1 of 5; 4 low-confidence results omitted; use verbosity 5 for more`.
+`context_search_v1` returns bounded `excerpt` fields in `hits` and no longer
+duplicates the hit list under `results` or includes full `body` text; full
+documents stay behind `context_get_document_v1` / `kb_get_page` /
+`get_homelab_doc` and workstream/session fetch tools. This is repository code,
+schema, and test behavior only; no live deployment, restart, or index change
+was performed here.
+
 ## Conversation archive connector
 
 `builtin.conversation-archive` (`kind=session`) projects a local

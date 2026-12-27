@@ -182,10 +182,14 @@ def build_adapter_server(runtime: AdapterRuntime) -> object:
         mcp.tool()(function)
 
     # --- Core legacy tools (4) -------------------------------------------
-    def search_context(query: str, limit: int = 10) -> str:
+    def search_context(
+        query: str, limit: int = 10, verbosity: int = 2
+    ) -> str:
         return runner.invoke(
             "search_context",
-            lambda: tool_impl.legacy_search_context(service, query, limit),
+            lambda: tool_impl.legacy_search_context(
+                service, query, limit, verbosity
+            ),
             legacy=True,
         )  # type: ignore[return-value]
 
@@ -246,6 +250,7 @@ def build_adapter_server(runtime: AdapterRuntime) -> object:
         source_kinds: list[str] | None = None,
         include_sessions: bool = True,
         session_silos: list[str] | None = None,
+        verbosity: int = 2,
     ) -> dict:
         return runner.invoke(  # type: ignore[return-value]
             "context_search_v1",
@@ -256,6 +261,7 @@ def build_adapter_server(runtime: AdapterRuntime) -> object:
                 source_kinds,
                 include_sessions,
                 session_silos,
+                verbosity,
             ),
         )
 
@@ -307,12 +313,13 @@ def build_adapter_server(runtime: AdapterRuntime) -> object:
                 project: str | None = None,
                 status: str | None = None,
                 limit: int = 8,
+                verbosity: int = 2,
             ) -> str:
                 del project, status
                 return runner.invoke(
                     "search_homelab_kb",
                     lambda: tool_impl.legacy_search_context(
-                        service, query, limit
+                        service, query, limit, verbosity
                     ),
                     legacy=True,
                 )  # type: ignore[return-value]

@@ -436,7 +436,7 @@ class ReductionConfig:
 
 @dataclass(frozen=True)
 class LimitsConfig:
-    default_limit: int = 10
+    default_limit: int = 5
     max_limit: int = 50
     max_query_chars: int = 4_096
     max_path_chars: int = 4_096
