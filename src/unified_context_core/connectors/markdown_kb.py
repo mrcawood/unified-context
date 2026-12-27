@@ -171,13 +171,26 @@ def parse_markdown(
 def _valid_timestamp(value: str) -> str | None:
     if not value:
         return None
+    text = value.strip()
+    if not text:
+        return None
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
     if parsed.tzinfo is None:
+        # Frontmatter dates such as ``updated: 2026-12-26`` parse as a
+        # timezone-naive date. Normalize date-only values to UTC midnight so
+        # artifact time metadata is not silently dropped; naive datetimes
+        # with a time component remain invalid.
+        if len(text) == 10:
+            try:
+                parsed_date = date.fromisoformat(text)
+            except ValueError:
+                return None
+            return f"{parsed_date.isoformat()}T00:00:00+00:00"
         return None
-    return value
+    return text
 
 
 class MarkdownKBConnector:

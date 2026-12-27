@@ -409,6 +409,54 @@ def test_dossier_shows_uri_score_tier_excerpt_and_omission_hint() -> None:
     assert "Presentation: verbosity 4 | shown 2 of 2" in relaxed_dossier
 
 
+def test_dossier_prefers_updated_at_and_labels_observed_fallback() -> None:
+    updated = _hit(
+        "ucdoc:v1:silo-a:kb:kb-main:updated.md",
+        strength="strong",
+        updated_at="2026-03-04T12:00:00+00:00",
+        observed_at="2026-01-02T00:00:00+00:00",
+    )
+    selection = select_results(
+        [updated],
+        verbosity=2,
+        caller_limit=10,
+        presentation=PresentationPolicy(),
+    )
+    dossier = format_dossier(
+        [updated],
+        meta={"built_at": "2026-01-02T00:00:00+00:00"},
+        presentation=PresentationPolicy(),
+        verbosity=2,
+        caller_limit=10,
+        selection=selection,
+    )
+    assert "updated 2026-03-04" in dossier
+    assert "observed 2026-01-02" not in dossier
+
+    observed = _hit(
+        "ucdoc:v1:silo-a:kb:kb-main:observed.md",
+        strength="strong",
+        updated_at=None,
+        observed_at="2026-01-02T00:00:00+00:00",
+    )
+    observed_selection = select_results(
+        [observed],
+        verbosity=2,
+        caller_limit=10,
+        presentation=PresentationPolicy(),
+    )
+    observed_dossier = format_dossier(
+        [observed],
+        meta={"built_at": "2026-01-02T00:00:00+00:00"},
+        presentation=PresentationPolicy(),
+        verbosity=2,
+        caller_limit=10,
+        selection=observed_selection,
+    )
+    assert "observed 2026-01-02" in observed_dossier
+    assert "updated " not in observed_dossier
+
+
 def test_default_anchor_window_finds_strong_hit_beyond_nominal_cap() -> None:
     hits = [
         _hit(f"weak-{index}", strength="weak", score=0.1 + index * 0.01)

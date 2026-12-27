@@ -55,3 +55,44 @@ def test_markdown_kb_rejects_invalid_source_kind(tmp_path: Path) -> None:
             limits=LimitsConfig(),
         )
     assert excinfo.value.reason == "SOURCE_KIND_INVALID"
+
+
+def test_markdown_kb_normalizes_date_only_updated_metadata(tmp_path: Path) -> None:
+    root = tmp_path / "kb"
+    root.mkdir()
+    (root / "dated.md").write_text(
+        "---\n"
+        "title: Dated\n"
+        "status: working\n"
+        "updated: 2026-12-26\n"
+        "---\n\n"
+        "# Dated\n\nBody.\n"
+    )
+    (root / "timestamped.md").write_text(
+        "---\n"
+        "title: Timestamped\n"
+        "updated: 2026-12-26T12:30:00+00:00\n"
+        "---\n\n"
+        "# Timestamped\n\nBody.\n"
+    )
+    (root / "naive.md").write_text(
+        "---\n"
+        "title: Naive\n"
+        "updated: 2026-12-26T12:30:00\n"
+        "---\n\n"
+        "# Naive\n\nBody.\n"
+    )
+    source = SourceConfig(id="wiki-kb", kind="kb", root=root)
+    batch = collect_source(
+        source,
+        silo="homelab",
+        policy=_policy(),
+        limits=LimitsConfig(),
+    )
+    by_path = {doc.display_path: doc for doc in batch.documents}
+    assert by_path["dated.md"].updated_at == "2026-12-26T00:00:00+00:00"
+    assert (
+        by_path["timestamped.md"].updated_at
+        == "2026-12-26T12:30:00+00:00"
+    )
+    assert by_path["naive.md"].updated_at is None

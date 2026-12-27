@@ -83,7 +83,9 @@ non-default verbosity is requested, and structured responses include
 
 `context_search_v1` returns one bounded hit list under `hits`. It no longer
 serializes the same list again under `results`, and hit objects carry bounded
-`excerpt`/`strength_band` metadata without a `body` field. Full documents are
+`excerpt`/`strength_band` metadata without a `body` field. Hits include
+`updated_at` and `observed_at`; the dossier renders `updated YYYY-MM-DD` or,
+when updated is absent, `observed YYYY-MM-DD`. Full documents are
 fetched through `context_get_document_v1`, `kb_get_page`, `get_homelab_doc`,
 `workstream_get`, or the session fetch tools. See the repository README for
 the strength-band and weak-tail suppression rules; these are code and

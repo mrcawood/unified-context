@@ -168,6 +168,11 @@ before the expected documents appear.
 Both the compatibility dossier and `context_search_v1` expose
 shown/omitted/presentation metadata, for example
 `shown 1 of 5; 4 low-confidence results omitted; use verbosity 5 for more`.
+Search hits also carry document time metadata: `updated_at` when the artifact
+provides a last-updated timestamp and `observed_at` for index observation. The
+dossier shows `updated YYYY-MM-DD` when present and falls back to
+`observed YYYY-MM-DD` when the artifact has no updated timestamp; these fields
+are presentational only and do not change ranking scores.
 `context_search_v1` returns bounded `excerpt` fields in `hits` and no longer
 duplicates the hit list under `results` or includes full `body` text; full
 documents stay behind `context_get_document_v1` / `kb_get_page` /
