@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import re
+from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 
@@ -18,6 +19,7 @@ from ..models import ReductionDecision
 from .base import PolicyDescriptor
 
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+REDUCTION_RULES_KIND = "reduction-rules"
 MAX_REASONS = 16
 _CONDITION_OPS = frozenset(
     {
@@ -461,6 +463,67 @@ def build_reduction_plan(
     )
 
 
+def load_reduction_rule_pack(path: str | Path) -> JsonRuleReductionPolicy:
+    """Load a reduction rule pack JSON document as ``JsonRuleReductionPolicy``.
+
+    Fails closed: missing/symlinked files, invalid JSON, non-pack documents,
+    malformed rules, and invalid rule metadata all raise ``CoreError``.
+    """
+
+    def _invalid(
+        message: str,
+        field_name: str,
+        reason: str = "REDUCTION_POLICY_INVALID",
+    ) -> CoreError:
+        return CoreError(
+            ErrorCode.POLICY_VIOLATION,
+            message,
+            field_name=field_name,
+            reason=reason,
+        )
+
+    target = Path(path)
+    if not target.is_file() or target.is_symlink():
+        raise _invalid(
+            "reduction rule pack must be a regular file",
+            "reduction.policy",
+            "REDUCTION_POLICY_UNAVAILABLE",
+        )
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise _invalid("reduction rule pack is not valid JSON", "reduction.policy") from exc
+    if not isinstance(raw, Mapping):
+        raise _invalid("reduction rule pack must be an object", "reduction.policy")
+    if raw.get("kind") != REDUCTION_RULES_KIND:
+        raise _invalid("document is not a reduction rule pack", "reduction.policy.kind")
+    rules = raw.get("rules")
+    if not isinstance(rules, list) or not rules:
+        raise _invalid("reduction rule pack must define rules", "reduction.policy.rules")
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, Mapping):
+            raise _invalid(
+                "reduction rule must be an object", f"reduction.policy.rules[{index}]"
+            )
+        for required in ("artifact_class", "content_class", "risk_class", "reasons"):
+            if required not in rule:
+                raise _invalid(
+                    "reduction rule is missing a class field",
+                    f"reduction.policy.rules[{index}].{required}",
+                )
+    return JsonRuleReductionPolicy(
+        policy_id=str(raw.get("policy_id", "reduction-local")),
+        version=str(raw.get("version", "1.0.0")),
+        rules=tuple(rules),
+        default_eligible=bool(raw.get("default_eligible", True)),
+        default_artifact_class=str(raw.get("default_artifact_class", "unspecified")),
+        default_content_class=str(raw.get("default_content_class", "unspecified")),
+        default_risk_class=str(raw.get("default_risk_class", "unspecified")),
+        default_reasons=tuple(raw.get("default_reasons", ())),
+        policy_document=raw,
+    )
+
+
 def apply_reduction(
     records: tuple[Mapping[str, object], ...] | list[Mapping[str, object]],
     policy: object,
@@ -557,5 +620,7 @@ __all__ = [
     "apply_reduction",
     "assert_content_safe_plan",
     "build_reduction_plan",
+    "load_reduction_rule_pack",
+    "REDUCTION_RULES_KIND",
     "validate_reduction_decision",
 ]

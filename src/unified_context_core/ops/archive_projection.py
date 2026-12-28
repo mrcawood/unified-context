@@ -29,6 +29,7 @@ import shutil
 import time
 from typing import Mapping, Sequence
 
+from ..archive_reduction import archive_records, filter_archive_batch
 from ..config import load_config
 from ..connectors.base import ConnectorBatch, SystemClock
 from ..connectors.conversation_archive import (
@@ -47,7 +48,6 @@ from ..report_auth import (
 )
 from ..policy.reduction import (
     ReductionContext,
-    apply_reduction,
     assert_content_safe_plan,
     build_reduction_plan,
 )
@@ -716,39 +716,6 @@ def _citation_manifest(
     return result
 
 
-def _conversation_records(batch: ConnectorBatch) -> list[dict[str, object]]:
-    grouped: dict[str, list[object]] = {}
-    for turn in batch.turns:
-        grouped.setdefault(str(turn.session_id), []).append(turn)
-    records: list[dict[str, object]] = []
-    for session_id in sorted(grouped):
-        turns = sorted(
-            grouped[session_id],
-            key=lambda item: (
-                getattr(item, "turn_index", 0),
-                getattr(item, "turn_id", "") or "",
-            ),
-        )
-        first = turns[0]
-        text_parts = [
-            turn.prompt if getattr(turn, "prompt", "") else turn.summary
-            for turn in turns
-        ]
-        conversation = "\n".join(text_parts)
-        records.append(
-            {
-                "source_kind": "session",
-                "silo": str(getattr(first, "silo", "")),
-                "session_id": session_id,
-                "conversation": conversation,
-                "turn_count": len(turns),
-                "user_chars": sum(len(turn.prompt) for turn in turns),
-                "has_code": 1 if "```" in conversation else 0,
-            }
-        )
-    return records
-
-
 def _decisions_for(
     records: Sequence[Mapping[str, object]],
     reduction_policy: object,
@@ -866,7 +833,7 @@ def _preflight(
             "collected archive revision does not match the manifest",
             field_name="manifest",
         )
-    records = _conversation_records(batch)
+    records = archive_records(batch)
     decisions = _decisions_for(
         records,
         reduction_policy,
@@ -1147,7 +1114,7 @@ def _build_generation(
             "collected archive revision does not match the manifest",
             field_name="manifest",
         )
-    records = _conversation_records(batch)
+    records = archive_records(batch)
     if not authorize_reduction:
         # Preserve the reduction operator gate: no enforcement without
         # explicit authorization.
@@ -1166,22 +1133,15 @@ def _build_generation(
         str(record["session_id"]): reduction_policy.decide(record, context)  # type: ignore[attr-defined]
         for record in records
     }
-    kept_records, _applied_plan = apply_reduction(
-        records,
+    reduction_outcome = filter_archive_batch(
+        batch,
         reduction_policy,
-        enabled=True,
-        dry_run=False,
-        operator_authorized=True,
-        max_reason_samples=getattr(config.reduction, "max_reason_samples", 0),
         silo=projection_config.silo,
         source_instance=source_id,
-        source_kind="session",
+        max_reason_samples=getattr(config.reduction, "max_reason_samples", 0),
+        records=records,
     )
-    included_ids = [
-        str(record["session_id"])
-        for record in kept_records
-        if isinstance(record, Mapping)
-    ]
+    included_ids = list(reduction_outcome.included_ids)
     included_set = set(included_ids)
     included_count = len(included_set)
     kept_decision_map = dict(decisions)
@@ -1205,48 +1165,9 @@ def _build_generation(
         for session_id in sorted(decisions)
         if session_id not in included_set
     ]
-    filtered_turns = tuple(
-        turn for turn in batch.turns if turn.session_id in included_set
-    )
-    filtered_states = tuple(
-        state
-        for state in batch.session_states
-        if state.session_id in included_set
-    )
-    filtered_conflicts = tuple(
-        conflict
-        for conflict in batch.session_conflicts
-        if conflict.session_id in included_set
-    )
-    excluded_count = len(records) - included_count
-    counters = replace(
-        batch.counters,
-        scanned=len(records),
-        indexed=len(filtered_turns),
-        skipped=batch.counters.skipped + excluded_count,
-    )
-    filtered_state = replace(
-        batch.state,
-        record_count=len(filtered_turns),
-        counters=counters,
-    )
-    stats = dict(batch.stats)
-    stats.update(
-        {
-            "conversations": included_count,
-            "turns": len(filtered_turns),
-            "reduction_excluded_conversations": excluded_count,
-        }
-    )
-    filtered_batch = replace(
-        batch,
-        turns=filtered_turns,
-        state=filtered_state,
-        session_states=filtered_states,
-        session_conflicts=filtered_conflicts,
-        counters=counters,
-        stats=stats,
-    )
+    excluded_count = reduction_outcome.excluded_count
+    filtered_turns = reduction_outcome.batch.turns
+    filtered_batch = reduction_outcome.batch
     planner = StorageBuildPlanner(silo=projection_config.silo)
     plan = planner.plan(
         (),

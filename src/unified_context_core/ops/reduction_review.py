@@ -13,11 +13,10 @@ import os
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from ..errors import CoreError, ErrorCode
 from ..policy.reduction import (
-    JsonRuleReductionPolicy,
     apply_reduction,
     assert_content_safe_plan,
+    load_reduction_rule_pack,
 )
 
 KIND = "reduction-rules"
@@ -25,54 +24,6 @@ REVIEW_KIND = "reduction-dry-run-review"
 SCHEMA_VERSION = "1.0.0"
 PENDING_OPERATOR_REVIEW = "PENDING_OPERATOR_REVIEW"
 REVIEWED = "REVIEWED"
-
-
-def _error(message: str, field_name: str, reason: str = "REDUCTION_POLICY_INVALID") -> CoreError:
-    return CoreError(
-        ErrorCode.POLICY_VIOLATION,
-        message,
-        field_name=field_name,
-        reason=reason,
-    )
-
-
-def load_reduction_rule_pack(path: str | Path) -> JsonRuleReductionPolicy:
-    """Load a reduction rule pack JSON document as ``JsonRuleReductionPolicy``."""
-
-    target = Path(path)
-    if not target.is_file() or target.is_symlink():
-        raise _error("reduction rule pack must be a regular file", "reduction.policy", "REDUCTION_POLICY_UNAVAILABLE")
-    try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise _error("reduction rule pack is not valid JSON", "reduction.policy") from exc
-    if not isinstance(raw, Mapping):
-        raise _error("reduction rule pack must be an object", "reduction.policy")
-    if raw.get("kind") != KIND:
-        raise _error("document is not a reduction rule pack", "reduction.policy.kind")
-    rules = raw.get("rules")
-    if not isinstance(rules, list) or not rules:
-        raise _error("reduction rule pack must define rules", "reduction.policy.rules")
-    for index, rule in enumerate(rules):
-        if not isinstance(rule, Mapping):
-            raise _error("reduction rule must be an object", f"reduction.policy.rules[{index}]")
-        for required in ("artifact_class", "content_class", "risk_class", "reasons"):
-            if required not in rule:
-                raise _error(
-                    "reduction rule is missing a class field",
-                    f"reduction.policy.rules[{index}].{required}",
-                )
-    return JsonRuleReductionPolicy(
-        policy_id=str(raw.get("policy_id", "reduction-local")),
-        version=str(raw.get("version", "1.0.0")),
-        rules=tuple(rules),
-        default_eligible=bool(raw.get("default_eligible", True)),
-        default_artifact_class=str(raw.get("default_artifact_class", "unspecified")),
-        default_content_class=str(raw.get("default_content_class", "unspecified")),
-        default_risk_class=str(raw.get("default_risk_class", "unspecified")),
-        default_reasons=tuple(raw.get("default_reasons", ())),
-        policy_document=raw,
-    )
 
 
 def _validate_live_dry_run(value: str | None) -> str:
