@@ -75,3 +75,58 @@ def test_missing_secret_provider_fails_closed_without_content() -> None:
     payload = json.dumps([violation.to_dict() for violation in violations])
     assert secret not in payload
     assert violations[0].rule_id == "residual-secret-shape"
+
+
+def test_scan_ignores_newline_escaped_short_assignment() -> None:
+    policy = GenericPolicy()
+    record = {
+        "turns": [
+            {
+                "role": "user",
+                "content": "token:\nfoo\nthen\nmore\nlines",
+            }
+        ]
+    }
+    # Serializing this mapping escapes newlines into two-character runs and
+    # joins the short lines into one long non-whitespace secret-shaped match.
+    assert policy.scan(record, None) == ()
+
+
+def test_scan_ignores_serialized_boundary_false_positive() -> None:
+    policy = GenericPolicy()
+    record = {
+        "token_count": 12345678,
+        "token_value": "ordinarytext12345",
+        "metadata": {"note": "plain"},
+    }
+    assert policy.scan(record, None) == ()
+
+
+def test_scan_still_detects_secret_shaped_values_and_keys() -> None:
+    policy = GenericPolicy()
+    shape = "password = supersecretvalue"
+    assert [violation.rule_id for violation in policy.scan({"body": shape}, None)] == [
+        "residual-secret-shape"
+    ]
+    assert [
+        violation.rule_id
+        for violation in policy.scan({"password=supersecretvalue": "plain"}, None)
+    ] == ["residual-secret-shape"]
+    assert [
+        violation.rule_id
+        for violation in policy.scan({"items": [{"note": shape}]}, None)
+    ] == ["residual-secret-shape"]
+
+
+def test_scan_still_detects_known_secret_in_values_and_keys() -> None:
+    policy = GenericPolicy()
+    known = "known-secret-value-not-matched-by-shape-rules"
+    provider = secret_provider(known)
+    assert [
+        violation.rule_id
+        for violation in policy.scan({"body": f"prefix {known} suffix"}, provider)
+    ] == ["known-secret-residual"]
+    assert [
+        violation.rule_id for violation in policy.scan({known: "plain"}, provider)
+    ] == ["known-secret-residual"]
+    assert policy.scan({"body": "clean"}, provider) == ()
