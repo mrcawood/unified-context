@@ -578,6 +578,93 @@ def _canonical_record_id(
     return value  # type: ignore[return-value]
 
 
+def _redact_turn_fields(
+    policy: object,
+    secrets: object,
+    *,
+    silo: str,
+    source_instance: str,
+    field_name: str,
+    payload: Mapping[str, object],
+) -> Mapping[str, object]:
+    """Fail-closed policy redaction for archive turn text fields."""
+
+    from ..policy.base import RedactionContext
+
+    redact = getattr(policy, "redact", None)
+    if not callable(redact):
+        raise _error(
+            "POLICY_REDACTION_UNAVAILABLE",
+            "policy pack does not provide archive turn redaction",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    result = redact(
+        payload,
+        RedactionContext(
+            silo=silo,
+            source_instance=source_instance,
+            source_kind="session",
+            field_path=field_name,
+        ),
+    )
+    redacted = dict(result.record)
+    if not bool(getattr(result, "safe", False)):
+        raise _error(
+            "POLICY_UNSAFE_RECORD",
+            "policy marked the redacted archive turn unsafe",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    scan = getattr(policy, "scan", None)
+    if callable(scan) and scan(redacted, secrets):
+        raise _error(
+            "POLICY_LEAK_DETECTED",
+            "redacted archive turn failed the policy scan",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    return redacted
+
+
+def _redacted_string(
+    record: Mapping[str, object],
+    key: str,
+    *,
+    field_name: str,
+    source_instance: str,
+) -> str:
+    value = record.get(key)
+    if not isinstance(value, str):
+        raise _error(
+            "POLICY_REDACTION_INVALID",
+            "policy redaction produced an invalid archive turn field",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    return value
+
+
+def _redacted_string_tuple(
+    record: Mapping[str, object],
+    key: str,
+    *,
+    field_name: str,
+    source_instance: str,
+) -> tuple[str, ...]:
+    value = record.get(key)
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(item, str) for item in value
+    ):
+        raise _error(
+            "POLICY_REDACTION_INVALID",
+            "policy redaction produced an invalid archive turn field",
+            field_name=field_name,
+            source_instance=source_instance,
+        )
+    return tuple(value)
+
+
 def _record_attachments(
     record: Mapping[str, object],
     *,
@@ -994,12 +1081,12 @@ class ConversationArchiveConnector:
                             turn_id=turn_id,
                         )
                         if role == "user":
-                            prompt = text
-                            summary = ""
+                            raw_prompt = text
+                            raw_summary = ""
                             record_user_chars += len(text)
                         else:
-                            prompt = ""
-                            summary = text
+                            raw_prompt = ""
+                            raw_summary = text
                             if role == "assistant":
                                 record_assistant_chars += len(text)
                         record_roles[role] += 1
@@ -1014,6 +1101,23 @@ class ConversationArchiveConnector:
                             _record_identifier(turn_id, "turn_id"),
                             _record_identifier(citation.format(), "archive_citation"),
                         )
+                        # Canonical metadata (char counts, content_hash, citation)
+                        # is computed from raw archive text; only the emitted
+                        # Turn text-bearing fields pass through policy redaction.
+                        redacted_fields = _redact_turn_fields(
+                            request.policy,
+                            request.secrets,
+                            silo=request.silo,
+                            source_instance=source.id,
+                            field_name=field_name,
+                            payload={
+                                "title": title,
+                                "prompt": raw_prompt,
+                                "summary": raw_summary,
+                                "artifacts": list(attachment_refs),
+                                "files": [],
+                            },
+                        )
                         conversation_turns.append(
                             Turn(
                                 REDACTED,
@@ -1025,11 +1129,36 @@ class ConversationArchiveConnector:
                                 session_id=source_id,
                                 turn_index=index,
                                 timestamp=timestamp,
-                                title=title,
-                                prompt=prompt,
-                                summary=summary,
-                                files=(),
-                                artifacts=attachment_refs,
+                                title=_redacted_string(
+                                    redacted_fields,
+                                    "title",
+                                    field_name=f"{field_name}.title",
+                                    source_instance=source.id,
+                                ),
+                                prompt=_redacted_string(
+                                    redacted_fields,
+                                    "prompt",
+                                    field_name=f"{field_name}.prompt",
+                                    source_instance=source.id,
+                                ),
+                                summary=_redacted_string(
+                                    redacted_fields,
+                                    "summary",
+                                    field_name=f"{field_name}.summary",
+                                    source_instance=source.id,
+                                ),
+                                files=_redacted_string_tuple(
+                                    redacted_fields,
+                                    "files",
+                                    field_name=f"{field_name}.files",
+                                    source_instance=source.id,
+                                ),
+                                artifacts=_redacted_string_tuple(
+                                    redacted_fields,
+                                    "artifacts",
+                                    field_name=f"{field_name}.artifacts",
+                                    source_instance=source.id,
+                                ),
                                 low_value=role not in {"user", "assistant"},
                                 interrupted=False,
                                 identifiers=identifiers,

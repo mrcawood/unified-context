@@ -787,3 +787,158 @@ def test_fixture_projection_rollback_and_tombstone_canary(
         assert len(reader.get_session("silo-a", "archive-conv-002")) == 2
     finally:
         reader.close()
+
+
+def test_turn_text_is_policy_redacted_before_indexing_and_post_build_scan_passes(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    profile = load_profile("generic-v1")
+    archive = _copy_archive(repo_root, tmp_path)
+    manifest = _manifest(archive)
+    relative = "canonical/conversations-000.jsonl"
+    record = _records(archive, relative)[0]
+    secret = "ghp_" + "A1b2C3d4" * 4
+    record["title"] = f"{secret} Synthetic Archive Conversation One"
+    record["turns"][0]["text"] += f" token {secret} must be redacted."
+    record["turns"][1]["text"] += f" assigned {secret} must be redacted."
+    record["attachments"] = [
+        {
+            "asset_pointer": f"file-service://{secret}",
+            "ref": f"{secret}-attachment.bin",
+            "file_id": secret,
+            "scheme": "file-service",
+            "content_type": "application/octet-stream",
+            "size_bytes": 12,
+        }
+    ]
+    # Canonical metadata stays bound to the raw archive payload.
+    digest = hashlib.sha256()
+    user_chars = 0
+    assistant_chars = 0
+    for turn in record["turns"]:
+        role = str(turn["role"])
+        text = str(turn["text"])
+        digest.update(role.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(text.encode("utf-8"))
+        digest.update(b"\0")
+        if role == "user":
+            user_chars += len(text)
+        elif role == "assistant":
+            assistant_chars += len(text)
+    record["user_text_chars"] = user_chars
+    record["assistant_text_chars"] = assistant_chars
+    record["text_chars"] = user_chars + assistant_chars
+    record["content_hash"] = digest.hexdigest()
+    _write_shard_and_manifest(archive, manifest, {relative: [record]})
+    manifest = _manifest(archive)
+    manifest["counts"]["attachments_referenced"] = 1
+    manifest["counts"]["attachments_resolved"] = 1
+    manifest["counts"]["attachments_unresolved"] = 0
+    (archive / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    )
+    assert secret in (archive / relative).read_text(encoding="utf-8")
+
+    batch = _collect(archive)
+    session_turns = [
+        turn for turn in batch.turns if turn.session_id == "archive-conv-001"
+    ]
+    assert len(session_turns) == 4
+    user_turn = session_turns[0]
+    assistant_turn = session_turns[1]
+    assert secret not in user_turn.title
+    assert "[REDACTED" in user_turn.title
+    assert secret not in user_turn.prompt
+    assert "[REDACTED" in user_turn.prompt
+    assert secret not in assistant_turn.summary
+    assert "[REDACTED" in assistant_turn.summary
+    assert user_turn.artifacts
+    assert all(secret not in ref for ref in user_turn.artifacts)
+    assert all("[REDACTED" in ref for ref in user_turn.artifacts)
+    assert user_turn.content_sha256 == record["content_hash"]
+    assert user_turn.turn_id == "node-001-u1"
+    citations = [
+        item.value
+        for item in user_turn.identifiers
+        if item.kind == "archive_citation"
+    ]
+    assert len(citations) == 1
+    parsed_citation = ArchiveCitation.parse(citations[0])
+    assert parsed_citation.record_id == "archive-conv-001"
+    assert parsed_citation.turn_id == "node-001-u1"
+    state = next(
+        item
+        for item in batch.session_states
+        if item.session_id == "archive-conv-001"
+    )
+    assert state.content_sha256 == record["content_hash"]
+
+    work = tmp_path / "work"
+    work.mkdir()
+    config = _config(work, archive)
+    path = _build_generation(profile, batch, work, "archive-redaction", config)
+    reader = SQLiteIndexReader(path, policy=profile.policy)
+    try:
+        built_turns = reader.all_turns()
+        assert len(built_turns) == 6
+        rendered = json.dumps(
+            [turn.to_dict() for turn in built_turns], sort_keys=True
+        )
+        for fragment in (secret, "ghp_", "A1b2C3d4"):
+            assert fragment not in rendered
+        built_user = next(
+            turn for turn in built_turns if turn.turn_id == "node-001-u1"
+        )
+        assert built_user.content_sha256 == record["content_hash"]
+        assert "[REDACTED" in built_user.prompt
+    finally:
+        reader.close()
+
+
+def test_turn_redaction_fails_closed_on_unsafe_result_or_scan_violation(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from unified_context_core.policy.base import RedactionResult, Violation
+
+    base_policy = load_profile("generic-v1").policy
+
+    class _UnsafePolicy:
+        def redact(self, record, context):
+            result = base_policy.redact(record, context)
+            return RedactionResult(
+                record=result.record,
+                replacement_count=result.replacement_count,
+                applied_rule_ids=result.applied_rule_ids,
+                safe=False,
+            )
+
+        def __getattr__(self, name):
+            return getattr(base_policy, name)
+
+    class _LeakyScanPolicy:
+        def scan(self, record, secrets):
+            return (
+                Violation(
+                    rule_id="residual-secret-shape",
+                    field_path="record",
+                    message="synthetic residual",
+                ),
+            )
+
+        def __getattr__(self, name):
+            return getattr(base_policy, name)
+
+    source = _source(_archive_fixture(repo_root))
+    for policy, expected_reason in (
+        (_UnsafePolicy(), "POLICY_UNSAFE_RECORD"),
+        (_LeakyScanPolicy(), "POLICY_LEAK_DETECTED"),
+    ):
+        with pytest.raises(CoreError) as excinfo:
+            collect_source(
+                source,
+                silo="silo-a",
+                policy=policy,
+                limits=LimitsConfig(),
+            )
+        assert excinfo.value.reason == expected_reason
