@@ -21,14 +21,12 @@ plans are tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - [Deployment](docs/DEPLOYMENT.md) — clean checkout to running retrieval, including MCP client wiring and rollback.
 - [Adapters](docs/ADAPTER-AUTHORING.md) — adapter contract, `firstparty.kb`, `firstparty.cursor`, and the Hermes boundary.
 - [Screening](docs/SCREENING.md) — shared sensitivity engine and strict/balanced/permissive presets.
-- [Validation](docs/GOLDEN-HARNESS-RUNBOOK.md) — golden sets, parity scoring, and runbook; see also [retrieval efficiency acceptance](docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md).
+- [Deployment validation](docs/DEPLOYMENT-VALIDATION.md) — new-deployment runbook for accuracy, performance, security canaries, and restore checks.
+- [Golden harness](docs/GOLDEN-HARNESS-RUNBOOK.md) — golden sets and parity scoring; see also [retrieval efficiency acceptance](docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md).
 - [Operations](docs/OPERATIONS.md) — release build, runtime operation, backups, restore drills, scheduled indexing, and policy tooling.
 - [Security](docs/SECURITY.md) — transport, authentication/authorization, audit, storage controls, and sanitizer scanning.
 - [Compatibility](docs/COMPATIBILITY.md) — distribution, runtime, schema, and contract compatibility matrix.
 - [Roadmap](docs/ROADMAP.md) — work packages, status notes, and open decisions.
-
-A consolidated deployment validation runbook (`docs/DEPLOYMENT-VALIDATION.md`)
-is roadmap-tracked; see [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 Earlier work packages built the repository around a portable, backend-neutral
 contract/config/identity core for the unified-context abstraction. WP-01 was

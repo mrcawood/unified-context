@@ -11,7 +11,7 @@ Related documents:
 
 - `docs/SCREENING.md` — shared screening engine, presets, detector categories, and guardrails.
 - `docs/ADAPTER-AUTHORING.md` — adapter contract, first-party adapters, unsupported inputs.
-- `docs/DEPLOYMENT-VALIDATION.md` — roadmap-tracked consolidated validation runbook (see `docs/ROADMAP.md`; use the sequence in this guide and the existing runbooks until it lands).
+- `docs/DEPLOYMENT-VALIDATION.md` — consolidated validation and performance runbook for a new deployment.
 - `docs/OPERATIONS.md` — runtime operation, releases, backups, restore drills, scheduled indexing, policy tooling.
 - `docs/MCP-ADAPTER.md` — MCP adapter package, tool disposition, auth/audit, operator apply and rollback.
 
@@ -372,10 +372,10 @@ under `state/reports/`. CI runs the synthetic portions automatically.
 8. **Restore and rollback checks:** run the non-destructive restore drill
    (`ops restore-drill`, see `docs/OPERATIONS.md`) and record results.
 
-The roadmap tracks a consolidated `docs/DEPLOYMENT-VALIDATION.md` runbook
-(see `docs/ROADMAP.md`). Until it is authored, use this sequence together
-with `docs/GOLDEN-HARNESS-RUNBOOK.md`,
-`docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md`, and `docs/OPERATIONS.md`.
+Use the consolidated `docs/DEPLOYMENT-VALIDATION.md` runbook for the complete
+accuracy, performance, security-canary, and restore procedure, together with
+`docs/GOLDEN-HARNESS-RUNBOOK.md`, `docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md`,
+and `docs/OPERATIONS.md`.
 
 ## 9. Rollback
 
