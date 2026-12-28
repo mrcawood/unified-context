@@ -302,6 +302,9 @@ def build_parser() -> argparse.ArgumentParser:
     from .ops.commands import add_ops_parser
 
     add_ops_parser(subparsers)
+    from .telemetry.commands import add_telemetry_parser
+
+    add_telemetry_parser(subparsers)
     return parser
 
 
@@ -791,10 +794,13 @@ def _index_plan(args: argparse.Namespace) -> int:
     else:
         publication_status = "CURRENT"
     combined_warnings = list(dict.fromkeys([*gate_warnings, *plan.warnings]))
+    fingerprint_effective = {
+        key: value for key, value in loaded.effective.items() if key != "telemetry"
+    }
     payload = {
         "dry_run": True,
         "config_fingerprint": hashlib.sha256(
-            json.dumps(loaded.effective, sort_keys=True).encode()
+            json.dumps(fingerprint_effective, sort_keys=True).encode()
         ).hexdigest(),
         "source_modes": dict(plan.source_modes),
         "sources": source_entries,
@@ -2467,6 +2473,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .ops.commands import run_ops_command
 
         return run_ops_command(args)
+
+    if args.command == "telemetry":
+        from .telemetry.commands import run_telemetry_command
+
+        return run_telemetry_command(args)
 
     parser.error("unsupported command")
     return 2

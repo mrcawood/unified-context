@@ -1,0 +1,212 @@
+# Telemetry event log and soak status
+
+The telemetry subsystem is a local, content-free event history for retrieval,
+index lifecycle, golden evaluations, and operations events.  It is disabled by
+default and is portable across deployments.  SQLite in WAL mode is the core
+store.  A deployment may add another sink later without changing event
+contracts.
+
+## Event model
+
+Every event is a strict JSON object with schema version `1.0.0`.  Unknown keys,
+overlong values, free-text fields, paths, URIs, and secret-shaped values are
+rejected.
+
+Envelope fields:
+
+- `schema_version`: `1.0.0`
+- `event_id`: lowercase UUID, unique per event
+- `event_type`: `retrieval`, `index`, `evaluation`, or `ops`
+- `ts`: UTC ISO 8601 timestamp with timezone
+- `epoch_id`: open steady-state epoch id at write time, or null
+- `build_id`: active generation id when applicable
+- `policy_fingerprint`, `config_fingerprint`: optional 64-character lowercase hex
+- `key_id`: HMAC key id when `query_fingerprint` is present, else null
+- `status`: bounded status value
+- `error_code`: bounded error code or null
+
+Event-specific fields are allowlisted per family:
+
+- Retrieval: `client`, `tool`, `outcome`, `route`, `route_policy`, `verbosity`,
+  `limit`, `query_fingerprint`, `latency_ms`, `cache_state`, `degraded`,
+  `result_count`, `strength_summary`, and `source_instance_count`.
+- Index: `action`, `cycle_id`, `duration_ms`, `document_count`, `chunk_count`,
+  `source_count`, `activated`, and `pruned_count`.
+- Evaluation: `run_id`, `golden_id`, `golden_status`, `mode`, `route_policy`,
+  `scale_label`, `production_claim`, `target_chunks`, `actual_chunks`,
+  `scale_satisfied`, `comparable_declared_count`, `comparable_executed`,
+  `queries_executed`, `degraded_queries`, `gate_status`, `gate_checks`,
+  `recall_at_10`, `ndcg_at_10`, `precision_at_10`, `latency_p95_ms`,
+  `leak_count`, and `negative_false_positive_rate`.
+- Ops: `action`, `duration_ms`, `receipt_fingerprint`, and
+  `artifact_fingerprint`.
+
+Evaluation detail rows live in `telemetry_eval_query` and allow only `query_id`,
+`status`, `route_reason_code`, `warning_codes`, `matched_expected`,
+`first_relevant_rank`, `recall_at_10`, `ndcg_at_10`, and `latency_ms`.
+Warning codes and route reason codes are bounded allowlists.  There is no free
+text note, error message, query text, document title, URI, path, or result body
+field.
+
+## Configuration
+
+Add a validated `telemetry` block to the core config:
+
+```json
+{
+  "telemetry": {
+    "enabled": false,
+    "path": "<data-dir>/telemetry/events.db",
+    "queue_size": 2048,
+    "batch_size": 100,
+    "flush_seconds": 2.0,
+    "detail_retention_days": 30,
+    "evaluation_retention_days": 730,
+    "rollup_retention_days": 365,
+    "max_detail_bytes": 536870912,
+    "probe_min_chunks": null,
+    "key_file": "<config-dir>/telemetry-key.json"
+  }
+}
+```
+
+`telemetry.path` is required when telemetry is enabled.  Relative paths resolve
+against the config file.  `key_file` may name a private key file or use an
+`env:NAME` reference.  Telemetry settings are excluded from retrieval and index
+`config_fingerprint` values and candidate cache keys, so changing telemetry
+settings does not invalidate retrieval cache entries or active index policy
+identity.
+
+## HMAC query fingerprints
+
+Query fingerprints use HMAC-SHA256 over normalized query text (NFKC, casefold,
+and collapsed whitespace).  Fingerprints are only written when a key is loaded.
+The `key_id` accompanies every fingerprint.
+
+A key file must be a private regular non-symlink file with no group or world
+permission bits and contain 32 bytes of key material as raw bytes, hex, or
+base64.  A JSON key ring may hold an active key id plus historical key ids for
+rotation:
+
+```json
+{
+  "active": "key-current",
+  "keys": {
+    "key-current": "<hex or base64 32-byte key>",
+    "key-previous": "<hex or base64 32-byte key>"
+  }
+}
+```
+
+Raw key files derive a stable `key-<digest-prefix>` id.  If telemetry is enabled
+and the configured key file is missing, unreadable, unsafe, or invalid, the sink
+stays disabled with a visible health code and retrieval continues without
+fingerprints or raw query fallback.
+
+## Write path
+
+- `NullTelemetrySink` is the default when telemetry is disabled.
+- Retrieval calls `record_retrieval_event`, which validates the event and places
+  it on a bounded in-memory queue.  A background worker flushes batches of
+  `batch_size` events or after `flush_seconds`.  Queue overflow drops the new
+  event and increments the drop counter.  Write failures increment the failure
+  counter.  Retrieval continues in both cases.
+- Index and ops events use a synchronous single-event write.  Failure is
+  reported through counters and the event is not stored; the caller continues.
+- Evaluation events use `write_evaluation`, a synchronous transaction that
+  stores the aggregate event and optional per-query rows from one connection.
+  A failed write raises `TelemetryWriteError` (or `TelemetryDisabledError` when
+  telemetry is disabled and the write is required) so golden and soak runs fail
+  closed.  Success is verified by reading the event id back before returning.
+
+SQLite uses WAL mode, `synchronous=NORMAL`, explicit `BEGIN IMMEDIATE`
+transactions, and a short `busy_timeout`.  Multiple processes may write; async
+retrieval batches fail open while evaluation writes fail closed on contention.
+Counter persistence is best effort in `telemetry_meta`.
+
+## Storage schema
+
+The event log database schema is independent of the index storage schema:
+
+- `telemetry_event`: retrieval, index, evaluation, and ops events
+- `telemetry_eval_query`: per-query evaluation metrics
+- `telemetry_epoch`: open and closed soak epoch rules
+- `telemetry_soak_day`: durable per-epoch day summaries
+- `telemetry_daily_rollup`: daily aggregates by event family and build
+- `telemetry_meta`: schema version, counters, retention state
+
+Indexes cover `(ts)`, `(event_type, ts)`, `(epoch_id, event_type, ts)`,
+`(build_id, ts)`, and `(epoch_id, day)`.  Only one epoch may be open.
+
+## CLI
+
+```bash
+unified-context-core telemetry status --config <config.json> --json
+unified-context-core telemetry summary --config <config.json> --json
+unified-context-core telemetry rollup --config <config.json> --day <YYYY-MM-DD> --json
+unified-context-core telemetry prune --config <config.json> --json
+unified-context-core telemetry epoch start --config <config.json> \
+  --label <token> --build-id <build-id> --golden-id <golden-id> \
+  --golden-status PROVISIONAL --mode hybrid \
+  --route-policy lexical_first_hybrid_conceptual \
+  --target-chunks <n> --required-comparable-count <n> --json
+unified-context-core telemetry epoch close --config <config.json> --epoch current --json
+unified-context-core telemetry epoch list --config <config.json> --json
+unified-context-core telemetry soak-status --config <config.json> --epoch current --json
+```
+
+`--db <path>` overrides the configured database path.  `soak-status` accepts
+`--epoch current` for the open epoch or `--epoch <id>` for historical closed
+epochs.
+
+## Soak eligibility
+
+`telemetry.soak_status` and `evaluate_soak_eligibility` apply the same rules.
+An evaluation event is eligible for an epoch only when all of these hold:
+
+- `gate_status` is `PASS`
+- `golden_id` equals the epoch golden id
+- `golden_status` is `PROVISIONAL` or `FROZEN` (never `SEED`), and meets the
+  epoch required status
+- `mode` and `route_policy` match the epoch
+- `scale_label` is `production`; `synthetic`, `unknown`, and `derived` are
+  excluded from steady-state soak credit
+- `production_claim` and `scale_satisfied` are true when required by the epoch
+- `comparable_declared_count` meets the epoch requirement and
+  `comparable_executed` equals `comparable_declared_count`
+- `degraded_queries` is zero for hybrid and lexical-first modes
+- `build_id` equals the epoch `steady_state_build_id`
+
+Closed epochs are queried by stored epoch row and remain queryable after detail
+pruning.  Soak status reports counts for pass, fail, excluded, synthetic,
+golden-status, scale-mismatch, and build-mismatch runs, first and last run
+timestamps, recent golden metrics, live retrieval rollups, and telemetry health
+(write failures, drops, truncation, and epoch completeness).  The query reports
+thresholds as data and does not change retirement state.
+
+## Retention and rollups
+
+- Retrieval detail: retain `detail_retention_days` (default 30) and cap total
+  retrieval detail bytes at `max_detail_bytes` (default 512 MiB).  The byte cap
+  prunes oldest retrieval detail first, records `detail_truncated`, and reports
+  the retained span.
+- Evaluation runs and per-query rows: retain `evaluation_retention_days`
+  (default 730).  These rows are exempt from the detail byte cap.
+- `telemetry_daily_rollup`: retain `rollup_retention_days` (default 365).
+- `telemetry_soak_day` and epoch rows are never pruned automatically.
+
+Rollup and soak-day derivation is idempotent per day: re-running replaces that
+day's derived rows.  Rollup percentiles use nearest-rank p50 and p95 over
+retrieval `latency_ms`.  Error rate counts error and timeout status or outcome;
+degraded rate counts degraded status or the retrieval degraded flag; cache hit
+ratio is hits divided by hits, misses, and partial states; route counts map
+bounded route values to counts.  Golden metrics are averages over non-null
+evaluation event fields, with leak counts summed.  Drop and write-failure
+counters for a day are stored in a `telemetry` family row.
+
+## Portability and privacy
+
+Core code and documentation contain no deployment host names or absolute
+deployment paths.  Telemetry files stay outside git and use private permissions.
+Do not add telemetry to source dumps or backup staging unless the operator
+explicitly requests it.  Rollup exports are compact and content-free.

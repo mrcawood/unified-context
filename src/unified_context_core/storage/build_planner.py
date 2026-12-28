@@ -444,6 +444,12 @@ def metadata_for_plan(
     """Construct the complete metadata record for a planned generation."""
 
     config_payload = config.to_dict()  # type: ignore[attr-defined]
+    if hasattr(config, "to_fingerprint_dict"):
+        config_payload = config.to_fingerprint_dict()  # type: ignore[attr-defined]
+    else:
+        config_payload = {
+            key: value for key, value in config_payload.items() if key != "telemetry"
+        }
     config_fingerprint = hashlib.sha256(
         json.dumps(config_payload, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
