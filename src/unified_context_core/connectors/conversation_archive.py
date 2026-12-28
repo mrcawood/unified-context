@@ -23,7 +23,7 @@ messages and stable reason codes.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import hashlib
 import json
@@ -33,6 +33,10 @@ from typing import Mapping
 import unicodedata
 
 from .._version import TURN_SCHEMA_VERSION
+from ..archive_reduction import (
+    REDUCTION_POLICY_OPTION,
+    filter_archive_batch,
+)
 from ..errors import CoreError, ErrorCode
 from ..identity import (
     MAX_SESSION_ID_CHARS,
@@ -50,6 +54,7 @@ from ..models import (
     SourceState,
     Turn,
 )
+from ..policy.reduction import load_reduction_rule_pack
 from .base import (
     BUILD_MODES,
     DELTA,
@@ -755,6 +760,35 @@ class ConversationArchiveConnector:
                     field_name="source.options.mode",
                     source_instance=source.id,
                 )
+            reduction_policy: object | None = None
+            reduction_policy_fingerprint: str | None = None
+            if REDUCTION_POLICY_OPTION in options:
+                raw_policy_path = options.get(REDUCTION_POLICY_OPTION)
+                policy_field = f"source.options.{REDUCTION_POLICY_OPTION}"
+                if not isinstance(raw_policy_path, str) or not raw_policy_path.strip():
+                    raise _error(
+                        "REDUCTION_POLICY_INVALID",
+                        "conversation archive reduction policy must be a non-empty path",
+                        field_name=policy_field,
+                        source_instance=source.id,
+                    )
+                try:
+                    reduction_policy = load_reduction_rule_pack(raw_policy_path)
+                except CoreError as exc:
+                    reason = (
+                        exc.reason
+                        if isinstance(exc.reason, str) and exc.reason
+                        else "REDUCTION_POLICY_INVALID"
+                    )
+                    raise _error(
+                        reason,
+                        "conversation archive reduction policy is invalid",
+                        field_name=policy_field,
+                        source_instance=source.id,
+                    ) from None
+                reduction_policy_fingerprint = (
+                    reduction_policy.describe().fingerprint  # type: ignore[attr-defined]
+                )
             try:
                 root = Path(source.root).resolve(strict=True)
             except (FileNotFoundError, OSError):
@@ -1290,6 +1324,20 @@ class ConversationArchiveConnector:
                 skipped=tombstoned_sessions,
             )
             completeness = Completeness(complete=True, coverage="full")
+            checkpoint_payload: dict[str, object] = {
+                "source": source.id,
+                "connector": descriptor.id,
+                "connector_version": descriptor.version,
+                "policy": policy_fingerprint,
+                "root": str(root),
+                "options": options,
+                "manifest_sha256": manifest_sha256,
+                "shards": [shard.to_dict() for shard in shards],
+            }
+            if reduction_policy_fingerprint is not None:
+                checkpoint_payload["reduction_policy_fingerprint"] = (
+                    reduction_policy_fingerprint
+                )
             state = SourceState(
                 source_instance=source.id,
                 connector=descriptor.id,
@@ -1298,18 +1346,7 @@ class ConversationArchiveConnector:
                 started_at=started_at,
                 completed_at=completed_at,
                 watermark=manifest_sha256,
-                checkpoint_fingerprint=fingerprint_json(
-                    {
-                        "source": source.id,
-                        "connector": descriptor.id,
-                        "connector_version": descriptor.version,
-                        "policy": policy_fingerprint,
-                        "root": str(root),
-                        "options": options,
-                        "manifest_sha256": manifest_sha256,
-                        "shards": [shard.to_dict() for shard in shards],
-                    }
-                ),
+                checkpoint_fingerprint=fingerprint_json(checkpoint_payload),
                 record_count=len(turns_out),
                 error_codes=(),
                 refresh_owner=None,
@@ -1325,7 +1362,7 @@ class ConversationArchiveConnector:
             warnings = (
                 ("TOMBSTONED_SESSION_SKIPPED",) if tombstoned_sessions else ()
             )
-            return ConnectorBatch(
+            batch = ConnectorBatch(
                 documents=(),
                 turns=tuple(turns_out),
                 state=state,
@@ -1346,6 +1383,20 @@ class ConversationArchiveConnector:
                 mode=mode,
                 session_states=tuple(states_out),
             )
+            if reduction_policy is not None:
+                outcome = filter_archive_batch(
+                    batch,
+                    reduction_policy,
+                    silo=request.silo,
+                    source_instance=source.id,
+                )
+                reduced_stats = dict(outcome.batch.stats)
+                reduced_stats["reduction_enforced"] = 1
+                reduced_stats["reduction_policy_fingerprint"] = (
+                    reduction_policy_fingerprint or ""
+                )
+                batch = replace(outcome.batch, stats=reduced_stats)
+            return batch
 
 
 __all__ = [

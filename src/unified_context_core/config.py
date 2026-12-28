@@ -707,6 +707,19 @@ def _parse_source(
     options = _mapping(options_raw, f"{field_name}.options")
     # Options must remain JSON values; reject non-finite numbers early.
     json.dumps(options, allow_nan=False)
+    if "reduction_policy" in options:
+        policy_field = f"{field_name}.options.reduction_policy"
+        policy_value = options["reduction_policy"]
+        if not isinstance(policy_value, str) or not policy_value.strip():
+            _fail(
+                f"{policy_field} must be a non-empty path",
+                field_name=policy_field,
+                reason="REDUCTION_POLICY_INVALID",
+            )
+        options = dict(options)
+        options["reduction_policy"] = str(
+            _resolve_input_path(policy_value, base, policy_field)
+        )
 
     policy_ref = data.get("policy_ref")
     if policy_ref is not None:
