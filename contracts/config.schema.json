@@ -57,7 +57,7 @@
           "type": "integer"
         },
         "max_file_bytes": {
-          "maximum": 10485760,
+          "maximum": 67108864,
           "minimum": 1,
           "type": "integer"
         },
