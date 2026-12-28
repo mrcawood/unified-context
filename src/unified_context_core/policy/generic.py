@@ -140,6 +140,24 @@ def _contains_secret_shape(text: str) -> bool:
     return False
 
 
+def _iter_scan_text(value: object):
+    """Yield text leaves and mapping keys without serializing structure.
+
+    Scanning ``json.dumps`` output lets JSON syntax and escaped whitespace
+    synthesize secret-shaped runs that do not exist in any field value.
+    """
+
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for key, child in value.items():
+            yield str(key)
+            yield from _iter_scan_text(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _iter_scan_text(child)
+
+
 @dataclass(frozen=True)
 class GenericPolicy:
     """PolicyPack implementation driven entirely by constructor values."""
@@ -333,9 +351,19 @@ class GenericPolicy:
     def scan(
         self, record: Mapping[str, object], secrets: object
     ) -> tuple[Violation, ...]:
-        serialized = json.dumps(record, sort_keys=True, ensure_ascii=False)
+        secret_shape = False
+        contains = getattr(secrets, "contains_known_secret", None)
+        has_provider = callable(contains)
+        known_secret = False
+        for text in _iter_scan_text(record):
+            if not secret_shape and _contains_secret_shape(text):
+                secret_shape = True
+            if has_provider and not known_secret and contains(text):
+                known_secret = True
+            if secret_shape and (not has_provider or known_secret):
+                break
         violations: list[Violation] = []
-        if _contains_secret_shape(serialized):
+        if secret_shape:
             violations.append(
                 Violation(
                     rule_id="residual-secret-shape",
@@ -343,8 +371,7 @@ class GenericPolicy:
                     message="redacted record still contains a secret-shaped value",
                 )
             )
-        contains = getattr(secrets, "contains_known_secret", None)
-        if callable(contains) and contains(serialized):
+        if known_secret:
             violations.append(
                 Violation(
                     rule_id="known-secret-residual",

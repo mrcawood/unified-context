@@ -77,6 +77,19 @@ def test_policy_pack_redaction_extends_core_and_scans_residual(repo_root: Path) 
     assert pack.scan({"body": "Cookie: a=b"}, None)
 
 
+def test_policy_pack_scan_ignores_serialized_artifacts_and_flags_residuals(
+    repo_root: Path,
+) -> None:
+    pack = load_policy_pack(_pack_path(repo_root))
+    record = {
+        "turns": [{"content": "token:\nfoo\nthen\nmore\nlines"}],
+        "token_count": 12345678,
+    }
+    assert pack.scan(record, None) == ()
+    assert pack.scan({"body": "Cookie: ***"}, None)
+    assert pack.scan({"body": "password = supersecretvalue"}, None)
+
+
 def test_policy_pack_authority_tiers_demote_sessions_and_preserve_warnings(
     repo_root: Path,
 ) -> None:
