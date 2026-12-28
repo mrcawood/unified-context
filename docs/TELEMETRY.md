@@ -153,12 +153,27 @@ unified-context-core telemetry epoch start --config <config.json> \
   --target-chunks <n> --required-comparable-count <n> --json
 unified-context-core telemetry epoch close --config <config.json> --epoch current --json
 unified-context-core telemetry epoch list --config <config.json> --json
+unified-context-core telemetry import-legacy --config <config.json> \
+  --dual-run-log <DUAL_RUN_LOG_JSONL> --epoch-id pre-steady-state --json
 unified-context-core telemetry soak-status --config <config.json> --epoch current --json
 ```
 
 `--db <path>` overrides the configured database path.  `soak-status` accepts
 `--epoch current` for the open epoch or `--epoch <id>` for historical closed
-epochs.
+epochs.  `telemetry epoch import-legacy` is an equivalent form of
+`telemetry import-legacy` (alias `telemetry backfill-legacy`).
+
+## Legacy dual-run ledger import
+
+`telemetry import-legacy` reads an existing dual-run JSONL ledger read-only and
+stores its rows as individual evaluation events in a closed historical epoch
+(default id and label `pre-steady-state`).  The imported epoch is marked
+`soak_credit: false` and `eligible_for_new_soak_credit: false`.  It remains
+queryable through `soak-status --epoch pre-steady-state` for historical review,
+including derived soak-day rows, but it cannot add days or queries to a new
+open epoch.  The source ledger is never modified or appended to by the import
+path.  `golden dual-run-status` and the legacy `--dual-run-log` readiness input
+remain available for pre-telemetry evidence and rollback only.
 
 ## Soak eligibility
 
@@ -183,7 +198,25 @@ pruning.  Soak status reports counts for pass, fail, excluded, synthetic,
 golden-status, scale-mismatch, and build-mismatch runs, first and last run
 timestamps, recent golden metrics, live retrieval rollups, and telemetry health
 (write failures, drops, truncation, and epoch completeness).  The query reports
-thresholds as data and does not change retirement state.
+thresholds as data and does not change retirement state.  A closed
+pre-steady-state imported epoch reports its historical days and queries but
+carries `soak_credit: false` and `eligible_for_new_soak: false`.
+
+## Retirement readiness input
+
+`ops retirement-readiness` accepts `--telemetry-db <path> --epoch <id>` to
+derive the shadow gate from individual evaluation event rows for that epoch.
+It loads the stored epoch row and re-applies the shared eligibility function;
+it does not accept self-asserted soak totals.  The readiness report records the
+telemetry database path, epoch id and state, build id, event source hash,
+watermark, and eligibility counts.  The six readiness gates are unchanged.
+
+`--dual-run-log` and `--telemetry-db` are mutually exclusive; supplying both
+is rejected with `MIXED_SHADOW_EVIDENCE_INPUTS`.  `--epoch` requires
+`--telemetry-db`, and `--telemetry-db` requires `--epoch`.  A closed epoch can
+be supplied explicitly for historical review; a closed pre-steady-state epoch
+marked ineligible for soak credit does not satisfy the shadow gate.  Legacy
+`--dual-run-log` remains supported only for old evidence and rollback.
 
 ## Retention and rollups
 

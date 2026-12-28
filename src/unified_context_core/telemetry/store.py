@@ -7,6 +7,7 @@ read paths open short-lived connections with a bounded busy timeout.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 import math
 import os
@@ -24,9 +25,12 @@ from .errors import (
     TelemetryWriteError,
 )
 from .schema import (
+    GATE_STATUSES,
     GOLDEN_STATUSES,
     MODES,
+    SCALE_LABELS,
     TELEMETRY_SCHEMA_VERSION,
+    make_event,
     validate_eval_queries,
     validate_event,
 )
@@ -686,6 +690,14 @@ class TelemetryStore:
     # ------------------------------------------------------------------
     # Epochs
 
+    def _epoch_credit(self, epoch_id: str, label: str) -> bool:
+        if label == "pre-steady-state":
+            return False
+        marker = self.get_meta(f"epoch_soak_credit:{epoch_id}")
+        if marker == "ineligible":
+            return False
+        return True
+
     def _epoch_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         return {
             "epoch_id": row["epoch_id"],
@@ -704,6 +716,9 @@ class TelemetryStore:
             "required_comparable_count": int(row["required_comparable_count"]),
             "require_production_scale": bool(row["require_production_scale"]),
             "require_production_claim": bool(row["require_production_claim"]),
+            "soak_credit": self._epoch_credit(
+                str(row["epoch_id"]), str(row["label"])
+            ),
         }
 
     def open_epoch_id(self) -> str | None:
@@ -907,6 +922,257 @@ class TelemetryStore:
             return [self._epoch_dict(row) for row in rows]
         finally:
             connection.close()
+
+    def import_legacy_dual_run(
+        self,
+        records: Sequence[Mapping[str, Any]],
+        *,
+        epoch_id: str = "pre-steady-state",
+        label: str = "pre-steady-state",
+        ended_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Import historical dual-run JSONL rows into a closed epoch.
+
+        The imported epoch is closed and marked ineligible for new soak
+        credit.  Events remain queryable for historical review, and the source
+        ledger is read-only: this method only accepts already-loaded records.
+        """
+
+        if isinstance(records, (str, bytes)) or not isinstance(records, Sequence):
+            raise TelemetryValidationError(
+                "legacy records must be an array", field_name="records"
+            )
+        if not records:
+            raise TelemetryValidationError(
+                "legacy records must not be empty", field_name="records"
+            )
+        epoch_token = _token(epoch_id, "epoch_id", max_chars=96)
+        label_token = _token(label, "label", max_chars=64)
+        raw_records = list(records)
+        default_golden_id = "homelab-golden-v1"
+        default_build_id = "legacy-unknown-build"
+        for record in raw_records:
+            if not isinstance(record, Mapping):
+                raise TelemetryValidationError(
+                    "legacy record must be an object", field_name="records"
+                )
+            raw_golden = record.get("golden_id")
+            if (
+                isinstance(raw_golden, str)
+                and _GOLDEN_ID_RE.fullmatch(raw_golden) is not None
+            ):
+                default_golden_id = raw_golden
+                break
+        for record in raw_records:
+            index_info = record.get("index")
+            index_info = index_info if isinstance(index_info, Mapping) else {}
+            raw_build = index_info.get("build_id", record.get("build_id"))
+            if isinstance(raw_build, str) and _TOKEN_RE.fullmatch(raw_build) is not None:
+                default_build_id = raw_build
+                break
+        events = [
+            self._legacy_to_evaluation_event(
+                record,
+                index,
+                epoch_id=epoch_token,
+                default_golden_id=default_golden_id,
+                default_build_id=default_build_id,
+            )
+            for index, record in enumerate(raw_records)
+        ]
+        events.sort(key=lambda event: (event["ts"], event["run_id"]))
+        first_ts = events[0]["ts"]
+        last_ts = events[-1]["ts"]
+        ended = _normalize_utc(ended_at) if ended_at is not None else last_ts
+        build_ids = [event["build_id"] for event in events if event.get("build_id")]
+        steady_build = build_ids[0] if build_ids else default_build_id
+        golden_ids = [event["golden_id"] for event in events]
+        golden_id = golden_ids[0] if golden_ids else default_golden_id
+        mode = events[0].get("mode") or "hybrid"
+        route_policy = events[0].get("route_policy") or (
+            "lexical_only" if mode == "lexical" else "lexical_first_hybrid_conceptual"
+        )
+        comparable_counts = [
+            int(event.get("comparable_declared_count") or 0)
+            for event in events
+            if int(event.get("comparable_declared_count") or 0) > 0
+        ]
+        required_comparable = min(comparable_counts) if comparable_counts else 0
+        target_chunks = max(
+            [int(event.get("target_chunks") or 0) for event in events] or [0]
+        )
+        source_hash = hashlib.sha256(
+            "\n".join(_canonical_json(event) for event in events).encode("utf-8")
+        ).hexdigest()
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT 1 FROM telemetry_epoch WHERE epoch_id = ?", (epoch_token,)
+            ).fetchone()
+            if existing is not None:
+                raise TelemetryEpochError(
+                    "an epoch with this identifier already exists",
+                    code="TELEMETRY_EPOCH_OPEN",
+                )
+            connection.execute(
+                "INSERT INTO telemetry_epoch ("
+                "epoch_id, label, state, started_at, ended_at, steady_state_build_id, "
+                "config_fingerprint, policy_fingerprint, golden_id, required_golden_status, "
+                "required_mode, required_route_policy, target_chunks, required_comparable_count, "
+                "require_production_scale, require_production_claim"
+                ") VALUES (?, ?, 'closed', ?, ?, ?, NULL, NULL, ?, 'PROVISIONAL', ?, ?, ?, ?, 1, 1)",
+                (
+                    epoch_token,
+                    label_token,
+                    first_ts,
+                    ended,
+                    steady_build,
+                    golden_id,
+                    mode,
+                    route_policy,
+                    target_chunks,
+                    required_comparable,
+                ),
+            )
+            rows = [self._event_row(event) for event in events]
+            connection.executemany(
+                "INSERT INTO telemetry_event ("
+                "event_id, schema_version, event_type, ts, day, epoch_id, build_id, "
+                "policy_fingerprint, config_fingerprint, key_id, status, error_code, "
+                "payload, size_bytes"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+            now = _utc_now()
+            for key, value in (
+                (f"epoch_soak_credit:{epoch_token}", "ineligible"),
+                (f"legacy_backfill_source_hash:{epoch_token}", source_hash),
+            ):
+                connection.execute(
+                    "INSERT INTO telemetry_meta (key, value, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    (key, value, now),
+                )
+            connection.execute("COMMIT")
+        except TelemetryEpochError:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        except sqlite3.Error as exc:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise TelemetryWriteError(
+                "legacy dual-run import failed", code="TELEMETRY_WRITE_FAILED"
+            ) from exc
+        finally:
+            connection.close()
+        days = sorted({_day_from_ts(str(event["ts"])) for event in events})
+        for day_value in days:
+            self.derive_soak_day(epoch_token, day_value)
+        epoch = self.get_epoch(epoch_token)
+        return {
+            "status": "IMPORTED",
+            "epoch": epoch,
+            "epoch_id": epoch_token,
+            "records_imported": len(events),
+            "days": days,
+            "source_hash": source_hash,
+            "first_run": first_ts,
+            "last_run": last_ts,
+            "soak_credit": False,
+            "eligible_for_new_soak_credit": False,
+            "legacy_ledger_read_only": True,
+        }
+
+    def _legacy_to_evaluation_event(
+        self,
+        record: Mapping[str, Any],
+        index: int,
+        *,
+        epoch_id: str,
+        default_golden_id: str,
+        default_build_id: str,
+    ) -> dict[str, Any]:
+        scale = record.get("scale")
+        scale = scale if isinstance(scale, Mapping) else {}
+        index_info = record.get("index")
+        index_info = index_info if isinstance(index_info, Mapping) else {}
+        ts = record.get("timestamp", record.get("ts"))
+        raw_golden = record.get("golden_id")
+        golden_id = (
+            raw_golden
+            if isinstance(raw_golden, str)
+            and _GOLDEN_ID_RE.fullmatch(raw_golden) is not None
+            else default_golden_id
+        )
+        golden_status = record.get("golden_status")
+        if golden_status not in GOLDEN_STATUSES:
+            golden_status = "SEED"
+        mode = record.get("mode")
+        if mode not in MODES:
+            mode = "hybrid"
+        route_raw = record.get("route_policy")
+        if isinstance(route_raw, str) and _TOKEN_RE.fullmatch(route_raw) is not None:
+            route_policy = route_raw
+        else:
+            route_policy = (
+                "lexical_only" if mode == "lexical" else "lexical_first_hybrid_conceptual"
+            )
+        scale_label = scale.get("label")
+        if scale_label not in SCALE_LABELS:
+            scale_label = (
+                record.get("scale_label")
+                if record.get("scale_label") in SCALE_LABELS
+                else "unknown"
+            )
+        raw_build = index_info.get("build_id", record.get("build_id"))
+        build_id = (
+            raw_build
+            if isinstance(raw_build, str) and _TOKEN_RE.fullmatch(raw_build) is not None
+            else default_build_id
+        )
+        comparable_executed = _legacy_nonneg(record.get("comparable_executed"))
+        queries_executed = _legacy_nonneg(record.get("queries_executed"))
+        if queries_executed == 0 and comparable_executed:
+            queries_executed = comparable_executed
+        comparable_declared = _legacy_nonneg(
+            record.get("comparable_declared_count")
+        )
+        if comparable_declared == 0:
+            comparable_declared = comparable_executed or queries_executed
+        target_chunks = _legacy_nonneg(scale.get("target_chunks"))
+        actual_chunks = _legacy_nonneg(scale.get("index_chunks"))
+        if actual_chunks == 0:
+            actual_chunks = _legacy_nonneg(index_info.get("chunk_count"))
+        gate_status = record.get("gate_status")
+        if gate_status not in GATE_STATUSES:
+            gate_status = "NOT_RUN"
+        return make_event(
+            "evaluation",
+            ts=ts,
+            epoch_id=epoch_id,
+            build_id=build_id,
+            run_id=f"legacy-run-{index + 1:04d}",
+            golden_id=golden_id,
+            golden_status=golden_status,
+            mode=mode,
+            route_policy=route_policy,
+            scale_label=scale_label,
+            production_claim=bool(scale.get("production_claim", False)),
+            target_chunks=target_chunks,
+            actual_chunks=actual_chunks,
+            scale_satisfied=bool(scale.get("scale_satisfied", False)),
+            comparable_declared_count=comparable_declared,
+            comparable_executed=comparable_executed,
+            queries_executed=queries_executed,
+            degraded_queries=_legacy_nonneg(record.get("degraded_queries")),
+            gate_status=gate_status,
+        )
 
     # ------------------------------------------------------------------
     # Soak-day and daily rollups
@@ -1387,6 +1653,9 @@ class TelemetryStore:
             "epoch_id": epoch_id,
             "epoch_state": epoch_row["state"],
             "historical": epoch_row["state"] == "closed",
+            "soak_credit": bool(epoch_row.get("soak_credit", True)),
+            "eligible_for_new_soak": epoch_row["state"] == "open"
+            and bool(epoch_row.get("soak_credit", True)),
             "build_id": epoch_row["steady_state_build_id"],
             "steady_state_build_id": epoch_row["steady_state_build_id"],
             "event_build_ids": sorted(event_build_ids),
@@ -1728,6 +1997,12 @@ def _mean(values: Sequence[float]) -> float | None:
     if not values:
         return None
     return round(sum(values) / len(values), 6)
+
+
+def _legacy_nonneg(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return int(value)
 
 
 __all__ = [

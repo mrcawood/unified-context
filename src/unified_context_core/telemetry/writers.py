@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+from pathlib import Path
 import re
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 import uuid
@@ -538,6 +539,14 @@ def persist_golden_evaluation(
     config_fp = config_fingerprint(config)
     if config_fp is not None:
         fields.setdefault("config_fingerprint", config_fp)
+    if "epoch_id" not in fields:
+        path = getattr(telemetry_config, "path", None)
+        if path is not None and Path(path).is_file():
+            try:
+                store = TelemetryStore(path, initialize=False)
+                fields["epoch_id"] = store.open_epoch_id()
+            except Exception:
+                fields["epoch_id"] = None
     event = make_event("evaluation", **fields)
     queries = evaluation_query_rows(report)
     owns_sink = sink is None

@@ -94,6 +94,19 @@ def add_telemetry_parser(subparsers) -> None:
     listing = epoch_sub.add_parser("list", help="list all epochs including closed")
     _add_common_store_args(listing)
     listing.add_argument("--json", action="store_true")
+    _add_legacy_import_parser(
+        epoch_sub.add_parser(
+            "import-legacy",
+            help="import historical dual-run JSONL into a closed pre-steady-state epoch",
+        )
+    )
+
+    legacy = sub.add_parser(
+        "import-legacy",
+        aliases=["backfill-legacy"],
+        help="import historical dual-run JSONL into a closed pre-steady-state epoch",
+    )
+    _add_legacy_import_parser(legacy)
 
     soak = sub.add_parser(
         "soak-status", help="query soak eligibility over telemetry for an epoch"
@@ -101,6 +114,19 @@ def add_telemetry_parser(subparsers) -> None:
     _add_common_store_args(soak)
     soak.add_argument("--epoch", default="current")
     soak.add_argument("--json", action="store_true")
+
+
+def _add_legacy_import_parser(parser: argparse.ArgumentParser) -> None:
+    _add_common_store_args(parser)
+    parser.add_argument(
+        "--dual-run-log",
+        required=True,
+        help="read-only legacy dual-run JSONL ledger path",
+    )
+    parser.add_argument("--epoch-id", default="pre-steady-state")
+    parser.add_argument("--label", default="pre-steady-state")
+    parser.add_argument("--ended-at")
+    parser.add_argument("--json", action="store_true")
 
 
 def _add_common_store_args(parser: argparse.ArgumentParser) -> None:
@@ -272,8 +298,10 @@ def _prune_command(args: argparse.Namespace) -> int:
 def _epoch_command(args: argparse.Namespace) -> int:
     config = _load_config(args)
     path = _require_db_path(args, config)
-    store = TelemetryStore(path)
     command = args.telemetry_epoch_command
+    if command == "import-legacy":
+        return _legacy_import_command(args, path)
+    store = TelemetryStore(path)
     if command == "start":
         route_policy = args.route_policy
         if route_policy is None:
@@ -311,6 +339,34 @@ def _epoch_command(args: argparse.Namespace) -> int:
     raise TelemetryError("unsupported epoch command", code="INVALID_ARGUMENT")
 
 
+def _legacy_import_command(args: argparse.Namespace, path: Path) -> int:
+    from ..evaluation.parity import load_dual_run_log
+
+    log_path = Path(args.dual_run_log)
+    if not log_path.is_file():
+        raise TelemetryError(
+            "legacy dual-run ledger not found", code="TELEMETRY_LEGACY_LOG_NOT_FOUND"
+        )
+    try:
+        records = load_dual_run_log(log_path)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise TelemetryError(
+            "legacy dual-run ledger is unreadable", code="TELEMETRY_LEGACY_LOG_INVALID"
+        ) from exc
+    store = TelemetryStore(path)
+    report = store.import_legacy_dual_run(
+        records,
+        epoch_id=args.epoch_id,
+        label=args.label,
+        ended_at=args.ended_at,
+    )
+    report["ok"] = True
+    report["path"] = str(path)
+    report["source_ledger"] = str(log_path)
+    _emit(report)
+    return 0
+
+
 def _soak_status_command(args: argparse.Namespace) -> int:
     config = _load_config(args)
     path = _require_db_path(args, config)
@@ -333,6 +389,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _prune_command(args)
     if command == "epoch":
         return _epoch_command(args)
+    if command in {"import-legacy", "backfill-legacy"}:
+        config = _load_config(args)
+        path = _require_db_path(args, config)
+        return _legacy_import_command(args, path)
     if command == "soak-status":
         return _soak_status_command(args)
     raise TelemetryError("unsupported telemetry command", code="INVALID_ARGUMENT")

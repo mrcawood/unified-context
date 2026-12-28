@@ -704,3 +704,184 @@ def test_max_detail_bytes_prunes_oldest_retrieval_only(tmp_path: Path) -> None:
     assert store.get_meta("detail_retained_newest") == times[-1]
     # Evaluation detail is exempt from the retrieval detail cap.
     assert store.event_count("evaluation") == 1
+
+
+def _legacy_ledger_row(day: str, **overrides):
+    record = {
+        "schema_version": "1.0.0",
+        "timestamp": f"{day}T04:00:00+00:00",
+        "golden_id": "homelab-golden-v1",
+        "golden_status": "PROVISIONAL",
+        "mode": "hybrid",
+        "route_policy": "lexical_first_hybrid_conceptual",
+        "queries_executed": 60,
+        "comparable_executed": 50,
+        "gate_status": "PASS",
+        "scale": {
+            "label": "production",
+            "index_chunks": 6110,
+            "target_chunks": 6110,
+            "scale_satisfied": True,
+            "production_claim": True,
+        },
+        "index": {
+            "build_id": "build-20261227T224650Z-b7950035d464",
+            "document_count": 100,
+            "chunk_count": 6110,
+        },
+    }
+    record.update(overrides)
+    return record
+
+
+def test_legacy_dual_run_import_reports_two_days_and_100_queries_in_closed_epoch(
+    tmp_path: Path,
+) -> None:
+    from unified_context_core.evaluation.parity import load_dual_run_log
+
+    ledger_path = tmp_path / "dual-run.jsonl"
+    rows = [
+        _legacy_ledger_row("2026-12-27"),
+        _legacy_ledger_row("2026-12-28"),
+    ]
+    ledger_path.write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    before = ledger_path.read_bytes()
+    store = TelemetryStore(tmp_path / "telemetry.db")
+    report = store.import_legacy_dual_run(load_dual_run_log(ledger_path))
+    assert report["status"] == "IMPORTED"
+    assert report["records_imported"] == 2
+    assert report["days"] == ["2026-12-27", "2026-12-28"]
+    assert report["epoch"]["state"] == "closed"
+    assert report["epoch"]["label"] == "pre-steady-state"
+    assert report["epoch"]["soak_credit"] is False
+    assert report["eligible_for_new_soak_credit"] is False
+    assert report["legacy_ledger_read_only"] is True
+    # The old ledger is untouched (read-only import).
+    assert ledger_path.read_bytes() == before
+
+    historical = store.soak_status(report["epoch_id"])
+    assert historical["epoch_state"] == "closed"
+    assert historical["historical"] is True
+    assert historical["soak_credit"] is False
+    assert historical["eligible_for_new_soak"] is False
+    assert historical["eligible_days"] == 2
+    assert historical["eligible_comparable_queries"] == 100
+    assert historical["queries_executed"] == 120
+    assert store.fetch_soak_days(report["epoch_id"])
+
+    # A new steady-state epoch starts at zero; historical rows cannot add credit.
+    new_epoch = _epoch(
+        store,
+        label="truth",
+        steady_state_build_id="build-new",
+        golden_id="golden-new",
+    )
+    current = store.soak_status("current")
+    assert current["epoch_id"] == new_epoch["epoch_id"]
+    assert current["eligible_days"] == 0
+    assert current["eligible_comparable_queries"] == 0
+    assert current["eligible_for_new_soak"] is True
+    old_again = store.soak_status(report["epoch_id"])
+    assert old_again["eligible_days"] == 2
+    assert old_again["eligible_comparable_queries"] == 100
+
+
+def test_legacy_dual_run_import_excludes_synthetic_seed_build_mismatch(
+    tmp_path: Path,
+) -> None:
+    from unified_context_core.evaluation.parity import load_dual_run_log
+
+    ledger_path = tmp_path / "dual-run.jsonl"
+    rows = [
+        _legacy_ledger_row("2026-12-27"),
+        _legacy_ledger_row("2026-12-28"),
+        _legacy_ledger_row(
+            "2026-12-28",
+            scale={
+                "label": "synthetic",
+                "index_chunks": 6110,
+                "target_chunks": 6110,
+                "scale_satisfied": True,
+                "production_claim": False,
+            },
+        ),
+        _legacy_ledger_row("2026-12-28", golden_status="SEED"),
+        _legacy_ledger_row(
+            "2026-12-28",
+            index={"build_id": "build-other", "chunk_count": 6110},
+        ),
+        _legacy_ledger_row("2026-12-28", golden_status="PROVISIONAL", mode="lexical"),
+        _legacy_ledger_row("2026-12-28", gate_status="FAIL"),
+    ]
+    ledger_path.write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    store = TelemetryStore(tmp_path / "telemetry.db")
+    report = store.import_legacy_dual_run(load_dual_run_log(ledger_path))
+    status = store.soak_status(report["epoch_id"])
+    assert status["eligible_days"] == 2
+    assert status["eligible_comparable_queries"] == 100
+    assert status["eligible_runs"] == 2
+    assert status["total_runs"] == 7
+    assert status["counts"]["synthetic"] == 1
+    assert status["counts"]["golden_status"] == 1
+    assert status["counts"]["build_mismatch"] == 1
+    assert status["counts"]["fail"] == 1
+    assert status["excluded_reasons"]["synthetic_scale"] == 1
+    assert status["excluded_reasons"]["golden_status_seed"] == 1
+    assert status["excluded_reasons"]["build_mismatch"] == 1
+    assert status["excluded_reasons"]["gate_not_pass"] == 1
+    assert status["excluded_reasons"]["mode_mismatch"] == 1
+    # Imported events all carry the closed historical epoch id.
+    events = store.fetch_events(
+        event_type="evaluation", epoch_id=report["epoch_id"]
+    )
+    assert len(events) == 7
+    assert {event["epoch_id"] for event in events} == {report["epoch_id"]}
+
+
+def test_legacy_dual_run_import_cli_and_duplicate_epoch_rejected(
+    tmp_path: Path, capsys
+) -> None:
+    from unified_context_core.cli import main as cli_main
+
+    ledger_path = tmp_path / "dual-run.jsonl"
+    ledger_path.write_text(
+        "".join(
+            json.dumps(row, sort_keys=True) + "\n"
+            for row in (
+                _legacy_ledger_row("2026-12-27"),
+                _legacy_ledger_row("2026-12-28"),
+            )
+        ),
+        encoding="utf-8",
+    )
+    before = ledger_path.read_bytes()
+    db_path = tmp_path / "telemetry.db"
+    code = cli_main(
+        [
+            "telemetry",
+            "import-legacy",
+            "--db",
+            str(db_path),
+            "--dual-run-log",
+            str(ledger_path),
+            "--json",
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0
+    assert payload["ok"] is True
+    assert payload["records_imported"] == 2
+    assert payload["epoch"]["state"] == "closed"
+    assert payload["eligible_for_new_soak_credit"] is False
+    assert ledger_path.read_bytes() == before
+    store = TelemetryStore(db_path, initialize=False)
+    with pytest.raises(TelemetryEpochError):
+        store.import_legacy_dual_run(
+            [_legacy_ledger_row("2026-12-27")]
+        )

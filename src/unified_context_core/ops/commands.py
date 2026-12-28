@@ -194,6 +194,14 @@ def add_ops_parser(subparsers) -> None:
     retire.add_argument("--evidence", required=True)
     retire.add_argument("--disposition", required=True)
     retire.add_argument("--dual-run-log")
+    retire.add_argument(
+        "--telemetry-db",
+        help="telemetry SQLite database for evaluation-event shadow evidence",
+    )
+    retire.add_argument(
+        "--epoch",
+        help="telemetry epoch id (closed historical epochs allowed) with --telemetry-db",
+    )
     retire.add_argument("--output")
     retire.add_argument("--json", action="store_true")
 
@@ -685,6 +693,12 @@ def _dispatch(args: argparse.Namespace) -> int:
         from ..evaluation.tool_parity import load_disposition
         from .retirement import RetirementEvidenceError, evaluate_retirement_readiness
 
+        if args.dual_run_log and args.telemetry_db:
+            raise RetirementEvidenceError("MIXED_SHADOW_EVIDENCE_INPUTS")
+        if args.epoch and not args.telemetry_db:
+            raise RetirementEvidenceError("EPOCH_REQUIRES_TELEMETRY_DB")
+        if args.telemetry_db and not args.epoch:
+            raise RetirementEvidenceError("TELEMETRY_EPOCH_REQUIRED")
         try:
             evidence_payload = json.loads(
                 Path(args.evidence).read_text(encoding="utf-8")
@@ -704,10 +718,45 @@ def _dispatch(args: argparse.Namespace) -> int:
                 dual_records = load_dual_run_log(log_path)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise RetirementEvidenceError("DUAL_RUN_LOG_UNREADABLE") from exc
+        telemetry_records = None
+        telemetry_epoch = None
+        telemetry_source = None
+        if args.telemetry_db:
+            db_path = Path(args.telemetry_db)
+            if not db_path.is_file():
+                raise RetirementEvidenceError("TELEMETRY_DB_NOT_FOUND")
+            from ..telemetry.errors import TelemetryError
+            from ..telemetry.store import TelemetryStore
+
+            try:
+                store = TelemetryStore(db_path, initialize=False)
+                telemetry_epoch = store.get_epoch(args.epoch)
+                telemetry_records = store.fetch_events(
+                    event_type="evaluation",
+                    epoch_id=telemetry_epoch["epoch_id"],
+                )
+            except TelemetryError as exc:
+                raise RetirementEvidenceError("TELEMETRY_DB_UNREADABLE") from exc
+            except Exception as exc:  # noqa: BLE001 - bounded CLI error surface
+                raise RetirementEvidenceError("TELEMETRY_DB_UNREADABLE") from exc
+            telemetry_source = {
+                "used": True,
+                "path": str(db_path),
+                "epoch_id": telemetry_epoch["epoch_id"],
+                "epoch_state": telemetry_epoch["state"],
+                "epoch_label": telemetry_epoch["label"],
+                "build_id": telemetry_epoch["steady_state_build_id"],
+                "golden_id": telemetry_epoch["golden_id"],
+                "soak_credit": bool(telemetry_epoch.get("soak_credit", True)),
+                "records_source": "evaluation_event_rows",
+            }
         report = evaluate_retirement_readiness(
             evidence_payload,
             disposition=disposition,
             dual_run_records=dual_records,
+            telemetry_records=telemetry_records,
+            telemetry_epoch=telemetry_epoch,
+            telemetry_source=telemetry_source,
         )
         if args.output:
             target = Path(args.output)

@@ -108,12 +108,102 @@ def exclusion_category(reason: str | None) -> str:
     return "excluded"
 
 
-def shadow_eligibility(
-    event: Mapping[str, Any], epoch: Mapping[str, Any]
-) -> tuple[bool, str | None]:
-    """Compatibility alias for shared soak eligibility logic."""
+def _legacy_record_as_event(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize a legacy dual-run ledger row to event-like shadow fields."""
 
-    return evaluate_soak_eligibility(event, epoch)
+    scale = record.get("scale")
+    scale = scale if isinstance(scale, Mapping) else {}
+    index = record.get("index")
+    index = index if isinstance(index, Mapping) else {}
+    return {
+        "event_type": record.get("event_type", "evaluation"),
+        "epoch_id": record.get("epoch_id"),
+        "ts": record.get("timestamp", record.get("ts")),
+        "timestamp": record.get("timestamp", record.get("ts")),
+        "gate_status": record.get("gate_status"),
+        "golden_id": record.get("golden_id"),
+        "golden_status": record.get("golden_status"),
+        "mode": record.get("mode"),
+        "route_policy": record.get("route_policy"),
+        "scale_label": record.get("scale_label", scale.get("label")),
+        "scale_satisfied": record.get(
+            "scale_satisfied",
+            scale.get("scale_satisfied", record.get("scale_satisfied")),
+        ),
+        "production_claim": record.get(
+            "production_claim",
+            scale.get("production_claim", record.get("production_claim")),
+        ),
+        "comparable_declared_count": record.get(
+            "comparable_declared_count",
+            record.get(
+                "comparable_executed",
+                scale.get("comparable_declared_count"),
+            ),
+        ),
+        "comparable_executed": record.get(
+            "comparable_executed",
+            scale.get("comparable_executed"),
+        ),
+        "queries_executed": record.get(
+            "queries_executed",
+            scale.get("queries_executed"),
+        ),
+        "degraded_queries": record.get("degraded_queries"),
+        "build_id": record.get("build_id", index.get("build_id")),
+    }
+
+
+def _legacy_shadow_eligibility(record: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """Legacy ledger eligibility with the shared rules that apply to old rows.
+
+    Pre-telemetry rows often omit current fields (mode, route policy, golden
+    status, comparable declarations).  They remain valid historical evidence
+    for rollback only, while any field they do carry must satisfy the shared
+    gate, golden-status, and scale rules.
+    """
+
+    event = _legacy_record_as_event(record)
+    if event.get("gate_status") != "PASS":
+        return False, "gate_not_pass"
+    golden_status = event.get("golden_status")
+    if "golden_status" in record or golden_status is not None:
+        if golden_status == "SEED":
+            return False, "golden_status_seed"
+        if golden_status not in ELIGIBLE_GOLDEN_STATUSES:
+            return False, "golden_status_excluded"
+    label = event.get("scale_label")
+    if label == "synthetic":
+        return False, "synthetic_scale"
+    if label not in {"derived", "production"}:
+        return False, "unknown_scale"
+    if not bool(event.get("scale_satisfied")):
+        return False, "scale_unsatisfied"
+    return True, None
+
+
+def shadow_eligibility(
+    record: Mapping[str, Any],
+    epoch: Mapping[str, Any] | None = None,
+    *,
+    legacy: bool = False,
+) -> tuple[bool, str | None]:
+    """Shared shadow eligibility for legacy ledgers and telemetry events.
+
+    ``legacy=True`` normalizes a pre-telemetry dual-run ledger row and applies
+    the compatibility rules used by the old ledger.  The default telemetry
+    path applies the full epoch rules, including golden status, production
+    scale with production claim, comparable completeness, degradation, and
+    steady-state build match.
+    """
+
+    if legacy:
+        if not isinstance(record, Mapping):
+            return False, "invalid_record"
+        return _legacy_shadow_eligibility(record)
+    if not isinstance(record, Mapping) or not isinstance(epoch, Mapping):
+        return False, "invalid_record"
+    return evaluate_soak_eligibility(record, epoch)
 
 
 __all__ = [

@@ -653,18 +653,11 @@ def _parse_timestamp(value: object) -> datetime | None:
 
 
 def _record_eligibility(record: Mapping[str, Any]) -> tuple[bool, str | None]:
-    gate_status = record.get("gate_status")
-    if gate_status != "PASS":
-        return False, "gate_not_pass"
-    scale = _mapping(record.get("scale"))
-    label = scale.get("label")
-    if label == "synthetic":
-        return False, "synthetic_scale"
-    if label not in {"derived", "production"}:
-        return False, "unknown_scale"
-    if not bool(scale.get("scale_satisfied")):
-        return False, "scale_unsatisfied"
-    return True, None
+    from ..telemetry.eligibility import shadow_eligibility
+
+    if not isinstance(record, Mapping):
+        return False, "invalid_record"
+    return shadow_eligibility(record, legacy=True)
 
 
 def dual_run_status(records: Sequence[Mapping[str, Any]]) -> dict[str, object]:
