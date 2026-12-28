@@ -1,0 +1,2 @@
+{"role": "user", "message": {"content": [{"type": "text", "text": "Synthetic Cursor transcript question about indexing."}]}, "timestamp": "2026-01-05T10:00:00+00:00"}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Synthetic Cursor transcript answer."}, {"type": "tool_use", "name": "read_file", "input": {"path": "path/to/synthetic.txt"}}]}, "timestamp": "2026-01-05T10:00:05+00:00"}

@@ -710,6 +710,12 @@ def _parse_source(
     json.dumps(options, allow_nan=False)
     if "reduction_policy" in options:
         policy_field = f"{field_name}.options.reduction_policy"
+        if data.get("connector") == "firstparty.cursor":
+            _fail(
+                "source.options.reduction_policy is not supported by firstparty.cursor",
+                field_name=policy_field,
+                reason="SOURCE_OPTION_UNSUPPORTED",
+            )
         policy_value = options["reduction_policy"]
         if not isinstance(policy_value, str) or not policy_value.strip():
             _fail(
@@ -752,6 +758,18 @@ def _parse_source(
         source_options=options,
         field_name=f"{field_name}.revision_pin",
     )
+    connector = _string(
+        data.get("connector", "builtin"), f"{field_name}.connector"
+    )
+    if connector != "builtin":
+        from .connectors.registry import default_connector_registry
+
+        if connector not in default_connector_registry().ids():
+            _fail(
+                "source.connector is not a registered connector",
+                field_name=f"{field_name}.connector",
+                reason="CONNECTOR_NOT_REGISTERED",
+            )
     return (
         SourceConfig(
             id=source_id,
@@ -759,7 +777,7 @@ def _parse_source(
             root=root,
             enabled=data.get("enabled", True),
             required=data.get("required", True),
-            connector=data.get("connector", "builtin"),
+            connector=connector,
             options=options,
             policy_ref=policy_ref,
             revision_pin=revision_pin,

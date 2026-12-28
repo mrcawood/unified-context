@@ -14,6 +14,7 @@ from .markdown_kb import MarkdownKBConnector
 from .workstream import WorkstreamConnector
 
 ConnectorFactory = Callable[[], object]
+BUILTIN_CONNECTOR_PREFIX = "builtin."
 
 
 class ConnectorRegistry:
@@ -69,11 +70,17 @@ class ConnectorRegistry:
                     reason="CONNECTOR_KIND_MISMATCH",
                 )
             return connector
-        matches = [
-            self.resolve(connector_id)
-            for connector_id in self.ids()
-            if kind in self.resolve(connector_id).describe().source_kinds  # type: ignore[attr-defined]
-        ]
+        # Kind-based auto-resolution is limited to builtin connectors.  First-
+        # party and external adapters must be selected explicitly with
+        # ``connector: <id>`` so adding an adapter never makes an existing
+        # builtin source ambiguous.
+        matches = []
+        for connector_id in self.ids():
+            if not connector_id.startswith(BUILTIN_CONNECTOR_PREFIX):
+                continue
+            connector = self.resolve(connector_id)
+            if kind in connector.describe().source_kinds:  # type: ignore[attr-defined]
+                matches.append(connector)
         if len(matches) != 1:
             raise CoreError(
                 ErrorCode.POLICY_VIOLATION,
@@ -95,6 +102,20 @@ def builtin_connector_registry() -> ConnectorRegistry:
     return registry
 
 
+def default_connector_registry() -> ConnectorRegistry:
+    """Builtin connectors plus explicitly registered first-party adapters.
+
+    The first-party adapter package is imported lazily here so importing the
+    core connectors module stays side-effect free and cycle-free.  Adapter
+    registration is a closed list in that package; nothing is auto-discovered.
+    """
+
+    registry = builtin_connector_registry()
+    from unified_context_adapters.registry import register_first_party_adapters
+
+    return register_first_party_adapters(registry)
+
+
 def collect_source(
     source: object,
     *,
@@ -110,7 +131,7 @@ def collect_source(
 ):
     from .base import EmptySecretProvider, NeverCancelled, SystemClock
 
-    connector_registry = registry or builtin_connector_registry()
+    connector_registry = registry or default_connector_registry()
     connector = connector_registry.for_source(source)
     request = CollectRequest(
         silo=silo,
@@ -129,8 +150,10 @@ def collect_source(
 
 
 __all__ = [
+    "BUILTIN_CONNECTOR_PREFIX",
     "ConnectorFactory",
     "ConnectorRegistry",
     "builtin_connector_registry",
     "collect_source",
+    "default_connector_registry",
 ]

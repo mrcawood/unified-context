@@ -16,7 +16,12 @@ from .conversation_archive import (
 )
 from .git import GitConnector, GitPinnedTree
 from .markdown_kb import MarkdownKBConnector
-from .registry import ConnectorRegistry, builtin_connector_registry, collect_source
+from .registry import (
+    ConnectorRegistry,
+    builtin_connector_registry,
+    collect_source,
+    default_connector_registry,
+)
 from .workstream import WorkstreamConnector
 
 __all__ = [
@@ -34,6 +39,7 @@ __all__ = [
     "apply_collection_dedupe",
     "builtin_connector_registry",
     "collect_source",
+    "default_connector_registry",
     "network_guard",
     "plan_build",
     "publication_gate",

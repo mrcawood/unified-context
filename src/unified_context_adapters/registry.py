@@ -1,0 +1,62 @@
+"""Explicit first-party adapter registration (no entry-point discovery).
+
+Registration is a closed, reviewed list in this module.  Adding an adapter
+means adding its class and a single registration entry here; arbitrary
+modules, environment variables, and Python entry points are never inspected.
+"""
+
+from __future__ import annotations
+
+from types import MappingProxyType
+from typing import Mapping
+
+from unified_context_core.connectors.registry import (
+    ConnectorFactory,
+    ConnectorRegistry,
+    builtin_connector_registry,
+)
+
+from .cursor import CONNECTOR_ID as CURSOR_CONNECTOR_ID
+from .cursor import CursorTranscriptAdapter
+from .kb import CONNECTOR_ID as KB_CONNECTOR_ID
+from .kb import KnowledgeBaseReferenceAdapter
+
+#: Ordered explicit first-party adapter registrations.
+FIRST_PARTY_ADAPTERS: tuple[tuple[str, ConnectorFactory], ...] = (
+    (KB_CONNECTOR_ID, KnowledgeBaseReferenceAdapter),
+    (CURSOR_CONNECTOR_ID, CursorTranscriptAdapter),
+)
+
+
+def first_party_adapter_factories() -> Mapping[str, ConnectorFactory]:
+    """Return a read-only view of explicitly registered adapter factories."""
+
+    return MappingProxyType(dict(FIRST_PARTY_ADAPTERS))
+
+
+def register_first_party_adapters(registry: ConnectorRegistry) -> ConnectorRegistry:
+    """Register every first-party adapter on an existing registry.
+
+    Duplicate IDs raise ``ValueError`` through ``ConnectorRegistry.register``;
+    nothing is silently overwritten.
+    """
+
+    for connector_id, factory in FIRST_PARTY_ADAPTERS:
+        registry.register(connector_id, factory)
+    return registry
+
+
+def first_party_connector_registry() -> ConnectorRegistry:
+    """Return builtin connectors plus explicit first-party adapters."""
+
+    return register_first_party_adapters(builtin_connector_registry())
+
+
+__all__ = [
+    "FIRST_PARTY_ADAPTERS",
+    "CursorTranscriptAdapter",
+    "KnowledgeBaseReferenceAdapter",
+    "first_party_adapter_factories",
+    "first_party_connector_registry",
+    "register_first_party_adapters",
+]

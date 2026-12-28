@@ -588,7 +588,7 @@ def _canonical_record_id(
     return value  # type: ignore[return-value]
 
 
-def _redact_turn_fields(
+def redact_turn_fields(
     policy: object,
     secrets: object,
     *,
@@ -598,9 +598,11 @@ def _redact_turn_fields(
     payload: Mapping[str, object],
     screening: ScreeningSettings | None = None,
 ) -> Mapping[str, object] | None:
-    """Fail-closed policy redaction for archive turn text fields.
+    """Fail-closed policy redaction for session turn text fields.
 
-    Returns ``None`` when ``strict`` screening excludes the conversation.
+    Shared by the conversation archive connector and first-party session
+    adapters.  Returns ``None`` when ``strict`` screening excludes the
+    conversation.
     """
 
     from ..policy.base import RedactionContext
@@ -1155,7 +1157,7 @@ class ConversationArchiveConnector:
                         # Canonical metadata (char counts, content_hash, citation)
                         # is computed from raw archive text; only the emitted
                         # Turn text-bearing fields pass through policy redaction.
-                        redacted_fields = _redact_turn_fields(
+                        redacted_fields = redact_turn_fields(
                             request.policy,
                             request.secrets,
                             silo=request.silo,
@@ -1437,4 +1439,5 @@ __all__ = [
     "ArchiveCitation",
     "ArchiveShard",
     "ConversationArchiveConnector",
+    "redact_turn_fields",
 ]
