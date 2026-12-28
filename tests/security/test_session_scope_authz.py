@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from unified_context_core.identity import (
     DocumentURI,

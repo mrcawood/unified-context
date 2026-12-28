@@ -142,8 +142,8 @@ def postgres_schema_ddl(
         f"coalesce(summary, ''))) STORED"
     )
     statements = (
-        f"CREATE EXTENSION IF NOT EXISTS vector",
-        f"CREATE EXTENSION IF NOT EXISTS pg_trgm",
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm",
         f"""CREATE TABLE IF NOT EXISTS {p}uc_schema_migration (
     version TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL,

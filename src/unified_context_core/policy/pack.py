@@ -22,7 +22,7 @@ import math
 from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Mapping, Sequence
+from typing import Mapping
 
 from ..chunking import ChunkingPolicy
 from ..errors import CoreError, ErrorCode
@@ -33,7 +33,6 @@ from ..screening import (
     iter_scan_text,
     validate_screening_selection,
 )
-from .authority import AuthorityContext
 from .base import (
     LexicalProfile,
     PolicyDescriptor,
@@ -44,7 +43,7 @@ from .base import (
     Violation,
     validate_text_search_config,
 )
-from .generic import GenericPolicy, TOKEN_PATTERN
+from .generic import GenericPolicy
 from .schema_validation import load_policy_pack_schema, validate_json_schema
 
 SCHEMA_VERSION = "1.0.0"

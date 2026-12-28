@@ -17,7 +17,7 @@ from typing import Callable, Sequence
 
 from ..errors import CoreError, ErrorCode
 from ..mcp import tools as tool_impl
-from ..mcp.schemas import STRUCTURED_TOOL_NAMES, error_envelope
+from ..mcp.schemas import error_envelope
 from ..telemetry.sink import NullTelemetrySink, build_telemetry_sink
 from ..telemetry.writers import config_fingerprint, policy_fingerprint
 from .asgi import BearerAuthMiddleware

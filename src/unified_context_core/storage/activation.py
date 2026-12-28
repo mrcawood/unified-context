@@ -9,11 +9,9 @@ the symlink target directly.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import replace
 from datetime import datetime, timezone
 import errno
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,18 +26,15 @@ from ..models import PruneOutcome, PrunePlan
 from .base import ActivationResult
 from .build_planner import (
     operational_coverage,
-    required_coverage,
     transition_plan,
 )
 from .receipts import evaluate_prune_gate, prune_blocked_error
 from .sqlite import (
     DB_FILENAME,
-    MANIFEST_FILENAME,
     SQLiteIndexAdmin,
     SQLiteIndexReader,
     _ensure_private_dir,
     _fsync_directory,
-    _json,
     _secure_file,
     file_sha256,
 )

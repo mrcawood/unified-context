@@ -353,7 +353,6 @@ def test_metrics_producer_end_to_end_index_health_record_export(
 
 
 def test_record_metrics_accepts_golden_report_shape() -> None:
-    from unified_context_core.ops.metrics import record_metrics
 
     report = {
         "summary": {

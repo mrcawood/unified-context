@@ -1645,7 +1645,7 @@ def rollback_session_enablement(
 
     started = time.monotonic()
     config_file = Path(config_path)
-    loaded = load_config(config_file).config
+    load_config(config_file)
     output = Path(output_path)
     if output.is_symlink():
         raise ValueError("output must not be a symlink")

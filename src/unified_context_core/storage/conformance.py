@@ -8,7 +8,7 @@ fails; the case IDs are stable across backends.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -31,16 +31,13 @@ from ..connectors.base import (
 from ..errors import AmbiguousAliasError, CoreError, ErrorCode
 from ..identity import turn_uri
 from ..models import (
-    Completeness,
     Document,
-    EmbedderBinding,
     IndexMetadata,
     PruneOutcome,
     PrunePlan,
     ReductionDecision,
     SessionConflict,
     SessionSourceState,
-    SourceState,
     Turn,
 )
 from ..retrieval.lexical import (
@@ -76,7 +73,6 @@ from ..conformance.runner import (
     _fake_vector_stack,
     _legacy_adapter_contextdb,
     _make_batch,
-    _reference_rank,
     _reference_statistics,
     _reference_tokens,
     collect_profile_documents,
@@ -1237,7 +1233,7 @@ def run_backend_suite(
                 assert context_reader.get_document_by_uri(documents[0].uri)  # type: ignore[attr-defined]
             finally:
                 context_reader.close()  # type: ignore[attr-defined]
-            second = activation.activate("generation-b")
+            activation.activate("generation-b")
             assert context.resolve() == second_index.resolve()
             rolled = activation.rollback("generation-a")  # type: ignore[attr-defined]
             assert context.resolve() == first_index.resolve()

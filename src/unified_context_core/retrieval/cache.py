@@ -17,7 +17,7 @@ process-local only (never shared, persisted, or written to disk).
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import threading
 import time
 from typing import Callable, Mapping, Sequence

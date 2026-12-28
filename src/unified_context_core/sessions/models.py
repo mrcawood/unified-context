@@ -17,9 +17,6 @@ from typing import Iterable, Mapping, Sequence
 
 from ..identity import (
     MAX_SESSION_ID_CHARS,
-    SessionURI,
-    TurnURI,
-    parse_uri,
     session_uri,
     turn_uri,
     validate_native_id,

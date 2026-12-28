@@ -193,7 +193,7 @@ def test_telemetry_changes_do_not_alter_config_fingerprint_or_index_plan(
 def test_cli_telemetry_status_epochs_soak_rollup_prune(tmp_path: Path, capsys) -> None:
     from unified_context_core.cli import main
 
-    key_path = _key_file(tmp_path)
+    _key_file(tmp_path)
     config_path = _write_config(
         tmp_path,
         {

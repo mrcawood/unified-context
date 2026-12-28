@@ -7,7 +7,6 @@ import threading
 from typing import Callable, Sequence
 
 from ..api import ContextService
-from ..config import load_config
 from ..errors import CoreError, ErrorCode
 from . import tools as tool_impl
 from .transport_security import validate_transport_security

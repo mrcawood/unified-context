@@ -13,7 +13,6 @@ import re
 from typing import Mapping
 
 from ..chunking import ChunkingPolicy
-from ..identity import TOKEN_RE
 from ..models import Identifier
 from ..screening import (
     DEFAULT_SCREENING_PRESET,

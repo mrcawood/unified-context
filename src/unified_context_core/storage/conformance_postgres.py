@@ -43,11 +43,9 @@ from ..conformance.runner import (
 )
 from ..errors import AmbiguousAliasError, CoreError, ErrorCode
 from ..models import (
-    Completeness,
     CoreConfig,
     Document,
     IndexConfig,
-    IndexMetadata,
     PolicyConfig,
     PruneOutcome,
     PrunePlan,
@@ -75,7 +73,6 @@ from ..retrieval.pgvector import (
 from ..retrieval.pipeline import InMemoryRepository, RetrievalPipeline
 from ..retrieval.rrf import rrf_scores
 from ..retrieval.vector import (
-    EmbedderUnavailable,
     VectorProviderUnavailable,
     VectorQuery,
     require_matching_binding,
@@ -90,7 +87,6 @@ from ..storage.conformance import (
     _write_receipt,
 )
 from ..storage.postgres import (
-    POSTGRES_BACKEND_ID,
     PostgresBackend,
     PostgresIndexAdmin,
     PostgresIndexReader,
@@ -109,7 +105,6 @@ from ..storage.postgres_schema import (
     require_supported_migration_source,
 )
 from ..storage.receipts import evaluate_prune_gate
-from ..sessions.models import filter_session_conflicts
 
 REFERENCE_SCORE_RTOL = 0.0
 REFERENCE_SCORE_ATOL = 1e-12
