@@ -55,6 +55,11 @@ from ..models import (
     Turn,
 )
 from ..policy.reduction import load_reduction_rule_pack
+from ..screening import (
+    ScreeningSettings,
+    call_policy_scan,
+    resolve_screening_settings,
+)
 from .base import (
     BUILD_MODES,
     DELTA,
@@ -591,11 +596,16 @@ def _redact_turn_fields(
     source_instance: str,
     field_name: str,
     payload: Mapping[str, object],
-) -> Mapping[str, object]:
-    """Fail-closed policy redaction for archive turn text fields."""
+    screening: ScreeningSettings | None = None,
+) -> Mapping[str, object] | None:
+    """Fail-closed policy redaction for archive turn text fields.
+
+    Returns ``None`` when ``strict`` screening excludes the conversation.
+    """
 
     from ..policy.base import RedactionContext
 
+    effective = screening or ScreeningSettings()
     redact = getattr(policy, "redact", None)
     if not callable(redact):
         raise _error(
@@ -611,8 +621,12 @@ def _redact_turn_fields(
             source_instance=source_instance,
             source_kind="session",
             field_path=field_name,
+            screening_preset=effective.preset,
+            permissive_acknowledged=effective.permissive_acknowledged,
         ),
     )
+    if bool(getattr(result, "excluded", False)):
+        return None
     redacted = dict(result.record)
     if not bool(getattr(result, "safe", False)):
         raise _error(
@@ -622,7 +636,7 @@ def _redact_turn_fields(
             source_instance=source_instance,
         )
     scan = getattr(policy, "scan", None)
-    if callable(scan) and scan(redacted, secrets):
+    if callable(scan) and call_policy_scan(scan, redacted, secrets, effective):
         raise _error(
             "POLICY_LEAK_DETECTED",
             "redacted archive turn failed the policy scan",
@@ -745,6 +759,7 @@ class ConversationArchiveConnector:
             source = request.source
             started_at = request.clock.now().isoformat()
             options = dict(source.options)
+            screening = resolve_screening_settings(options, field_name="source.options")
             mode = str(options.get("mode", FULL_SNAPSHOT))
             if mode not in BUILD_MODES:
                 raise _error(
@@ -863,6 +878,7 @@ class ConversationArchiveConnector:
             conversation_count = 0
             total_turns = 0
             tombstoned_sessions = 0
+            screening_excluded_conversations = 0
             role_counts: Counter[str] = Counter()
             total_attachments = 0
 
@@ -1058,6 +1074,7 @@ class ConversationArchiveConnector:
                     )
 
                     conversation_turns: list[Turn] = []
+                    conversation_sensitive = False
                     seen_turn_ids: set[str] = set()
                     record_roles: Counter[str] = Counter()
                     record_user_chars = 0
@@ -1151,7 +1168,13 @@ class ConversationArchiveConnector:
                                 "artifacts": list(attachment_refs),
                                 "files": [],
                             },
+                            screening=screening,
                         )
+                        if redacted_fields is None:
+                            conversation_sensitive = True
+                            continue
+                        if conversation_sensitive:
+                            continue
                         conversation_turns.append(
                             Turn(
                                 REDACTED,
@@ -1254,6 +1277,10 @@ class ConversationArchiveConnector:
                             source_instance=source.id,
                         )
 
+                    if conversation_sensitive:
+                        screening_excluded_conversations += 1
+                        continue
+
                     turns_out.extend(conversation_turns)
                     states_out.append(
                         SessionSourceState(
@@ -1321,7 +1348,7 @@ class ConversationArchiveConnector:
             counters = RunCounters(
                 scanned=conversation_count,
                 indexed=len(turns_out),
-                skipped=tombstoned_sessions,
+                skipped=tombstoned_sessions + screening_excluded_conversations,
             )
             completeness = Completeness(complete=True, coverage="full")
             checkpoint_payload: dict[str, object] = {
@@ -1374,6 +1401,10 @@ class ConversationArchiveConnector:
                     "conversations": len(states_out),
                     "turns": len(turns_out),
                     "tombstoned_sessions": tombstoned_sessions,
+                    "screening_preset": screening.preset,
+                    "screening_excluded_conversations": (
+                        screening_excluded_conversations
+                    ),
                     "network_attempts": guard.attempts,
                     "required": 1 if source.required else 0,
                 },

@@ -20,6 +20,7 @@ from typing import Iterable, Sequence
 
 from ..config import GIT_PIN_CONFLICT_OPTIONS
 from ..errors import CoreError, ErrorCode
+from ..screening import ScreeningSettings, resolve_screening_settings
 from ..models import (
     Completeness,
     ConnectorDescriptor,
@@ -430,8 +431,10 @@ class GitConnector:
         *,
         request: CollectRequest,
         observed_at: str,
-    ) -> Document:
+        screening: ScreeningSettings | None = None,
+    ) -> Document | None:
         source = request.source
+        effective_screening = screening or ScreeningSettings()
         alias = f"{repo.name}@{commit[:10]}"
         return normalize_document(
             request.policy,
@@ -455,11 +458,21 @@ class GitConnector:
                 "commit_sha": commit,
                 "repository": repo.name,
             },
+            screening_preset=effective_screening.preset,
+            screening_permissive_acknowledged=(
+                effective_screening.permissive_acknowledged
+            ),
         )
 
     def _one_commit(
-        self, repo: Path, commit: str, request: CollectRequest, observed_at: str
-    ) -> Document:
+        self,
+        repo: Path,
+        commit: str,
+        request: CollectRequest,
+        observed_at: str,
+        *,
+        screening: ScreeningSettings | None = None,
+    ) -> Document | None:
         if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
             raise CoreError(
                 ErrorCode.POLICY_VIOLATION,
@@ -493,7 +506,13 @@ class GitConnector:
                 reason="REVISION_PIN_INVALID",
             )
         return self._commit_record(
-            repo, actual, timestamp, subject, request=request, observed_at=observed_at
+            repo,
+            actual,
+            timestamp,
+            subject,
+            request=request,
+            observed_at=observed_at,
+            screening=screening,
         )
 
     def _collect_repository(
@@ -506,14 +525,27 @@ class GitConnector:
         refs: Sequence[str],
         resume_from: str | None,
         overlap: int,
+        screening: ScreeningSettings | None = None,
     ) -> tuple[list[Document], dict[str, int], bool]:
         source = request.source
-        stats = {"repositories": 1, "commits_scanned": 0, "checkpoint_expired": 0}
+        stats = {
+            "repositories": 1,
+            "commits_scanned": 0,
+            "checkpoint_expired": 0,
+            "screening_excluded": 0,
+        }
         if source.revision_pin is not None:
             document = self._one_commit(
-                repo, source.revision_pin.commit, request, observed_at
+                repo,
+                source.revision_pin.commit,
+                request,
+                observed_at,
+                screening=screening,
             )
             stats["commits_scanned"] = 1
+            if document is None:
+                stats["screening_excluded"] = 1
+                return [], stats, False
             return [document], stats, False
         args = ["log"]
         if refs:
@@ -545,16 +577,19 @@ class GitConnector:
         documents = []
         for commit, timestamp, subject in records:
             request.cancellation.check()
-            documents.append(
-                self._commit_record(
-                    repo,
-                    commit,
-                    timestamp,
-                    subject,
-                    request=request,
-                    observed_at=observed_at,
-                )
+            document = self._commit_record(
+                repo,
+                commit,
+                timestamp,
+                subject,
+                request=request,
+                observed_at=observed_at,
+                screening=screening,
             )
+            if document is None:
+                stats["screening_excluded"] += 1
+            else:
+                documents.append(document)
         return documents, stats, expired
 
     def collect(self, request: CollectRequest) -> ConnectorBatch:
@@ -563,6 +598,7 @@ class GitConnector:
             source = request.source
             started_at = request.clock.now().isoformat()
             options = dict(source.options)
+            screening = resolve_screening_settings(options, field_name="source.options")
             max_commits = int(options.get("max_commits", 50))
             if max_commits < 1:
                 raise CoreError(
@@ -646,6 +682,7 @@ class GitConnector:
                     refs=(),
                     resume_from=None,
                     overlap=0,
+                    screening=screening,
                 )
             else:
                 repos = discover_repositories(
@@ -671,6 +708,7 @@ class GitConnector:
                     "repositories": len(repos),
                     "commits_scanned": 0,
                     "checkpoint_expired": 0,
+                    "screening_excluded": 0,
                 }
                 expired = False
                 resume_map = (
@@ -690,6 +728,7 @@ class GitConnector:
                         refs=option_tuple(options.get("refs", ())),
                         resume_from=repo_cursor,
                         overlap=int(options.get("overlap", 0)),
+                        screening=screening,
                     )
                     if repo_docs:
                         watermarks[_repository_identity(repo)] = (
@@ -701,6 +740,9 @@ class GitConnector:
                     stats["commits_scanned"] += repo_stats["commits_scanned"]
                     stats["checkpoint_expired"] += repo_stats[
                         "checkpoint_expired"
+                    ]
+                    stats["screening_excluded"] += repo_stats[
+                        "screening_excluded"
                     ]
                     expired = expired or repo_expired
                 if not resume_valid:
@@ -765,6 +807,7 @@ class GitConnector:
                 "duplicates": dedupe_report["duplicate_count"],
                 "network_attempts": guard.attempts,
                 "required": 1 if source.required else 0,
+                "screening_preset": screening.preset,
             }
             return ConnectorBatch(
                 documents=tuple(deduped),

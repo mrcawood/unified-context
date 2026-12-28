@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Mapping, Protocol, runtime_checkable
 
 from ..models import AuthorityAnnotation, Identifier, ReductionDecision
+from ..screening import DEFAULT_SCREENING_PRESET
 
 TEXT_SEARCH_CONFIG_RE = re.compile(
     r"^[a-z][a-z0-9_-]{0,62}(?:\.[a-z][a-z0-9_-]{0,62})?$"
@@ -85,6 +86,8 @@ class RedactionContext:
     source_instance: str
     source_kind: str
     field_path: str = ""
+    screening_preset: str = DEFAULT_SCREENING_PRESET
+    permissive_acknowledged: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,10 +96,18 @@ class RedactionResult:
     replacement_count: int
     applied_rule_ids: tuple[str, ...]
     safe: bool = True
+    excluded: bool = False
+    exclusion_reason: str | None = None
+    excluded_rule_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "record", MappingProxyType(dict(self.record)))
         object.__setattr__(self, "applied_rule_ids", tuple(self.applied_rule_ids))
+        object.__setattr__(self, "excluded_rule_ids", tuple(self.excluded_rule_ids))
+        if self.excluded and self.safe:
+            # An excluded result retains the restricted payload for audit and
+            # exclusion diagnostics; it is never publishable as safe.
+            object.__setattr__(self, "safe", False)
 
 
 @dataclass(frozen=True)

@@ -27,6 +27,12 @@ from typing import Mapping, Sequence
 from ..chunking import ChunkingPolicy
 from ..errors import CoreError, ErrorCode
 from ..models import AuthorityAnnotation, Identifier
+from ..screening import (
+    DEFAULT_SCREENING_PRESET,
+    contains_record_sensitivity,
+    iter_scan_text,
+    validate_screening_selection,
+)
 from .authority import AuthorityContext
 from .base import (
     LexicalProfile,
@@ -415,6 +421,21 @@ def _contains_residual(value: object, rules: tuple[RedactionRule, ...]) -> bool:
     return False
 
 
+def _matching_rule_ids(
+    value: object, rules: tuple[RedactionRule, ...]
+) -> tuple[str, ...]:
+    matched: list[str] = []
+    for text in iter_scan_text(value):
+        for rule in rules:
+            for match in rule.compiled.finditer(text):
+                if match.group(0) == rule.replacement:
+                    continue
+                if rule.rule_id not in matched:
+                    matched.append(rule.rule_id)
+                break
+    return tuple(matched)
+
+
 @dataclass(frozen=True)
 class DataPolicyPack:
     """PolicyPack implementation backed by a validated JSON document."""
@@ -503,7 +524,36 @@ class DataPolicyPack:
     def redact(
         self, record: Mapping[str, object], context: RedactionContext
     ) -> RedactionResult:
+        settings = validate_screening_selection(
+            context.screening_preset,
+            context.permissive_acknowledged,
+            field_name="redaction.context",
+        )
+        if settings.bypasses_redaction:
+            return RedactionResult(
+                record=record,
+                replacement_count=0,
+                applied_rule_ids=(),
+                safe=True,
+            )
         base_result = self.base.redact(record, context)
+        if settings.excludes_restricted:
+            pack_rules = _matching_rule_ids(record, self.redaction_rules)
+            if base_result.excluded or pack_rules:
+                matched = list(base_result.excluded_rule_ids)
+                for rule_id in pack_rules:
+                    if rule_id not in matched:
+                        matched.append(rule_id)
+                return RedactionResult(
+                    record=record,
+                    replacement_count=0,
+                    applied_rule_ids=(),
+                    safe=False,
+                    excluded=True,
+                    exclusion_reason="screening_restricted",
+                    excluded_rule_ids=tuple(matched),
+                )
+            return base_result
         transformed, extra_count, extra_rules = _compile_redaction_value(
             dict(base_result.record),
             self.redaction_rules,
@@ -513,8 +563,10 @@ class DataPolicyPack:
         for rule_id in extra_rules:
             if rule_id not in applied:
                 applied.append(rule_id)
-        safe = bool(base_result.safe) and not _contains_residual(
-            transformed, self.redaction_rules
+        safe = (
+            bool(base_result.safe)
+            and not _contains_residual(transformed, self.redaction_rules)
+            and not contains_record_sensitivity(transformed)
         )
         return RedactionResult(
             record=transformed,  # type: ignore[arg-type]
@@ -524,9 +576,28 @@ class DataPolicyPack:
         )
 
     def scan(
-        self, record: Mapping[str, object], secrets: object
+        self,
+        record: Mapping[str, object],
+        secrets: object,
+        *,
+        screening_preset: str = DEFAULT_SCREENING_PRESET,
+        permissive_acknowledged: bool = False,
     ) -> tuple[Violation, ...]:
-        violations = list(self.base.scan(record, secrets))
+        settings = validate_screening_selection(
+            screening_preset,
+            permissive_acknowledged,
+            field_name="scan.screening",
+        )
+        violations = list(
+            self.base.scan(
+                record,
+                secrets,
+                screening_preset=settings.preset,
+                permissive_acknowledged=settings.permissive_acknowledged,
+            )
+        )
+        if settings.bypasses_redaction:
+            return tuple(violations)
         if _contains_residual(record, self.redaction_rules):
             violations.append(
                 Violation(

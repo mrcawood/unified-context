@@ -1421,6 +1421,7 @@ def _index_migrate(args: argparse.Namespace) -> int:
 def _index_prune(args: argparse.Namespace) -> int:
     from .connectors.base import BuildPlan, SystemClock
     from .models import PruneOutcome
+    from .screening import screening_settings_by_source
     from .storage.activation import (
         load_prune_history,
         write_prune_history,
@@ -1639,6 +1640,9 @@ def _index_prune(args: argparse.Namespace) -> int:
             publishable=bool(getattr(metadata, "publishable", True)),
             degraded=bool(getattr(metadata, "degraded", False)),
             warnings=tuple(getattr(metadata, "warnings", ())),
+            source_screening=screening_settings_by_source(
+                getattr(config, "sources", ())
+            ),
         )
         new_metadata = replace(
             metadata,

@@ -18,6 +18,13 @@ from typing import Mapping, Protocol, Sequence, runtime_checkable
 
 from ..errors import CoreError, ErrorCode
 from ..identity import validate_source_id
+from ..screening import (
+    DEFAULT_SCREENING_PRESET,
+    ScreeningSettings,
+    call_policy_scan,
+    screening_settings_by_source,
+    validate_screening_selection,
+)
 from ..models import (
     Completeness,
     ConnectorDescriptor,
@@ -213,6 +220,8 @@ class BuildPlan:
     publishable: bool = True
     degraded: bool = False
     warnings: tuple[str, ...] = ()
+    source_screening: Mapping[str, ScreeningSettings] = field(default_factory=dict)
+    turn_screening: Mapping[str, ScreeningSettings] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         modes: dict[str, str] = {}
@@ -250,6 +259,27 @@ class BuildPlan:
             self, "carry_forward_uris", tuple(self.carry_forward_uris)
         )
         object.__setattr__(self, "warnings", tuple(self.warnings))
+        screening_by_source: dict[str, ScreeningSettings] = {}
+        for source_id, settings in dict(self.source_screening).items():
+            validate_source_id(source_id, field_name="build_plan.source_screening")
+            if not isinstance(settings, ScreeningSettings):
+                raise ValueError(
+                    "build_plan.source_screening values must be ScreeningSettings"
+                )
+            screening_by_source[source_id] = settings
+        object.__setattr__(
+            self, "source_screening", MappingProxyType(screening_by_source)
+        )
+        turn_by_uri: dict[str, ScreeningSettings] = {}
+        for uri, settings in dict(self.turn_screening).items():
+            if not isinstance(uri, str) or not uri:
+                raise ValueError("build_plan.turn_screening keys must be turn URIs")
+            if not isinstance(settings, ScreeningSettings):
+                raise ValueError(
+                    "build_plan.turn_screening values must be ScreeningSettings"
+                )
+            turn_by_uri[uri] = settings
+        object.__setattr__(self, "turn_screening", MappingProxyType(turn_by_uri))
 
     @property
     def absence_candidates(self) -> int:
@@ -463,7 +493,8 @@ def plan_build(
     if sources is not None and configured_sources is not None:
         raise ValueError("pass only one of sources/configured_sources")
     source_specs: dict[str, dict[str, object]] = {}
-    for raw in sources if sources is not None else (configured_sources or ()):
+    configured_source_list = sources if sources is not None else (configured_sources or ())
+    for raw in configured_source_list:
         spec = _source_spec(raw)
         source_id = spec.get("id")
         if not isinstance(source_id, str) or not source_id:
@@ -779,6 +810,7 @@ def plan_build(
         publishable=not required_failure,
         degraded=optional_degraded,
         warnings=tuple(publication_warnings),
+        source_screening=screening_settings_by_source(configured_source_list),
     )
 
 
@@ -1240,13 +1272,24 @@ def normalize_document(
     display_path: str = "",
     legacy_aliases: tuple[str, ...] | list[str] = (),
     metadata: Mapping[str, object] | None = None,
-) -> Document:
-    """Redact every field, scan the result, then build a normalized Document."""
+    screening_preset: str = DEFAULT_SCREENING_PRESET,
+    screening_permissive_acknowledged: bool = False,
+) -> Document | None:
+    """Screen, redact, scan, then build a normalized Document.
+
+    Under ``strict`` screening a record matching a restricted sensitivity rule
+    is cleanly excluded by returning ``None`` instead of failing the build.
+    """
 
     from ..identity import TOKEN_RE, document_uri
     from ..models import Document as _Document
     from ..models import Identifier
 
+    settings = validate_screening_selection(
+        screening_preset,
+        screening_permissive_acknowledged,
+        field_name="source.options",
+    )
     raw: dict[str, object] = {
         "native_id": native_id,
         "title": title,
@@ -1272,14 +1315,18 @@ def normalize_document(
             source_instance=source_instance,
             source_kind=source_kind,
             field_path="record",
+            screening_preset=settings.preset,
+            permissive_acknowledged=settings.permissive_acknowledged,
         )
     except Exception:
         context = None
     result = redact(raw, context)
+    if bool(getattr(result, "excluded", False)):
+        return None
     record = dict(result.record)
     scan = getattr(policy, "scan", None)
     if callable(scan):
-        violations = scan(record, secrets)
+        violations = call_policy_scan(scan, record, secrets, settings)
         if violations:
             raise CoreError(
                 ErrorCode.POLICY_VIOLATION,
@@ -1387,7 +1434,7 @@ def normalize_document(
     if callable(scan):
         # Independent scan over the complete normalized serialized record,
         # including the derived URI, before any publication path.
-        violations = scan(document.to_dict(), secrets)
+        violations = call_policy_scan(scan, document.to_dict(), secrets, settings)
         if violations:
             raise CoreError(
                 ErrorCode.POLICY_VIOLATION,

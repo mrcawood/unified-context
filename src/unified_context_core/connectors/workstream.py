@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ..errors import CoreError, ErrorCode
+from ..screening import ScreeningSettings, resolve_screening_settings
 from ..models import (
     Completeness,
     ConnectorDescriptor,
@@ -121,7 +122,9 @@ class WorkstreamConnector:
         display_path: str,
         observed_at: str,
         field_map: Mapping[str, str],
-    ) -> object:
+        screening: ScreeningSettings | None = None,
+    ) -> object | None:
+        effective_screening = screening or ScreeningSettings()
         fields = self._manifest_fields(manifest, field_map)
         workstream_id = str(fields.get("workstream_id") or native_id)
         title = str(fields.get("title") or workstream_id)
@@ -171,6 +174,10 @@ class WorkstreamConnector:
             display_path=display_path,
             legacy_aliases=(workstream_id,),
             metadata=metadata,
+            screening_preset=effective_screening.preset,
+            screening_permissive_acknowledged=(
+                effective_screening.permissive_acknowledged
+            ),
         )
 
     def collect(self, request: CollectRequest) -> ConnectorBatch:
@@ -179,6 +186,7 @@ class WorkstreamConnector:
             source = request.source
             started_at = request.clock.now().isoformat()
             options = dict(source.options)
+            screening = resolve_screening_settings(options, field_name="source.options")
             root = Path(source.root).resolve(strict=True)
             manifest_name = str(options.get("manifest_name", "workstream.json"))
             notes_globs = option_tuple(options.get("notes_globs", ("notes.md",)))
@@ -199,6 +207,7 @@ class WorkstreamConnector:
             documents = []
             errors: list[str] = []
             scanned = 0
+            screening_excluded = 0
             resolved_revision: ResolvedRevision | None = None
             dirty: bool | None = None
             if source.revision_pin is not None:
@@ -265,17 +274,20 @@ class WorkstreamConnector:
                             ).decode("utf-8", errors="replace")
                         )
                     native_id = relative_dir or root.name
-                    documents.append(
-                        self._collect_one(
-                            request=request,
-                            native_id=native_id,
-                            manifest=manifest,
-                            notes="\n".join(notes_parts),
-                            display_path=relative_dir or ".",
-                            observed_at=started_at,
-                            field_map=field_map,
-                        )
+                    document = self._collect_one(
+                        request=request,
+                        native_id=native_id,
+                        manifest=manifest,
+                        notes="\n".join(notes_parts),
+                        display_path=relative_dir or ".",
+                        observed_at=started_at,
+                        field_map=field_map,
+                        screening=screening,
                     )
+                    if document is not None:
+                        documents.append(document)
+                    else:
+                        screening_excluded += 1
             else:
                 workstream_dirs = _local_workstream_dirs(
                     root,
@@ -336,17 +348,20 @@ class WorkstreamConnector:
                         else ""
                     )
                     native_id = relative_dir or root.name
-                    documents.append(
-                        self._collect_one(
-                            request=request,
-                            native_id=native_id,
-                            manifest=manifest,
-                            notes="\n".join(notes_parts),
-                            display_path=relative_dir or ".",
-                            observed_at=started_at,
-                            field_map=field_map,
-                        )
+                    document = self._collect_one(
+                        request=request,
+                        native_id=native_id,
+                        manifest=manifest,
+                        notes="\n".join(notes_parts),
+                        display_path=relative_dir or ".",
+                        observed_at=started_at,
+                        field_map=field_map,
+                        screening=screening,
                     )
+                    if document is not None:
+                        documents.append(document)
+                    else:
+                        screening_excluded += 1
             if len(documents) > max_documents:
                 raise CoreError(
                     ErrorCode.POLICY_VIOLATION,
@@ -404,6 +419,8 @@ class WorkstreamConnector:
                     "errors": len(errors),
                     "network_attempts": guard.attempts,
                     "required": 1 if source.required else 0,
+                    "screening_preset": screening.preset,
+                    "screening_excluded": screening_excluded,
                 },
                 completeness=completeness,
                 counters=counters,

@@ -51,6 +51,11 @@ from ..policy.reduction import (
     assert_content_safe_plan,
     build_reduction_plan,
 )
+from ..screening import (
+    SCREENING_PERMISSIVE_ACK_OPTION,
+    SCREENING_PRESET_OPTION,
+    resolve_screening_settings,
+)
 from ..sessions.reconciliation import TombstoneReconciler
 from ..sessions.tombstones import TombstoneStore
 from ..storage.activation import SQLiteActivation
@@ -410,11 +415,27 @@ def _projection_config(
     tombstones_path: Path | None = None,
     sessions_enabled: bool | None = None,
 ) -> CoreConfig:
+    candidate_source = next(
+        (source for source in base.sources if source.id == source_id), None
+    )
+    if candidate_source is None:
+        candidate_source = next(
+            (source for source in base.sources if source.kind == "session"), None
+        )
+    screening_options: dict[str, object] = {}
+    if candidate_source is not None:
+        for option_key in (
+            SCREENING_PRESET_OPTION,
+            SCREENING_PERMISSIVE_ACK_OPTION,
+        ):
+            if option_key in candidate_source.options:
+                screening_options[option_key] = candidate_source.options[option_key]
     archive_source = SourceConfig(
         id=source_id,
         kind="session",
         root=archive_root,
         required=True,
+        options=screening_options,
     )
     index = base.index
     if work_dir is not None:
@@ -433,6 +454,23 @@ def _projection_config(
         index=index,
         sessions=sessions,
     )
+
+
+def _screening_report(
+    source: SourceConfig, batch: ConnectorBatch
+) -> dict[str, object]:
+    """Content-safe screening summary for a projection scope."""
+
+    settings = resolve_screening_settings(
+        source.options, field_name="source.options"
+    )
+    return {
+        "preset": settings.preset,
+        "permissive_acknowledged": settings.permissive_acknowledged,
+        "excluded_conversations": int(
+            batch.stats.get("screening_excluded_conversations", 0)
+        ),
+    }
 
 
 def _check_work_dir(work_dir: str | Path, archive_root: str | Path) -> Path:
@@ -931,6 +969,7 @@ def _preflight(
             "tombstoned_sessions": int(batch.stats.get("tombstoned_sessions", 0)),
             "excluded_records": excluded_records,
         },
+        "screening": _screening_report(source, batch),
         "reduction": plan_payload,
         "expected": expected_payload,
         "expected_match": expected_match,
@@ -1114,6 +1153,7 @@ def _build_generation(
             "collected archive revision does not match the manifest",
             field_name="manifest",
         )
+    screening_report = _screening_report(source, batch)
     records = archive_records(batch)
     if not authorize_reduction:
         # Preserve the reduction operator gate: no enforcement without
@@ -1253,6 +1293,7 @@ def _build_generation(
             "turns_indexed": len(filtered_turns),
             "tombstoned_sessions": int(batch.stats.get("tombstoned_sessions", 0)),
         },
+        "screening": screening_report,
         "citations": citations,
         "excluded_records": excluded_records,
         "generation": {
@@ -1293,6 +1334,7 @@ def _build_generation(
         "d7": dict(d7),
         "reduction": plan_payload,
         "projection": projection_payload["projection"],
+        "screening": screening_report,
         "citations": citations,
         "excluded_records": excluded_records,
         "generation": {

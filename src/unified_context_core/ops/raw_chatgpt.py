@@ -55,6 +55,7 @@ from ..policy.reduction import (
     apply_reduction,
     assert_content_safe_plan,
 )
+from ..screening import record_sensitivity_rules, validate_screening_selection
 from .reduction_review import (
     PENDING_OPERATOR_REVIEW,
     load_reduction_rule_pack,
@@ -661,6 +662,59 @@ def _reduction_features(record: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+RAW_SCREENING_PRESET = "strict"
+
+
+def _screen_raw_records(
+    records: Sequence[Mapping[str, object]],
+    features: Sequence[Mapping[str, object]],
+    *,
+    preset: str = RAW_SCREENING_PRESET,
+) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object]]:
+    """Apply shared screening before relevance reduction on raw records.
+
+    Raw reduced ingest uses ``strict`` screening so records carrying
+    credential, secret-shaped, government-id, or payment-card matches are
+    excluded from the emitted archive rather than rewritten (canonical
+    content hashes and provenance stay bound to the raw export).
+    """
+
+    if len(records) != len(features):
+        raise _err(
+            "RAW_PLAN_INVALID",
+            "raw record feature alignment is invalid",
+            field_name="screening",
+        )
+    validate_screening_selection(
+        preset,
+        False,
+        field_name="raw_screening",
+    )
+    kept_records: list[dict[str, object]] = []
+    kept_features: list[dict[str, object]] = []
+    excluded = 0
+    excluded_by_rule: dict[str, int] = {}
+    for record, feature in zip(records, features):
+        rules = record_sensitivity_rules(record)
+        if rules:
+            excluded += 1
+            for rule_id in rules:
+                excluded_by_rule[rule_id] = excluded_by_rule.get(rule_id, 0) + 1
+            continue
+        kept_records.append(dict(record))
+        kept_features.append(dict(feature))
+    report: dict[str, object] = {
+        "preset": preset,
+        "permissive_acknowledged": False,
+        "records_scanned": len(records),
+        "records_kept": len(kept_records),
+        "records_excluded": excluded,
+        "excluded_by_rule": dict(sorted(excluded_by_rule.items())),
+    }
+    assert_content_safe_plan(report)
+    return kept_records, kept_features, report
+
+
 def _load_raw_records(
     root: Path,
     preflight: Mapping[str, object],
@@ -815,6 +869,7 @@ def _plan_binding_payload(report: Mapping[str, object]) -> dict[str, object]:
             "policy_fingerprint": preflight.get("policy_fingerprint"),
         },
         "input_commitment": report.get("input_commitment"),
+        "screening": report.get("screening"),
         "reduction_plan": {
             "policy_fingerprint": reduction.get("policy_fingerprint"),
             "total_records": reduction.get("total_records"),
@@ -890,9 +945,12 @@ def _build_plan_report(
     status: str = "OK",
 ) -> dict[str, object]:
     descriptor = policy.describe()
+    screened_records, screened_features, screening_report = _screen_raw_records(
+        records, features
+    )
     reduction_plan = _plan_payload(
         policy,
-        features,
+        screened_features,
         max_reason_samples=max_reason_samples,
     )
     report: dict[str, object] = {
@@ -913,6 +971,7 @@ def _build_plan_report(
         "excluded_counts": preflight.get("excluded_counts"),
         "preflight": dict(preflight),
         "input_commitment": _build_input_commitment(records, source_export),
+        "screening": screening_report,
         "reduction_plan": reduction_plan,
         "citation_scheme": dict(_CITATION_SCHEME),
         "synthetic_only": bool(synthetic_only),
@@ -1967,8 +2026,11 @@ def ingest_raw_chatgpt_export(
 
     # Enforcement: the signed PII review was verified above; apply_reduction
     # still requires explicit operator_authorized=True before filtering.
+    screened_records, screened_features, screening_report = _screen_raw_records(
+        records, features
+    )
     kept_features, enforced_plan = apply_reduction(
-        tuple(features),
+        tuple(screened_features),
         policy,
         enabled=True,
         dry_run=False,
@@ -1981,7 +2043,7 @@ def ingest_raw_chatgpt_export(
     kept_ids = {id(feature) for feature in kept_features}
     kept_records = [
         record
-        for record, feature in zip(records, features)
+        for record, feature in zip(screened_records, screened_features)
         if id(feature) in kept_ids
     ]
     reduction_payload = enforced_plan.to_dict()
@@ -2022,6 +2084,7 @@ def ingest_raw_chatgpt_export(
         "policy_version": descriptor.version,
         "policy_fingerprint": descriptor.fingerprint,
         "preflight": dict(preflight),
+        "screening": screening_report,
         "reduction_plan": reduction_payload,
         "excluded_categories": list(EXCLUDED_CATEGORIES),
         "excluded_counts": preflight.get("excluded_counts"),

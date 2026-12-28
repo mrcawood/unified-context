@@ -54,6 +54,18 @@ is never emitted by the percent-encoder's unreserved set, the two forms
 cannot collide; `Turn.turn_id` carries the decoded canonical identifier when
 present.
 
+## Screening presets
+
+Every source family that uses connector normalization (Markdown KB,
+workstream, Git, conversation archive) and raw reduced ingest applies the
+shared screening engine documented in `docs/SCREENING.md`. Sources default to
+`options.screening_preset: "balanced"` (typed placeholder redaction with an
+independent residual scan); `strict` excludes restricted records cleanly;
+`permissive` skips screening redaction/shape scanning only with an explicit
+per-source `screening_permissive_acknowledged: true` opt-in and still fails
+closed on known secrets and config validation. Screening runs before relevance
+reduction and chunking/embedding.
+
 ## Config safety
 
 - Config paths are resolved relative to the config file, not the caller's
@@ -409,9 +421,10 @@ WP-F adds portable raw ChatGPT export tooling under
 only manifest-style conversation JSON files from an operator-approved root;
 raw zips and `User Online Activity`, `Financial`, and `User Profile` entries
 are excluded without being opened, and zip/archive magic bytes fail closed.
-The reviewed `chatgpt-default-v1` reduction pack is applied in content-safe
-dry runs; any write requires a signed `APPROVED` non-synthetic PII review
-artifact verified with an operator-owned key. Apply writes an atomic reduced
+The reviewed `chatgpt-default-v1` relevance reduction pack is applied in
+content-safe dry runs before shared `strict` screening excludes sensitivity
+matches (see `docs/SCREENING.md`); any write requires a signed `APPROVED`
+non-synthetic PII review artifact verified with an operator-owned key. Apply writes an atomic reduced
 `conversation-archive-v1` archive containing only eligible records and
 verifies every D7 citation resolves before returning success. Synthetic
 fixtures live in `conformance/fixtures/raw_chatgpt/`; the operator runbook and

@@ -26,9 +26,12 @@ entries fail closed.
 ## Flow
 
 1. **Preflight** classifies the root without opening excluded paths.
-2. **Plan** parses conversations into canonical record features and runs the
-   ChatGPT rule pack as a content-safe dry run. Counts, tokens, fingerprints,
-   and citation shape only; no titles, prompts, bodies, identifiers, or paths.
+2. **Plan** parses conversations into canonical record features, applies
+   shared `strict` screening to exclude sensitivity matches, and runs the
+   ChatGPT relevance rule pack as a content-safe dry run. Counts, tokens,
+   fingerprints, and citation shape only; no titles, prompts, bodies,
+   identifiers, or paths. See `docs/SCREENING.md` for presets and detector
+   categories.
 3. **Review record** creates a signed PII review artifact tied to the policy
    fingerprint, plan digest, input commitment, counts, exclusions, operator,
    approval status, and expiry.

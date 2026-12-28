@@ -15,6 +15,14 @@ from typing import Mapping
 from ..chunking import ChunkingPolicy
 from ..identity import TOKEN_RE
 from ..models import Identifier
+from ..screening import (
+    DEFAULT_SCREENING_PRESET,
+    contains_sensitivity,
+    iter_scan_text,
+    record_sensitivity_rules,
+    redact_text,
+    validate_screening_selection,
+)
 from .base import (
     LexicalProfile,
     PolicyDescriptor,
@@ -35,76 +43,6 @@ def _compile(pattern: str, flags: int = 0) -> re.Pattern[str]:
     return re.compile(pattern, flags)
 
 
-# Redaction rules are generic.  Environment-specific defaults are supplied by
-# silo policy documents, never hard-coded here.
-_REDACTION_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
-    (
-        "private_key",
-        _compile(
-            r"-----BEGIN[ A-Z0-9_-]*PRIVATE KEY-----[\s\S]*?"
-            r"-----END[ A-Z0-9_-]*PRIVATE KEY-----"
-        ),
-        "[REDACTED_PRIVATE_KEY]",
-    ),
-    (
-        "variable_assignment_env",
-        _compile(
-            r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]+[-_])*"
-            r"(TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|API[_-]?TOKEN|"
-            r"SECRET[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?TOKEN)"
-            r"(?:[-_][A-Za-z0-9]+)*"
-            r"['\"]?\s*[=:]\s*['\"]?(?!(?:\[REDACTED_))[^\s\"',]{8,}",
-            re.IGNORECASE,
-        ),
-        "[REDACTED_ASSIGNMENT]",
-    ),
-    (
-        "variable_assignment_prose",
-        _compile(
-            r"\b(password|passwd|token|secret|api[_-]?key|api[_-]?token|"
-            r"access[_-]?token|auth[_-]?token|client[_-]?secret)\b"
-            r"['\"]?\s*[=:]\s*['\"]?(?!(?:\[REDACTED_))[^\s\"',]{8,}",
-            re.IGNORECASE,
-        ),
-        "[REDACTED_ASSIGNMENT]",
-    ),
-    (
-        "jwt_token",
-        _compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*\b"),
-        "[REDACTED_JWT]",
-    ),
-    (
-        "authorization_header",
-        _compile(r"\b(?:Bearer|Basic)\s+[A-Za-z0-9_./+=-]{16,}", re.IGNORECASE),
-        "[REDACTED_AUTH_HEADER]",
-    ),
-    (
-        "url_credentials",
-        _compile(r"https?://[^:*@\s]+:[^@\s]+@[^\s]+", re.IGNORECASE),
-        "[REDACTED_URL_CREDS]",
-    ),
-    (
-        "curl_user_flag",
-        _compile(
-            r"(?i)(?:-u|--user)\s+['\"]?[^:\s]+:([^\s'\"]+)",
-        ),
-        "-u [REDACTED_CLI_AUTH]",
-    ),
-    (
-        "prefixed_token",
-        _compile(
-            r"\b(?:gho_|ghp_|ghu_|ghs_|github_pat_|sk-|sk-ant-|AKCp|cmVmdGtu)"
-            r"[A-Za-z0-9_\-]{16,}\b"
-        ),
-        "[REDACTED_PREFIX_TOKEN]",
-    ),
-    (
-        "aws_access_key",
-        _compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-        "[REDACTED_AWS_KEY]",
-    ),
-)
-
 _IDENTIFIER_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("jira", _compile(r"\b[A-Z][A-Z0-9]+-\d+\b")),
     ("bdf", _compile(r"\b(?:[0-9a-fA-F]{4}:)?([0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7])\b")),
@@ -122,40 +60,10 @@ _IDENTIFIER_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def _redact_text(text: str) -> tuple[str, int, list[str]]:
-    count = 0
-    applied: list[str] = []
-    for rule_id, pattern, replacement in _REDACTION_RULES:
-        text, n = pattern.subn(replacement, text)
-        if n:
-            count += n
-            applied.append(rule_id)
-    return text, count, applied
-
-
-def _contains_secret_shape(text: str) -> bool:
-    for rule_id, pattern, _ in _REDACTION_RULES:
-        for match in pattern.finditer(text):
-            if "[REDACTED_" not in match.group(0):
-                return True
-    return False
-
-
-def _iter_scan_text(value: object):
-    """Yield text leaves and mapping keys without serializing structure.
-
-    Scanning ``json.dumps`` output lets JSON syntax and escaped whitespace
-    synthesize secret-shaped runs that do not exist in any field value.
-    """
-
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, Mapping):
-        for key, child in value.items():
-            yield str(key)
-            yield from _iter_scan_text(child)
-    elif isinstance(value, (list, tuple)):
-        for child in value:
-            yield from _iter_scan_text(child)
+    # Kept as the generic-policy seam for conformance mutation probes; the
+    # actual rules live in the shared screening engine.
+    redacted, count, applied = redact_text(text)
+    return redacted, count, list(applied)
 
 
 @dataclass(frozen=True)
@@ -314,10 +222,52 @@ class GenericPolicy:
     def redact(
         self, record: Mapping[str, object], context: RedactionContext
     ) -> RedactionResult:
+        settings = validate_screening_selection(
+            context.screening_preset,
+            context.permissive_acknowledged,
+            field_name="redaction.context",
+        )
+        if settings.bypasses_redaction:
+            return RedactionResult(
+                record=record,
+                replacement_count=0,
+                applied_rule_ids=(),
+                safe=True,
+            )
+        if settings.excludes_restricted:
+            matched = record_sensitivity_rules(record)
+            if matched:
+                return RedactionResult(
+                    record=record,
+                    replacement_count=0,
+                    applied_rule_ids=(),
+                    safe=False,
+                    excluded=True,
+                    exclusion_reason="screening_restricted",
+                    excluded_rule_ids=matched,
+                )
+            return RedactionResult(
+                record=record,
+                replacement_count=0,
+                applied_rule_ids=(),
+                safe=True,
+            )
+        transformed, total, applied = self._redact_record_value(record)
+        safe = not bool(record_sensitivity_rules(transformed))
+        return RedactionResult(
+            record=transformed,  # type: ignore[arg-type]
+            replacement_count=total,
+            applied_rule_ids=tuple(applied),
+            safe=safe,
+        )
+
+    def _redact_record_value(
+        self, record: Mapping[str, object]
+    ) -> tuple[object, int, list[str]]:
         total = 0
         applied: list[str] = []
 
-        def transform(value: object, path: str) -> object:
+        def transform(value: object) -> object:
             nonlocal total
             if isinstance(value, str):
                 redacted, count, rule_ids = _redact_text(value)
@@ -334,36 +284,47 @@ class GenericPolicy:
                     for rule_id in key_rules:
                         if rule_id not in applied:
                             applied.append(rule_id)
-                    result[new_key] = transform(child, f"{path}.{new_key}")
+                    result[new_key] = transform(child)
                 return result
             if isinstance(value, (list, tuple)):
-                return [transform(child, f"{path}[]") for child in value]
+                return [transform(child) for child in value]
             return value
 
-        transformed = transform(record, context.field_path or "record")
-        return RedactionResult(
-            record=transformed,  # type: ignore[arg-type]
-            replacement_count=total,
-            applied_rule_ids=tuple(applied),
-            safe=True,
-        )
+        return transform(record), total, applied
 
     def scan(
-        self, record: Mapping[str, object], secrets: object
+        self,
+        record: Mapping[str, object],
+        secrets: object,
+        *,
+        screening_preset: str = DEFAULT_SCREENING_PRESET,
+        permissive_acknowledged: bool = False,
     ) -> tuple[Violation, ...]:
+        settings = validate_screening_selection(
+            screening_preset,
+            permissive_acknowledged,
+            field_name="scan.screening",
+        )
         secret_shape = False
         contains = getattr(secrets, "contains_known_secret", None)
         has_provider = callable(contains)
         known_secret = False
-        for text in _iter_scan_text(record):
-            if not secret_shape and _contains_secret_shape(text):
+        for text in iter_scan_text(record):
+            if (
+                not settings.bypasses_redaction
+                and not secret_shape
+                and contains_sensitivity(text)
+            ):
                 secret_shape = True
             if has_provider and not known_secret and contains(text):
                 known_secret = True
-            if secret_shape and (not has_provider or known_secret):
+            if settings.bypasses_redaction:
+                if not has_provider or known_secret:
+                    break
+            elif secret_shape and (not has_provider or known_secret):
                 break
         violations: list[Violation] = []
-        if secret_shape:
+        if secret_shape and not settings.bypasses_redaction:
             violations.append(
                 Violation(
                     rule_id="residual-secret-shape",

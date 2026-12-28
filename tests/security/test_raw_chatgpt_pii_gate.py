@@ -418,13 +418,10 @@ def test_policy_fingerprint_commits_to_full_policy_document(
     policy_path = _policy_path(repo_root)
     base_policy = load_reduction_rule_pack(policy_path)
     base_fingerprint = base_policy.describe().fingerprint
-    assert "risk_patterns" in base_policy.policy_document
     assert "thresholds" in base_policy.policy_document
+    assert "risk_patterns" not in base_policy.policy_document
     original = json.loads(policy_path.read_text(encoding="utf-8"))
     mutations = {
-        "risk_patterns": lambda doc: doc["risk_patterns"]["pii"].append(
-            {"name": "synthetic_extra", "pattern": "SYNTH"}
-        ),
         "thresholds": lambda doc: doc["thresholds"].__setitem__("min_user_chars", 999),
         "content_class_rules": lambda doc: doc["content_class_rules"]["code"].__setitem__(
             "index_eligible", False

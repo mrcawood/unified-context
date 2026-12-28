@@ -18,7 +18,7 @@ import stat
 from typing import Any, Mapping
 
 from ._version import CONFIG_SCHEMA_VERSION
-from .errors import BackendNotRegisteredError, ConfigError, ErrorCode
+from .errors import BackendNotRegisteredError, ConfigError, CoreError, ErrorCode
 from .identity import TOKEN_RE, validate_silo, validate_source_id, validate_source_kind
 from .models import (
     ClientScope,
@@ -38,6 +38,7 @@ from .models import (
     TransportConfig,
 )
 from .storage.registry import BackendRegistry, load_backend_registry
+from .screening import resolve_screening_settings
 
 CONFIG_FILE_MAX_BYTES = 1024 * 1024
 POLICY_FILE_MAX_BYTES = 1024 * 1024
@@ -719,6 +720,17 @@ def _parse_source(
         options = dict(options)
         options["reduction_policy"] = str(
             _resolve_input_path(policy_value, base, policy_field)
+        )
+    try:
+        resolve_screening_settings(options, field_name=f"{field_name}.options")
+    except ConfigError:
+        raise
+    except CoreError as exc:
+        details = exc.payload.details
+        _fail(
+            "source screening options are invalid",
+            field_name=details.field or f"{field_name}.options",
+            reason=exc.reason or "SCREENING_CONFIG_INVALID",
         )
 
     policy_ref = data.get("policy_ref")
