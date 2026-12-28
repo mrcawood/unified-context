@@ -71,6 +71,11 @@ from ..retrieval.lexical import (
     phrase_offsets,
     tokenize_text,
 )
+from ..screening import (
+    ScreeningSettings,
+    call_policy_scan,
+    turn_screening_settings,
+)
 from ..sessions.models import (
     _blocked_by_tombstones,
     filter_session_conflicts,
@@ -1004,7 +1009,7 @@ class SQLiteIndexWriter:
                 )
             connection.commit()
             self._post_build_checks(
-                connection, eligible_documents, eligible_turns, chunk_records
+                connection, eligible_documents, eligible_turns, chunk_records, plan
             )
         except Exception:
             connection.close()
@@ -1271,6 +1276,7 @@ class SQLiteIndexWriter:
         documents: Sequence[Document],
         turns: Sequence[Turn],
         chunks: Sequence[Chunk],
+        plan: BuildPlan | None = None,
     ) -> None:
         quick = connection.execute("PRAGMA quick_check").fetchone()
         if quick is None or str(quick[0]).lower() != "ok":
@@ -1329,8 +1335,21 @@ class SQLiteIndexWriter:
         scan = getattr(self.policy, "scan", None)
         if callable(scan):
             secrets = EmptySecretProvider()
+            source_screening = dict(
+                getattr(plan, "source_screening", {}) or {}
+            )
+            turn_screening = dict(getattr(plan, "turn_screening", {}) or {})
+            if turns and not turn_screening:
+                turn_screening = turn_screening_settings(
+                    turns,
+                    tuple(getattr(plan, "session_states", ()) or ()),
+                    source_screening,
+                )
             for document in documents:
-                if scan(document.to_dict(), secrets):
+                settings = source_screening.get(
+                    document.source_instance, ScreeningSettings()
+                )
+                if call_policy_scan(scan, document.to_dict(), secrets, settings):
                     raise CoreError(
                         ErrorCode.POLICY_VIOLATION,
                         "new generation failed the post-build leak scan",
@@ -1338,7 +1357,10 @@ class SQLiteIndexWriter:
                         reason="POLICY_LEAK_DETECTED",
                     )
             for turn in turns:
-                if scan(turn.to_dict(), secrets):
+                settings = turn_screening.get(
+                    turn.uri, ScreeningSettings()
+                )
+                if call_policy_scan(scan, turn.to_dict(), secrets, settings):
                     raise CoreError(
                         ErrorCode.POLICY_VIOLATION,
                         "new generation failed the post-build leak scan",

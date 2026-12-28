@@ -641,7 +641,11 @@ def migrate_legacy_databases(
             )
         )
     planner = StorageBuildPlanner(silo=silo)
-    plan = planner.plan((), tuple(batches))
+    plan = planner.plan(
+        (),
+        tuple(batches),
+        sources=getattr(config, "sources", None),
+    )
     if plan.prune_plan is not None:
         plan = replace(
             plan,

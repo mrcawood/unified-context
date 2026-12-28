@@ -182,23 +182,26 @@ def test_dry_run_plan_content_safe_and_reduction_policy_applied(
     assert plan["citation_scheme"]["manifest_path"] == "manifest.json"
     assert plan["citation_scheme"]["record_identifier"] == "source_id"
     reducer = plan["reduction_plan"]
-    assert reducer["total_records"] == 5
+    assert reducer["total_records"] == 4
     assert reducer["eligible_records"] == 2
-    assert reducer["excluded_records"] == 3
+    assert reducer["excluded_records"] == 2
     assert reducer["class_counts"]["content_class"] == {
         "content.code": 1,
         "content.planning": 1,
-        "content.restricted": 1,
         "content.short_exchange": 1,
         "content.stub": 1,
     }
     assert reducer["reason_counts"] == {
         "reason.authored_conversation": 1,
         "reason.code_conversation": 1,
-        "reason.risk_restricted": 1,
         "reason.short_exchange": 1,
         "reason.single_turn_or_empty": 1,
     }
+    assert plan["screening"]["preset"] == "strict"
+    assert plan["screening"]["records_scanned"] == 5
+    assert plan["screening"]["records_kept"] == 4
+    assert plan["screening"]["records_excluded"] == 1
+    assert plan["screening"]["excluded_by_rule"]
     assert reducer["configured_enabled"] is False
     assert reducer["plan_enabled"] is True
     assert_content_safe_plan(plan)
@@ -291,7 +294,8 @@ def test_apply_with_signed_approval_writes_only_eligible_records(
     assert result["reduction_plan"]["enforced"] is True
     assert result["reduction_plan"]["operator_authorized"] is True
     assert result["reduction_plan"]["eligible_records"] == 2
-    assert result["reduction_plan"]["excluded_records"] == 3
+    assert result["reduction_plan"]["excluded_records"] == 2
+    assert result["screening"]["records_excluded"] == 1
     assert result["archive"]["conversations"] == 2
     assert result["archive"]["turns"] == 5
     assert result["citations"]["status"] == "PASS"
@@ -763,8 +767,8 @@ def test_apply_rejects_review_for_different_export_input(
     # Signed count and plan-digest mutations fail binding with typed reasons.
     artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
     mutated_counts = json.loads(json.dumps(artifact))
-    mutated_counts["counts"]["eligible_records"] = 3
-    mutated_counts["counts"]["excluded_records"] = 2
+    mutated_counts["counts"]["eligible_records"] = 1
+    mutated_counts["counts"]["excluded_records"] = 3
     mutated_counts["signature"] = raw._sign_pii_artifact(mutated_counts, FAKE_KEY)
     counts_path = tmp_path / "mutated-counts.json"
     _write_private_test_file(counts_path, mutated_counts)

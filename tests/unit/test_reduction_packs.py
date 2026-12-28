@@ -19,6 +19,10 @@ from unified_context_core.policy.reduction import (
     apply_reduction,
     assert_content_safe_plan,
 )
+from unified_context_core.screening import (
+    contains_record_sensitivity,
+    redact_record_value,
+)
 
 
 def _gmail(repo_root: Path) -> Path:
@@ -54,7 +58,7 @@ def test_gmail_rule_pack_ported_as_data_and_classifies_records(repo_root: Path) 
     assert_content_safe_plan(plan.to_dict())
 
 
-def test_chatgpt_rule_pack_ported_as_data_handles_risk_and_tiers(
+def test_chatgpt_rule_pack_ported_as_data_handles_relevance_tiers(
     repo_root: Path,
 ) -> None:
     policy = load_reduction_rule_pack(_chatgpt(repo_root))
@@ -64,7 +68,6 @@ def test_chatgpt_rule_pack_ported_as_data_handles_risk_and_tiers(
         {"conversation": "planning roadmap", "has_code": 0, "turn_count": 3, "user_chars": 500},
         {"conversation": "short q", "has_code": 0, "turn_count": 2, "user_chars": 60},
         {"conversation": "single", "has_code": 0, "turn_count": 1, "user_chars": 10},
-        {"conversation": "key AKIA" + "Z" * 16, "has_code": 0, "turn_count": 3, "user_chars": 500},
     ]
     decisions = [policy.decide(record, None) for record in records]  # type: ignore[arg-type]
     assert decisions[0].content_class == "content.code"
@@ -75,12 +78,23 @@ def test_chatgpt_rule_pack_ported_as_data_handles_risk_and_tiers(
     assert decisions[2].index_eligible is False
     assert decisions[3].content_class == "content.stub"
     assert decisions[3].index_eligible is False
-    assert decisions[4].risk_class == "risk.restricted"
-    assert decisions[4].index_eligible is False
-    # Raw export paths are absent from policy data and never read by the pack.
+    # Sensitivity/risk exclusion migrated to the shared screening engine.
     raw = json.loads(_chatgpt(repo_root).read_text())
-    assert raw["source"] == "chatgpt_export"
-    assert "secret_patterns" in raw["risk_patterns"]
+    assert "risk_patterns" not in raw
+    assert "secret_patterns" not in json.dumps(raw)
+    assert "chatgpt_restricted" not in {rule["id"] for rule in raw["rules"]}
+    restricted = {
+        "conversation": "key AKIA" + "Z" * 16,
+        "has_code": 0,
+        "turn_count": 3,
+        "user_chars": 500,
+    }
+    assert contains_record_sensitivity(restricted)
+    redacted, count, applied = redact_record_value(restricted)
+    rendered = json.dumps(redacted, sort_keys=True)
+    assert "AKIA" not in rendered
+    assert "[REDACTED_AWS_KEY]" in rendered
+    assert count == 1 and applied == ("aws_access_key",)
 
 
 def test_dry_run_review_is_content_safe_and_gated(repo_root: Path) -> None:

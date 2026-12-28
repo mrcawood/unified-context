@@ -12,6 +12,7 @@ from typing import Iterable
 import yaml
 
 from ..errors import CoreError, ErrorCode
+from ..screening import resolve_screening_settings
 from ..models import (
     Completeness,
     ConnectorDescriptor,
@@ -223,6 +224,7 @@ class MarkdownKBConnector:
             source = request.source
             started_at = request.clock.now().isoformat()
             options = dict(source.options)
+            screening = resolve_screening_settings(options, field_name="source.options")
             source_kind_option = str(options.get("source_kind", "kb"))
             if source_kind_option != "kb":
                 from ..identity import validate_source_kind
@@ -317,6 +319,7 @@ class MarkdownKBConnector:
             documents = []
             errors: list[str] = []
             scanned = 0
+            screening_excluded = 0
             for relative in relative_files:
                 request.cancellation.check()
                 scanned += 1
@@ -365,8 +368,13 @@ class MarkdownKBConnector:
                         source_instance=source.id,
                         source_kind=source_kind_option,
                         field_path="metadata",
+                        screening_preset=screening.preset,
+                        permissive_acknowledged=screening.permissive_acknowledged,
                     ),
                 )
+                if bool(getattr(redacted_meta_result, "excluded", False)):
+                    screening_excluded += 1
+                    continue
                 redacted_metadata = {
                     str(key): str(value)
                     for key, value in redacted_meta_result.record.items()
@@ -417,26 +425,30 @@ class MarkdownKBConnector:
                     if bool(options.get("absolute_display_paths", False))
                     else relative
                 )
-                documents.append(
-                    normalize_document(
-                        request.policy,
-                        request.secrets,
-                        silo=request.silo,
-                        source_kind=source_kind_option,
-                        source_instance=source.id,
-                        native_id=relative,
-                        title=title,
-                        body=searchable,
-                        temporal=temporal,
-                        status=status,
-                        updated_at=updated_at,
-                        observed_at=started_at,
-                        identifiers=identifiers,
-                        display_path=display_path,
-                        legacy_aliases=(relative,),
-                        metadata=redacted_metadata,
-                    )
+                document = normalize_document(
+                    request.policy,
+                    request.secrets,
+                    silo=request.silo,
+                    source_kind=source_kind_option,
+                    source_instance=source.id,
+                    native_id=relative,
+                    title=title,
+                    body=searchable,
+                    temporal=temporal,
+                    status=status,
+                    updated_at=updated_at,
+                    observed_at=started_at,
+                    identifiers=identifiers,
+                    display_path=display_path,
+                    legacy_aliases=(relative,),
+                    metadata=redacted_metadata,
+                    screening_preset=screening.preset,
+                    screening_permissive_acknowledged=screening.permissive_acknowledged,
                 )
+                if document is not None:
+                    documents.append(document)
+                else:
+                    screening_excluded += 1
             completed_at = request.clock.now().isoformat()
             policy_fingerprint = request.policy.describe().fingerprint
             counters = RunCounters(
@@ -491,6 +503,8 @@ class MarkdownKBConnector:
                     "errors": len(errors),
                     "network_attempts": guard.attempts,
                     "required": 1 if source.required else 0,
+                    "screening_preset": screening.preset,
+                    "screening_excluded": screening_excluded,
                 },
                 completeness=completeness,
                 counters=counters,

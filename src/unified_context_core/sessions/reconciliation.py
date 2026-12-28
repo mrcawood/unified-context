@@ -19,6 +19,7 @@ from typing import Iterable, Mapping
 from ..connectors.base import BuildPlan, SystemClock
 from ..errors import CoreError, ErrorCode
 from ..models import PruneOutcome
+from ..screening import screening_settings_by_source
 from ..storage.build_planner import metadata_for_plan
 from ..storage.sqlite import (
     DB_FILENAME,
@@ -200,6 +201,9 @@ class TombstoneReconciler:
             publishable=bool(metadata.publishable),
             degraded=bool(metadata.degraded),
             warnings=tuple(metadata.warnings),
+            source_screening=screening_settings_by_source(
+                getattr(self.config, "sources", ())
+            ),
         )
         new_metadata = metadata_for_plan(
             build_id=replacement_id,

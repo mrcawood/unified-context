@@ -298,10 +298,18 @@ class StorageBuildPlanner:
         session_states: list[object] = []
         session_conflicts: list[object] = []
         for batch in batches:
-            turns.extend(batch.turns)
+            for turn in batch.turns:
+                turns.append(turn)
             session_states.extend(batch.session_states)
             session_conflicts.extend(batch.session_conflicts)
         turns_tuple = _tombstoned_turns(turns, tombstones)
+        turn_screening: dict[str, object] = {}
+        for batch in batches:
+            settings = planned.source_screening.get(batch.state.source_instance)
+            if settings is None:
+                continue
+            for turn in batch.turns:
+                turn_screening[turn.uri] = settings
         if tombstones is None:
             states_tuple = tuple(session_states)
             conflicts_tuple = tuple(session_conflicts)
@@ -340,6 +348,7 @@ class StorageBuildPlanner:
             session_states=states_tuple,
             session_conflicts=conflicts_tuple,
             prune_plan=enriched,
+            turn_screening=turn_screening,
         )
 
 
