@@ -15,9 +15,8 @@ Read the project documentation first: README.md, docs/ARCHITECTURE.md,
 docs/DEPLOYMENT.md, docs/ADAPTER-AUTHORING.md, docs/SCREENING.md,
 docs/DEPLOYMENT-VALIDATION.md, docs/OPERATIONS.md, docs/SECURITY.md, and
 docs/COMPATIBILITY.md. Also consult docs/ROADMAP.md for planned work. If a
-listed document is not present in this checkout (docs/DEPLOYMENT-VALIDATION.md
-is roadmap-tracked at the time of writing), say so plainly and treat it as
-not yet authored instead of inventing its contents. Summarize in your own
+listed document is not present in this checkout, say so plainly and treat it
+as not yet authored instead of inventing its contents. Summarize in your own
 words the components, data flow, supported adapters, screening presets,
 storage, retrieval, MCP surface, and trust boundaries before suggesting any
 change.
