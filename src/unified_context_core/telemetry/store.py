@@ -666,6 +666,23 @@ class TelemetryStore:
         finally:
             connection.close()
 
+    def event_exists(self, event_id: str) -> bool:
+        if not isinstance(event_id, str) or not event_id:
+            return False
+        connection = self._connect(readonly=True)
+        try:
+            row = connection.execute(
+                "SELECT 1 FROM telemetry_event WHERE event_id = ?", (event_id,)
+            ).fetchone()
+            return row is not None
+        except sqlite3.Error as exc:
+            raise TelemetryWriteError(
+                "telemetry event lookup failed",
+                code="TELEMETRY_STORE_UNAVAILABLE",
+            ) from exc
+        finally:
+            connection.close()
+
     # ------------------------------------------------------------------
     # Epochs
 

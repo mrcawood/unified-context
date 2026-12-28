@@ -27,9 +27,10 @@ Envelope fields:
 
 Event-specific fields are allowlisted per family:
 
-- Retrieval: `client`, `tool`, `outcome`, `route`, `route_policy`, `verbosity`,
-  `limit`, `query_fingerprint`, `latency_ms`, `cache_state`, `degraded`,
-  `result_count`, `strength_summary`, and `source_instance_count`.
+- Retrieval: `client`, `tool`, `outcome`, `silo`, `route`, `route_policy`,
+  `verbosity`, `limit`, `query_fingerprint`, `latency_ms`, `cache_state`,
+  `degraded`, `result_count`, `strength_summary`, and
+  `source_instance_count`.
 - Index: `action`, `cycle_id`, `duration_ms`, `document_count`, `chunk_count`,
   `source_count`, `activated`, and `pruned_count`.
 - Evaluation: `run_id`, `golden_id`, `golden_status`, `mode`, `route_policy`,
@@ -203,6 +204,49 @@ ratio is hits divided by hits, misses, and partial states; route counts map
 bounded route values to counts.  Golden metrics are averages over non-null
 evaluation event fields, with leak counts summed.  Drop and write-failure
 counters for a day are stored in a `telemetry` family row.
+
+## Integration points
+
+Event writers live in `unified_context_core.telemetry.writers` and reuse the
+existing content-free audit path and command reports.
+
+- Adapter tool calls: `StructuredAuditLog` is the single source for MCP
+  tool-call events. Its sanitized audit record (`client_id`, `tool`, `outcome`,
+  `error_code`, `latency_ms`, `source_instances`, `timestamp`,
+  `index_build_id`, optional `silo`) is mapped to one retrieval event per
+  tool call. The JSONL audit file remains an optional export. The adapter
+  owns one long-lived sink and closes it on runtime shutdown.
+- CLI `search`: one content-free retrieval event (`tool=cli_search`,
+  `client=cli`) is emitted and flushed before the short-lived command exits.
+  Raw query text is never stored; it is used only transiently for the keyed
+  HMAC fingerprint when a key ring is configured.
+- Golden `run`: when telemetry is enabled, one aggregate evaluation event and
+  per-query rows are written synchronously through the fail-closed writer.
+  The golden command verifies the returned event id is persisted before
+  writing output, dual-run JSONL export, or metrics; a telemetry failure exits
+  nonzero and produces no PASS report/output. Telemetry disabled keeps the
+  previous behavior unchanged.
+- Index paths: `index build` emits `build_start` and `build_finish`,
+  `index validate` emits `validate`, `index activate` and `index rollback`
+  emit `activate`/`rollback`, `index prune` emits `prune`, and
+  `ops index-cycle` emits `index_cycle`. Writes are synchronous; failure is
+  counted and never fails the index operation.
+- Ops paths: backup (`backup`, `backup_stage`, `backup_tag`), restore drill
+  (`restore_drill`), deletion canary (`deletion_canary`), and session
+  enablement gates/approval/apply/rollback (`session_enablement`) emit
+  synchronous ops events when the relevant command has a telemetry-enabled
+  config. Commands without a config argument accept an optional `--config` for
+  telemetry wiring. Ops writes are fail-open with failure counters.
+
+## Writable paths and units
+
+Telemetry is created under the configured `telemetry.path`. For systemd user
+units that set `ProtectSystem=strict`, keep the telemetry database inside an
+existing `ReadWritePaths` entry (for example the unified-context data
+directory) or add only the telemetry directory to `ReadWritePaths`. The
+adapter unit template does not broaden filesystem access; deployment config
+must place `telemetry.path` inside the adapter's existing writable data path.
+Do not add a new always-running telemetry service.
 
 ## Portability and privacy
 

@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -1193,12 +1194,15 @@ def _index_build(args: argparse.Namespace) -> int:
         operational_coverage,
     )
     from .storage.sqlite import SQLiteIndexWriter
+    from .telemetry.writers import emit_index_event, policy_fingerprint
 
     loaded = _load_cli_config(args)
     config = loaded.config
     work_dir = _resolve_work_dir(args, config)
     clock = SystemClock()
     policy = _default_policy(config)
+    policy_fp = policy_fingerprint(policy)
+    source_count = len(tuple(getattr(config, "sources", ()) or ()))
     tombstones = TombstoneStore(
         getattr(getattr(config, "sessions", None), "tombstones_path", None)
     )
@@ -1219,6 +1223,15 @@ def _index_build(args: argparse.Namespace) -> int:
             field_name="retrieval_legs.optional",
             reason="EMBEDDER_ENDPOINT_UNAVAILABLE",
         )
+    started = time.monotonic()
+    build_id = _new_build_id("build")
+    emit_index_event(
+        config,
+        "build_start",
+        build_id=build_id,
+        source_count=source_count,
+        policy_fingerprint=policy_fp,
+    )
     try:
         batches = _collect_batches(config, clock, tombstones)
         gate_ok, gate_warnings = publication_gate(tuple(batches))
@@ -1228,7 +1241,6 @@ def _index_build(args: argparse.Namespace) -> int:
         first_prune_needed = _first_prune_required_for(
             config, work_dir, backend=backend
         )
-        build_id = _new_build_id("build")
         stores, realms = operational_coverage(
             config,
             work_dir,
@@ -1273,8 +1285,30 @@ def _index_build(args: argparse.Namespace) -> int:
         receipt = writer.build(
             plan, plan.documents, plan.turns, metadata, generation_dir
         )
+        emit_index_event(
+            config,
+            "build_finish",
+            build_id=build_id,
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            document_count=int(getattr(receipt, "document_count", 0) or 0),
+            chunk_count=int(getattr(metadata, "chunk_count", 0) or 0),
+            source_count=source_count,
+            policy_fingerprint=policy_fp,
+        )
         _emit(receipt.to_dict())
         return 0
+    except Exception as exc:
+        emit_index_event(
+            config,
+            "build_finish",
+            status="error",
+            error_code=str(exc.code) if isinstance(exc, CoreError) else "INTERNAL",
+            build_id=build_id,
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            source_count=source_count,
+            policy_fingerprint=policy_fp,
+        )
+        raise
     finally:
         if backend is not None:
             backend.close()
@@ -1282,10 +1316,29 @@ def _index_build(args: argparse.Namespace) -> int:
 
 def _index_validate(args: argparse.Namespace) -> int:
     from .storage.sqlite import SQLiteIndexAdmin
+    from .telemetry.writers import emit_index_event
 
     loaded = _load_cli_config(args)
     config = loaded.config
     policy = _default_policy(config)
+    started = time.monotonic()
+    source_count = len(tuple(getattr(config, "sources", ()) or ()))
+
+    def record_validation(report: object) -> None:
+        valid = bool(getattr(report, "valid", False))
+        errors = getattr(report, "errors", ()) or ()
+        emit_index_event(
+            config,
+            "validate",
+            status="ok" if valid else "error",
+            error_code=None if valid else (errors[0] if errors else "INTERNAL"),
+            build_id=getattr(report, "build_id", None),
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            document_count=int(getattr(report, "document_count", 0) or 0),
+            chunk_count=0,
+            source_count=source_count,
+        )
+
     targets = []
     if args.index_path:
         targets.append("index")
@@ -1327,6 +1380,7 @@ def _index_validate(args: argparse.Namespace) -> int:
             report = backend.admin.validate(target)
         finally:
             backend.close()
+        record_validation(report)
         _emit(report.to_dict())
         return 0 if report.valid else 1
     if args.index_path:
@@ -1336,6 +1390,7 @@ def _index_validate(args: argparse.Namespace) -> int:
     else:
         target = _generation_path(Path(args.work_dir), str(args.build_id))
     report = SQLiteIndexAdmin(policy=policy).validate(target)
+    record_validation(report)
     _emit(report.to_dict())
     return 0 if report.valid else 1
 
@@ -1377,15 +1432,41 @@ def _index_prune(args: argparse.Namespace) -> int:
         SQLiteIndexReader,
         SQLiteIndexWriter,
     )
+    from .telemetry.writers import emit_index_event
 
     loaded = _load_cli_config(args)
     config = loaded.config
     work_dir = _resolve_work_dir(args, config)
     policy = _default_policy(config)
     postgres = _is_postgres_backend(config)
+    started = time.monotonic()
+    source_count = len(tuple(getattr(config, "sources", ()) or ()))
     backend = (
         _postgres_backend(config, policy, work_dir) if postgres else None
     )
+
+    def record_prune(
+        *,
+        status: str,
+        build_id: object,
+        document_count: int = 0,
+        chunk_count: int = 0,
+        error_code: object = None,
+        pruned_count: int = 0,
+    ) -> None:
+        emit_index_event(
+            config,
+            "prune",
+            status=status,
+            error_code=error_code,
+            build_id=build_id,
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            document_count=document_count,
+            chunk_count=chunk_count,
+            source_count=source_count,
+            pruned_count=pruned_count,
+        )
+
     try:
         _, active_metadata = _active_planning_state(config, work_dir, policy)
         if postgres:
@@ -1397,6 +1478,11 @@ def _index_prune(args: argparse.Namespace) -> int:
             target = _generation_path(work_dir, args.build_id)
             validation = SQLiteIndexAdmin(policy=policy).validate(target)
         if not validation.valid:
+            record_prune(
+                status="error",
+                error_code="INDEX_CORRUPT",
+                build_id=args.build_id,
+            )
             _emit(
                 {
                     "error": {
@@ -1424,6 +1510,12 @@ def _index_prune(args: argparse.Namespace) -> int:
         plan = metadata.prune_plan
         removals = bool(plan.absence_candidates or plan.explicit_deletions)
         if not removals:
+            record_prune(
+                status="ok",
+                build_id=metadata.index_build_id,
+                document_count=int(getattr(metadata, "document_count", 0) or 0),
+                chunk_count=int(getattr(metadata, "chunk_count", 0) or 0),
+            )
             _emit(
                 {
                     "status": "NOT_REQUESTED",
@@ -1451,6 +1543,13 @@ def _index_prune(args: argparse.Namespace) -> int:
             source_complete=_source_complete(metadata),
         )
         if outcome.status != "READY":
+            record_prune(
+                status="error",
+                error_code="PRUNE_BLOCKED",
+                build_id=metadata.index_build_id,
+                document_count=int(getattr(metadata, "document_count", 0) or 0),
+                chunk_count=int(getattr(metadata, "chunk_count", 0) or 0),
+            )
             _emit(
                 {
                     "error": {
@@ -1588,6 +1687,13 @@ def _index_prune(args: argparse.Namespace) -> int:
                 "activated": False,
             }
         )
+        record_prune(
+            status="ok",
+            build_id=new_build_id,
+            document_count=len(kept),
+            chunk_count=int(getattr(new_metadata, "chunk_count", 0) or 0),
+            pruned_count=len(removed),
+        )
         _emit(payload)
         return 0
     finally:
@@ -1600,11 +1706,39 @@ def _index_activate(args: argparse.Namespace, *, rollback: bool = False) -> int:
     from .sessions.reconciliation import TombstoneReconciler
     from .sessions.tombstones import TombstoneStore
     from .storage.activation import SQLiteActivation
+    from .telemetry.writers import emit_index_event, policy_fingerprint
 
     loaded = _load_cli_config(args)
     config = loaded.config
     policy = _default_policy(config)
     work_dir = _resolve_work_dir(args, config)
+    action = "rollback" if rollback else "activate"
+    started = time.monotonic()
+    policy_fp = policy_fingerprint(policy)
+    source_count = len(tuple(getattr(config, "sources", ()) or ()))
+
+    def record_result(
+        payload: Mapping[str, object] | None = None,
+        *,
+        status: str,
+        error_code: object = None,
+        build_id: object = None,
+    ) -> None:
+        data = payload if isinstance(payload, Mapping) else {}
+        emit_index_event(
+            config,
+            action,
+            status=status,
+            error_code=error_code,
+            build_id=build_id or data.get("build_id") or args.build_id,
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            document_count=0,
+            chunk_count=0,
+            source_count=source_count,
+            activated=bool(data.get("activated", False)) if status == "ok" else False,
+            policy_fingerprint=policy_fp,
+        )
+
     if _is_postgres_backend(config):
         backend = _postgres_backend(config, policy, work_dir)
         try:
@@ -1625,11 +1759,14 @@ def _index_activate(args: argparse.Namespace, *, rollback: bool = False) -> int:
                 payload = exc.to_dict()
                 if exc.code == ErrorCode.PRUNE_BLOCKED:
                     payload["prune_outcome"] = {"status": exc.reason}
+                record_result(status="error", error_code=exc.code, build_id=args.build_id)
                 _emit(payload)
                 return 2
         finally:
             backend.close()
-        _emit(result.to_dict())
+        result_payload = result.to_dict()
+        record_result(result_payload, status="ok")
+        _emit(result_payload)
         return 0
     activation = SQLiteActivation(
         config,
@@ -1681,6 +1818,7 @@ def _index_activate(args: argparse.Namespace, *, rollback: bool = False) -> int:
         payload = exc.to_dict()
         if exc.code == ErrorCode.PRUNE_BLOCKED:
             payload["prune_outcome"] = {"status": exc.reason}
+        record_result(status="error", error_code=exc.code, build_id=args.build_id)
         _emit(payload)
         return 2
     payload = result.to_dict()
@@ -1700,6 +1838,7 @@ def _index_activate(args: argparse.Namespace, *, rollback: bool = False) -> int:
                 "tombstone_reconciliation": reconciliation.to_dict(),
             }
         )
+    record_result(payload, status="ok")
     _emit(payload)
     return 0
 
@@ -1712,25 +1851,38 @@ def _mcp_service(args: argparse.Namespace):
 
 
 def _search_command(args: argparse.Namespace) -> int:
+    from .api import ContextService
     from .mcp.tools import context_search_v1, legacy_search_context
-    import time as _time
+    from .telemetry.writers import record_cli_search_event
 
-    started = _time.perf_counter()
+    started = time.perf_counter()
     payload: dict[str, object] | None = None
     failed = False
+    config: object | None = None
+    error_code: str | None = None
+    result_count: int | None = None
     try:
-        service = _mcp_service(args)
+        loaded = _load_cli_config(args)
+        config = loaded.config
+        service = ContextService(loaded)
         if args.json:
             payload = context_search_v1(
                 service, args.query, args.limit, verbosity=args.verbosity
             )
+            failed = not bool(payload.get("ok", False))
+            data = payload.get("data") if isinstance(payload.get("data"), Mapping) else {}
+            hits = data.get("hits") if isinstance(data, Mapping) else None
+            result_count = len(hits) if isinstance(hits, list) else 0
+            error = payload.get("error")
+            if isinstance(error, Mapping) and isinstance(error.get("code"), str):
+                error_code = str(error["code"])
             if args.metrics_state:
                 _record_search_metrics(
                     args,
                     service=service,
                     payload=payload,
-                    latency_ms=(_time.perf_counter() - started) * 1000.0,
-                    failed=not payload.get("ok", False),
+                    latency_ms=(time.perf_counter() - started) * 1000.0,
+                    failed=failed,
                 )
             _emit(payload)
             return 0 if payload.get("ok") else 2
@@ -1738,20 +1890,28 @@ def _search_command(args: argparse.Namespace) -> int:
             service, args.query, args.limit, verbosity=args.verbosity
         )
         failed = text.startswith("Error:")
+        if failed:
+            parts = text.split(":", 2)
+            if len(parts) >= 2 and parts[1].strip():
+                error_code = parts[1].strip()
         if args.metrics_state:
             _record_search_metrics(
                 args,
                 service=None,
                 payload={"ok": not failed},
-                latency_ms=(_time.perf_counter() - started) * 1000.0,
+                latency_ms=(time.perf_counter() - started) * 1000.0,
                 failed=failed,
             )
         sys.stdout.write(text + "\n")
         return 0 if not text.startswith("Error:") else 2
     except CoreError as exc:
+        failed = True
+        error_code = str(exc.code)
         _emit(exc.to_dict())
         return 2
     except Exception:
+        failed = True
+        error_code = "INTERNAL"
         _emit(
             {
                 "error": {
@@ -1762,6 +1922,22 @@ def _search_command(args: argparse.Namespace) -> int:
             }
         )
         return 2
+    finally:
+        if config is not None:
+            try:
+                record_cli_search_event(
+                    config,
+                    query=getattr(args, "query", None),
+                    payload=payload,
+                    failed=failed,
+                    latency_ms=(time.perf_counter() - started) * 1000.0,
+                    verbosity=getattr(args, "verbosity", None),
+                    limit=getattr(args, "limit", None),
+                    error_code=error_code,
+                    result_count=result_count,
+                )
+            except Exception:
+                pass
 
 
 def _record_search_metrics(
@@ -2144,6 +2320,9 @@ def _golden_run_command(args: argparse.Namespace) -> int:
             )
         )
         return 2
+    telemetry_error = _persist_golden_telemetry(report, config, policy)
+    if telemetry_error is not None:
+        return telemetry_error
     if args.output:
         _write_json(args.output, report)
     if args.dual_run_log:
@@ -2158,6 +2337,47 @@ def _golden_run_command(args: argparse.Namespace) -> int:
         )
     _emit(report)
     return 0 if report.get("gate", {}).get("status") != "FAIL" else 1
+
+
+def _persist_golden_telemetry(report: dict[str, object], config: object, policy: object) -> int | None:
+    del policy
+    from .telemetry.errors import TelemetryError
+    from .telemetry.writers import persist_golden_evaluation
+
+    telemetry_config = getattr(config, "telemetry", None)
+    if telemetry_config is None or not bool(getattr(telemetry_config, "enabled", False)):
+        return None
+    try:
+        result = persist_golden_evaluation(config, report)
+    except TelemetryError as exc:
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INTERNAL,
+                "golden evaluation telemetry write failed",
+                getattr(exc, "code", "TELEMETRY_WRITE_FAILED"),
+            )
+        )
+        return 2
+    except Exception:
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INTERNAL,
+                "golden evaluation telemetry write failed",
+                "TELEMETRY_WRITE_FAILED",
+            )
+        )
+        return 2
+    if not result:
+        _emit(
+            _golden_error_payload(
+                ErrorCode.INTERNAL,
+                "golden evaluation telemetry write failed",
+                "TELEMETRY_WRITE_FAILED",
+            )
+        )
+        return 2
+    report["telemetry"] = result
+    return None
 
 
 def _golden_score_command(args: argparse.Namespace) -> int:

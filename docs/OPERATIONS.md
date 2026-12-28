@@ -229,7 +229,12 @@ parity, and the production-to-production runbook are documented in
 `examples/homelab/golden/homelab-golden-v1.json` (50 comparable plus 10
 new-capability queries); it claims no production results. `golden run`
 reads the configured active index read-only through the backend factory and
-writes no source or index state. `golden tool-parity` evaluates the committed
+writes no source or index state. When telemetry is enabled in the
+core config, `golden run` also emits one content-free evaluation event with
+per-query detail rows through the synchronous fail-closed telemetry writer.
+The CLI reports `telemetry.evaluation_event_id` and `telemetry.run_id` on
+success; a telemetry write failure exits nonzero and emits no PASS output or
+dual-run export. `golden tool-parity` evaluates the committed
 disposition table and reports `PENDING_OPERATOR_ACCEPTANCE` until WP-E
 accepts every row.
 
