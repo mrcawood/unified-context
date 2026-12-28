@@ -245,6 +245,39 @@ exercise fixture projection, revision pinning, manifest/shard
 reconciliation, generation rollback, and the tombstone canary. WP-C is
 fixtures-only: no production archive is built and no session is enabled.
 
+## First-party adapter framework (UC-R3a)
+
+First-party adapters live in `src/unified_context_adapters` and register
+explicitly through a closed table in `unified_context_adapters.registry`; no
+entry-point or module auto-discovery is used. `default_connector_registry()`
+adds them to the builtin registry, while kind-based auto-resolution remains
+limited to `builtin.*` IDs so first-party adapters must be selected explicitly
+with `connector: firstparty.<name>` in config.
+
+UC-R3a ships:
+
+- `firstparty.kb` (`kind: kb`) — reference adapter delegating to the existing
+  Markdown KB connector behavior; descriptor declares `network_access=false`
+  and `mutates_sources=false`.
+- `firstparty.cursor` (`kind: session`) — read-only Cursor agent-transcript
+  adapter for `<project>/agent-transcripts/<session-id>/<session-id>.jsonl`.
+  Main transcripts are read by default; `subagents/` JSONL traces can be
+  included as separate sessions with `options.include_subagents=true` and
+  `compaction/` artifacts are never read. Text blocks map to turns; all
+  non-text blocks (including unknown or future block types) are counted and
+  ignored; malformed JSON or malformed record/block shapes fail closed with
+  content-safe errors. Unreadable discovery paths fail closed, dotfiles are
+  ignored consistently, parent-session tombstones cascade to synthesized
+  subagent sessions, and `options.reduction_policy` is rejected as unsupported.
+  Turns use the shared `ucsession:v1`/`ucturn:v1` and `SessionSourceState`
+  contracts with shared screening presets and tombstone filtering. Synthetic
+  fixtures live under `conformance/fixtures/cursor/`.
+
+The Hermes adapter is deferred until the Hermes input-format decision is
+settled. See `docs/ADAPTER-AUTHORING.md` for the adapter lifecycle, descriptor
+and read-only rules, normalization/provenance, screening obligations, fixture
+requirements, packaging guidance, and unsupported-input handling.
+
 ## Tests and offline use
 
 The committed suite lives under `tests/`; run it with

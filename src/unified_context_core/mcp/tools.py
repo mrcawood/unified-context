@@ -406,10 +406,10 @@ def _parser_redactor_fingerprints(
 def _connector_capabilities(config: object) -> list[dict[str, object]]:
     """Public connector descriptors for configured sources, without roots."""
 
-    from ..connectors.registry import builtin_connector_registry
+    from ..connectors.registry import default_connector_registry
 
     try:
-        registry = builtin_connector_registry()
+        registry = default_connector_registry()
         descriptors = [
             getattr(registry.resolve(cid), "describe")()
             for cid in registry.ids()
@@ -429,7 +429,11 @@ def _connector_capabilities(config: object) -> list[dict[str, object]]:
                 (
                     item
                     for item in descriptors
-                    if getattr(source, "kind", None) in item.source_kinds
+                    if (
+                        (configured == "builtin")
+                        and item.id.startswith("builtin.")
+                        and getattr(source, "kind", None) in item.source_kinds
+                    )
                 ),
                 None,
             )

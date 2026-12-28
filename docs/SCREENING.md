@@ -4,7 +4,10 @@ Unified Context applies one portable screening contract to every source family
 that passes through connector normalization (Markdown KB, workstream, Git, and
 conversation-archive turns) and to reduced raw-import tooling. The engine lives
 in `src/unified_context_core/screening.py`; it contains no hostnames, silo IDs,
-or private paths.
+or private paths. First-party adapters (`src/unified_context_adapters`, see
+`docs/ADAPTER-AUTHORING.md`) call the same selection, redaction, and residual
+scan path; `firstparty.kb` delegates to the Markdown KB connector and
+`firstparty.cursor` uses the shared session turn redaction helper.
 
 ## Presets
 
