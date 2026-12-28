@@ -561,7 +561,7 @@ class LimitsConfig:
         "max_native_id_chars": 2_048,
         "max_session_id_chars": 512,
         "max_turn_index": 1_000_000,
-        "max_file_bytes": 10 * 1024 * 1024,
+        "max_file_bytes": 64 * 1024 * 1024,
         "max_frontmatter_bytes": 64 * 1024,
         "max_documents_per_source": 100_000,
         "max_snapshot_bytes": 256 * 1024 * 1024,
