@@ -437,6 +437,43 @@ class TelemetryStore:
         except (TypeError, ValueError):
             return 0
 
+    def storage_usage(self) -> dict[str, int]:
+        """Return content-free storage counters for quota and retention export."""
+
+        empty = {
+            "detail_bytes": 0,
+            "detail_rows": 0,
+            "rollup_rows": 0,
+            "soak_day_rows": 0,
+        }
+        if not self.path.is_file():
+            return empty
+        connection = self._connect(readonly=True)
+        try:
+            detail_row = connection.execute(
+                "SELECT COALESCE(SUM(size_bytes), 0) AS bytes_total, COUNT(*) AS rows_total "
+                "FROM telemetry_event WHERE event_type = 'retrieval'"
+            ).fetchone()
+            rollup_row = connection.execute(
+                "SELECT COUNT(*) AS rows_total FROM telemetry_daily_rollup"
+            ).fetchone()
+            soak_row = connection.execute(
+                "SELECT COUNT(*) AS rows_total FROM telemetry_soak_day"
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise TelemetryWriteError(
+                "telemetry storage usage read failed",
+                code="TELEMETRY_STORE_UNAVAILABLE",
+            ) from exc
+        finally:
+            connection.close()
+        return {
+            "detail_bytes": int(detail_row["bytes_total"]) if detail_row else 0,
+            "detail_rows": int(detail_row["rows_total"]) if detail_row else 0,
+            "rollup_rows": int(rollup_row["rows_total"]) if rollup_row else 0,
+            "soak_day_rows": int(soak_row["rows_total"]) if soak_row else 0,
+        }
+
     # ------------------------------------------------------------------
     # Event writes and reads
 

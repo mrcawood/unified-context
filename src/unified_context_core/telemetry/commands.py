@@ -115,6 +115,19 @@ def add_telemetry_parser(subparsers) -> None:
     soak.add_argument("--epoch", default="current")
     soak.add_argument("--json", action="store_true")
 
+    export = sub.add_parser(
+        "export-prometheus",
+        help="export telemetry rollups and latest soak status as Prometheus text",
+    )
+    _add_common_store_args(export)
+    export.add_argument("--output", required=True, help="Prometheus textfile output path")
+    export.add_argument(
+        "--epoch",
+        default="latest",
+        help="epoch id, current, or latest (default: open epoch, else latest epoch)",
+    )
+    export.add_argument("--json", action="store_true")
+
 
 def _add_legacy_import_parser(parser: argparse.ArgumentParser) -> None:
     _add_common_store_args(parser)
@@ -377,6 +390,24 @@ def _soak_status_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export_prometheus_command(args: argparse.Namespace) -> int:
+    from .metrics import export_prometheus
+
+    config = _load_config(args)
+    path = _require_db_path(args, config)
+    telemetry_config = config.telemetry if config is not None else TelemetryConfig()
+    epoch = getattr(args, "epoch", "latest")
+    report = export_prometheus(
+        path,
+        args.output,
+        telemetry_config=telemetry_config,
+        epoch=epoch,
+    )
+    report["ok"] = True
+    _emit(report)
+    return 0
+
+
 def _dispatch(args: argparse.Namespace) -> int:
     command = args.telemetry_command
     if command == "status":
@@ -395,6 +426,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _legacy_import_command(args, path)
     if command == "soak-status":
         return _soak_status_command(args)
+    if command == "export-prometheus":
+        return _export_prometheus_command(args)
     raise TelemetryError("unsupported telemetry command", code="INVALID_ARGUMENT")
 
 

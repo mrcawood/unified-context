@@ -20,6 +20,11 @@ from .fingerprint import (
     fingerprint_query,
     load_key_ring,
 )
+from .metrics import (
+    METRIC_FAMILIES,
+    export_prometheus,
+    render_prometheus,
+)
 from .schema import (
     TELEMETRY_SCHEMA_VERSION,
     make_event,
@@ -43,6 +48,7 @@ from .store import (
 __all__ = [
     "ELIGIBLE_GOLDEN_STATUSES",
     "KEY_BYTES",
+    "METRIC_FAMILIES",
     "NullTelemetrySink",
     "SQLiteTelemetrySink",
     "TELEMETRY_DB_SCHEMA_VERSION",
@@ -59,10 +65,12 @@ __all__ = [
     "build_telemetry_sink",
     "evaluate_soak_eligibility",
     "exclusion_category",
+    "export_prometheus",
     "fingerprint_query",
     "load_key_ring",
     "make_event",
     "normalize_query_text",
+    "render_prometheus",
     "shadow_eligibility",
     "telemetry_config_health",
     "validate_eval_queries",

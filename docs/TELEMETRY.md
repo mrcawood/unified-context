@@ -156,12 +156,17 @@ unified-context-core telemetry epoch list --config <config.json> --json
 unified-context-core telemetry import-legacy --config <config.json> \
   --dual-run-log <DUAL_RUN_LOG_JSONL> --epoch-id pre-steady-state --json
 unified-context-core telemetry soak-status --config <config.json> --epoch current --json
+unified-context-core telemetry export-prometheus --config <config.json> \
+  --output <PROMETHEUS_TEXTFILE_DIR>/uc-telemetry.prom --json
 ```
 
 `--db <path>` overrides the configured database path.  `soak-status` accepts
 `--epoch current` for the open epoch or `--epoch <id>` for historical closed
 epochs.  `telemetry epoch import-legacy` is an equivalent form of
 `telemetry import-legacy` (alias `telemetry backfill-legacy`).
+`export-prometheus` accepts `--epoch latest` (default, open epoch else most
+recently started epoch), `--epoch current`, or `--epoch <id>`; its output path
+is required and must not be a symlink.
 
 ## Legacy dual-run ledger import
 
@@ -237,6 +242,169 @@ ratio is hits divided by hits, misses, and partial states; route counts map
 bounded route values to counts.  Golden metrics are averages over non-null
 evaluation event fields, with leak counts summed.  Drop and write-failure
 counters for a day are stored in a `telemetry` family row.
+
+## Prometheus export
+
+```bash
+unified-context-core telemetry export-prometheus \
+  --config <config.json> \
+  --output <PROMETHEUS_TEXTFILE_DIR>/uc-telemetry.prom \
+  --json
+```
+
+The exporter reads derived `telemetry_daily_rollup` rows, store counters,
+configured retention and quota settings, and the selected soak epoch status.  It
+renders deterministic Prometheus text and writes it atomically through a
+same-directory temporary file, `fsync`, mode `0644`, and `os.replace`, matching
+the existing ops metrics exporter pattern.  The output file and its parent
+directory must not be symlinks.  A missing or corrupt telemetry database,
+invalid config, unsafe label token, or write error fails closed with exit code 2
+and never leaves a partial output file or overwrites an existing output on a
+failed read.  The command is read-only against telemetry state; run
+`telemetry rollup` first for the day being exported.
+
+Metric families and semantics:
+
+- `uc_telemetry_events_total`: counter of events in retained daily rollups,
+  labelled by `event_family` and `build_id` (empty build ids use `none`).
+- `uc_telemetry_write_failures_total`, `uc_telemetry_dropped_total`: store
+  counters for failed telemetry writes and dropped retrieval queue events.
+- `uc_retrieval_latency_p50_ms`, `uc_retrieval_latency_p95_ms`,
+  `uc_retrieval_error_rate`, `uc_retrieval_degraded_rate`,
+  `uc_cache_hit_ratio`, `uc_retrieval_route_total`: latest rollup day retrieval
+  gauges and route counter, labelled by `day` and `build_id`.  Rates divide
+  rollup counts; cache hit ratio uses the rollup cache hit ratio.
+- `uc_golden_eval_recall_at_10`, `uc_golden_eval_ndcg_at_10`,
+  `uc_golden_eval_precision_at_10`, `uc_golden_eval_latency_p95_ms`,
+  `uc_golden_eval_leak_count`,
+  `uc_golden_eval_negative_false_positive_rate`, `uc_golden_eval_runs_total`,
+  `uc_golden_eval_pass_total`, `uc_golden_eval_fail_total`: latest rollup day
+  evaluation metrics, labelled by `day` and `build_id`.
+- `uc_telemetry_soak_eligible_days`, `uc_telemetry_soak_eligible_runs`,
+  `uc_telemetry_soak_total_runs`,
+  `uc_telemetry_soak_eligible_comparable_queries`,
+  `uc_telemetry_soak_queries_executed`, `uc_telemetry_soak_runs_total`,
+  `uc_telemetry_soak_credit`, `uc_telemetry_soak_eligible_for_new_soak`,
+  `uc_telemetry_soak_required_comparable_count`,
+  `uc_telemetry_soak_epoch_complete`: selected epoch soak status, labelled with
+  `epoch_id`, `build_id`, and `state`; `uc_telemetry_soak_runs_total` adds a
+  `category` label for pass, fail, eligible, and exclusion counts.
+- `uc_quota_detail_bytes`, `uc_quota_detail_bytes_limit`,
+  `uc_quota_detail_retention_days`, `uc_quota_evaluation_retention_days`,
+  `uc_quota_rollup_retention_days`, `uc_quota_detail_truncated`: retention and
+  quota state derived from config and stored counters.
+- `uc_telemetry_rollup_days`, `uc_telemetry_rollup_rows`: retained rollup shape.
+
+Labels are validated as bounded Prometheus tokens before rendering; values that
+do not match the safe token set fail closed.  The exposition contains only
+metric names, bounded labels, numeric values, and HELP/TYPE lines.  It never
+contains query text, query fingerprints, key ids, event ids, run ids, tool
+labels, client labels, config or database paths, or secrets.  An empty store
+still emits every family with zero defaults and `none` labels.
+
+Core does not install a service or timer.  A deployment may invoke this CLI from
+a one-shot systemd service and timer that writes into the node-exporter textfile
+collector directory it has configured, for example
+`<PROMETHEUS_TEXTFILE_DIR>/uc-telemetry.prom`.  Keep that path distinct from the
+existing ops metrics exporter output path.
+
+## Historical comparison examples
+
+Derive a day before comparing it.  Re-deriving a day replaces that day's rollup
+and soak-day rows, so historical comparisons are stable for unchanged events.
+
+```bash
+unified-context-core telemetry rollup --config <config.json> --day 2026-12-27 --json
+unified-context-core telemetry rollup --config <config.json> --day 2026-12-28 --json
+```
+
+Query a closed historical epoch directly; `source` is `events`, `soak_day`, or
+`events+soak_day` so an operator can see which durable layer answered:
+
+```bash
+unified-context-core telemetry soak-status --config <config.json> \
+  --epoch <historical-epoch-id> --json \
+  | jq '{epoch_id, historical, source, eligible_days, eligible_comparable_queries,
+         counts, first_run, last_run, retention_health: .telemetry_health}'
+```
+
+Closed epochs remain queryable after retrieval detail and daily rollup pruning
+because `telemetry_soak_day` and `telemetry_epoch` rows are never pruned
+automatically.  Default retention keeps 30 days of retrieval detail, 730 days of
+evaluation runs and soak-day rows, and 365 days of daily rollups.  After detail
+and rollup retention pruning removes old rows, `soak-status --epoch <id>` still
+reports historical days and comparable queries from soak-day rows with
+`source: "soak_day"`, and `export-prometheus --epoch <id>` still exports the
+epoch gauges.
+
+## Grafana query notes
+
+The textfile exposition is a snapshot designed for existing Prometheus and
+Grafana consumers, not a new dashboard product.  Useful PromQL examples:
+
+```promql
+# Latest rollup day retrieval latency and health by build.
+uc_retrieval_latency_p95_ms
+uc_retrieval_latency_p50_ms
+uc_retrieval_error_rate
+uc_retrieval_degraded_rate
+uc_cache_hit_ratio
+
+# Retained event totals by family.
+sum by (event_family) (uc_telemetry_events_total)
+
+# Selected epoch soak progress and health.
+uc_telemetry_soak_eligible_days
+uc_telemetry_soak_eligible_comparable_queries
+uc_telemetry_soak_epoch_complete
+max by (epoch_id) (uc_telemetry_soak_credit)
+
+# Golden quality and telemetry loss.
+uc_golden_eval_recall_at_10
+uc_golden_eval_ndcg_at_10
+uc_golden_eval_latency_p95_ms
+uc_telemetry_write_failures_total
+uc_telemetry_dropped_total
+
+# Retrieval detail cap usage ratio.
+uc_quota_detail_bytes / uc_quota_detail_bytes_limit
+```
+
+Notes for dashboard and alert panels:
+
+- Filter epochs with `{epoch_id="<epoch-id>"}` and builds with
+  `{build_id="<build-id>"}`.  Do not filter on query, client, or session data;
+  those labels do not exist.
+- Retrieval and golden gauges carry a `day` label for the latest derived rollup
+  day.  Prometheus keeps prior day series in its time series database, but the
+  textfile collector exposes only the current latest day per scrape; use the
+  rollup CLI or exported JSON reports when exact offline comparison is needed.
+- `uc_telemetry_soak_epoch_complete` is `1` only when write failures, drops, and
+  detail truncation are all clear; pair it with the failure and drop counters
+  rather than treating `1` as a retirement decision.
+- The global failure and drop counters are cumulative snapshots.  Use
+  `uc_telemetry_soak_epoch_complete` or the store counters for gating, and use
+  Grafana range views for trend display rather than depending on `rate()` at
+  low traffic.
+- The exporter writes text only.  Prometheus scrape configuration and Grafana
+  datasource or dashboard provisioning belong to the deployment and are not
+  changed by this repository.
+
+## Acceptance measurement
+
+`scripts/measure_telemetry_rollup.py` runs a synthetic rollup and prune
+benchmark entirely in a temporary directory, using no live telemetry database,
+service, index, or host path.  Run it from the repository root with the core
+package importable:
+
+```bash
+python scripts/measure_telemetry_rollup.py --days 3 --events-per-day 2000
+```
+
+The JSON output reports write throughput, rollup seconds and row counts,
+soak-day row counts, prune seconds and deleted counts, `soak_days_preserved`,
+and temporary database bytes.  Use `--days` and `--events-per-day` to scale to
+representative traffic before enabling the exporter in production.
 
 ## Integration points
 
