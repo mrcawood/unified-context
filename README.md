@@ -1,5 +1,8 @@
 # unified-context-core
 
+Project direction, repository boundary, adapter, screening, CI, and validation
+plans are tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
 Portable, backend-neutral contract/config/identity core for the
 unified-context abstraction.  WP-01 is the first vertical slice: strict JSON
 config validation, stable URIs and legacy aliases, an explicit backend

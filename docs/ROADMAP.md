@@ -1,0 +1,228 @@
+# Unified Context project roadmap
+
+Status: draft for operator review. No implementation work is authorized by this document.
+
+## Purpose
+
+Unified Context is a portable retrieval and context system. This roadmap turns the current implementation into a shareable project with first-party source adapters, consistent security screening across inputs, repeatable accuracy and performance validation, and a professional repository surface.
+
+The current repository is already the project repository. The word "core" describes an installable package inside it, not a separate project.
+
+## Goals
+
+- Import external context from multiple source families through documented adapters.
+- Apply one security screening model across every imported source type.
+- Separate sensitivity handling from relevance reduction so each can be configured without changing the other.
+- Provide strict, balanced, and permissive screening presets, with balanced as the default.
+- Support first-party adapters for knowledge base, Hermes, and Cursor inputs.
+- Provide documentation and tests that let a new source adapter be added without changing the core retrieval engine.
+- Include an accuracy and performance validation kit that runs on a new deployment with synthetic or operator-approved private data.
+- Add CI, lint, type checks, packaging checks, and repository documentation expected of a shareable project.
+
+## Current state
+
+| Area | Existing implementation | Gap |
+|---|---|---|
+| Repository | `mrcawood/unified-context` on GitHub | README and distribution naming emphasize `unified-context-core`; repository description is empty |
+| Distribution | `unified-context-core` 1.1.0, package `unified_context_core`, console entry `unified-context-core` | Product naming and package boundary are unclear to new readers |
+| Core runtime | Config and identity contracts, SQLite and Postgres backends, hybrid retrieval, chunking, presentation, MCP adapter, telemetry, archive and restore operations | Mostly feature-complete for the current deployment; still contains deployment-shaped assumptions and example assets |
+| Connectors | `builtin.markdown-kb`, `builtin.git`, `builtin.workstream`, `builtin.conversation-archive` | No Hermes or Cursor source adapter; external adapter authoring path is undocumented |
+| Security screening | Generic redaction rules, silo policy packs, independent leak scan | Redaction and risk detection are split across policy files; ChatGPT risk exclusion is source-specific; no unified preset model |
+| Relevance reduction | `chatgpt-default-v1` rule pack attached to `archive-main`; `reduction.enabled` is off globally | Reduction is conflated with sensitivity handling in the ChatGPT pack; no shared model for other source families |
+| Evaluation | Golden harness, metrics, parity and tool-parity tooling, telemetry | Golden data and runbooks are deployment-specific; no general accuracy or performance kit for a new deployment |
+| CI | One GitHub Actions workflow on Python 3.14 with pytest, conformance, pinned release artifact checks, and sdist test | No lint, type checking, dependency hygiene, docs checks, package build on every change, or adapter contract CI |
+| Repository polish | `docs/SECURITY.md`, `docs/OPERATIONS.md`, substantial feature documentation | No top-level license, contributing guide, changelog, issue or pull request templates, or clear architecture and adapter guides |
+| Deployment assets | `examples/homelab` contains configs, scripts, systemd units, and MCP client proposals for Hermes and Cursor | These are client and deployment examples, not source import adapters; generic and deployment-specific material are mixed |
+
+## Repository and naming boundary
+
+The names currently in use are:
+
+- Repository: `mrcawood/unified-context`
+- Python distribution: `unified-context-core`
+- Python import package: `unified_context_core`
+- Console command: `unified-context-core`
+- Deployment examples: `examples/homelab`
+- Documentation: `docs/`
+
+The intended outcome is one repository that contains the whole Unified Context project:
+
+- The runtime distribution and package.
+- First-party source adapters.
+- Shared screening and reduction policy code.
+- Evaluation and performance tooling.
+- Deployment runbooks and reference configurations.
+- CI, release, and contributor documentation.
+
+Before renaming a distribution or import package, the roadmap requires a compatibility design. The safe direction is to keep the repository `mrcawood/unified-context`, present the product as Unified Context, keep `unified-context-core` installable during the 1.x line, and add an ADR for the distribution and import package name transition. Any rename must preserve a console alias and an import shim for existing deployments.
+
+## Target architecture
+
+```text
+source adapter
+  -> normalized documents and turns
+  -> shared sensitivity detector and screening preset
+  -> optional source-specific relevance reduction
+  -> chunking and embedding
+  -> index storage
+  -> retrieval and MCP surface
+  -> content-free telemetry and validation reports
+```
+
+### Components
+
+- `src/unified_context_core`: core contracts, identity, config, storage, retrieval, chunking, presentation, MCP adapter, telemetry, and operational validation.
+- `src/unified_context_adapters` or an equivalent adapter package in the same repository: first-party adapters and adapter contract helpers. The exact package name is an open decision; the adapters stay in the same repository and release history.
+- Shared screening engine: one detector and redaction implementation used by every source adapter and by the independent residual scan.
+- Policy and reduction layer: named screening presets plus optional per-source relevance rules.
+- Evaluation and validation package: golden-set schema, scoring, comparison, performance runs, and report validation that works without deployment-specific code.
+- `docs/`: project-level architecture, adapter authoring, screening, validation, deployment, and contributor documentation.
+- `examples/`: generic reference configurations and explicitly named deployment examples. Deployment-specific scripts stay clearly separated from reusable project assets.
+
+## Screening and reduction model
+
+The roadmap separates two decisions that are currently mixed in the ChatGPT rule pack.
+
+### Screening presets
+
+Screening controls what happens to sensitive material detected by the shared detector.
+
+| Preset | Behavior | Searchable content | Default |
+|---|---|---|---|
+| Strict | Exclude a document, conversation, or record when a restricted detector rule matches | Not included | Optional per source or realm |
+| Balanced | Redact the exact detected spans with typed placeholders, preserve the surrounding text, and include the record only if the post-redaction residual scan is clean | Included with placeholders | Yes |
+| Permissive | Import the record without redaction; requires explicit opt-in, an acknowledgement, and a trusted deployment policy | Included unredacted | No |
+
+The balanced preset is the intelligent default. It should detect and redact spans such as credentials, API keys, private key blocks, authorization headers, URL credentials, payment card formats, government identifiers, and other configured sensitive categories. Each replacement uses a typed placeholder such as `[REDACTED_PRIVATE_KEY]`, `[REDACTED_API_KEY]`, or `[REDACTED_ID]` so readers know what was removed without seeing the value.
+
+Screening must run before relevance reduction and before chunking or embedding. A detector match that survives redaction fails closed for that record. The residual scan remains independent of the redactor so a missed replacement is not hidden by the same code that produced it.
+
+Screening metadata is content-free. Reports may contain rule identifiers, counts, policy fingerprints, source identifiers, and record identifiers, but never raw detected values. The detector rules and preset version belong in the policy fingerprint so existing indexes are invalidated when screening changes.
+
+Permissive mode is not a convenience setting for shared deployments. It requires an explicit source-level opt-in and acknowledgement, must never be selected by fallback, and must be recorded in the build metadata. The operator owns the privacy consequence of importing unredacted data.
+
+### Relevance reduction
+
+Relevance reduction is separate from sensitivity screening. The current ChatGPT pack combines relevance rules such as `short_exchange` and `stub` with restriction rules. The roadmap moves the sensitive-material patterns into the shared screening engine and leaves source-specific relevance rules in optional reduction packs.
+
+Strict, balanced, and permissive describe how detected sensitive content is handled. They do not silently change which short or low-value conversations a source imports. A source can use balanced screening and still apply its own relevance policy, or use no relevance filtering at all. Cursor coding sessions would not automatically inherit ChatGPT relevance thresholds.
+
+## Source adapters
+
+First-party adapters should live in the repository and use the same normalized document and turn contracts as the built-in connectors.
+
+### Adapter families
+
+- Knowledge base adapter: markdown documents, workstream notes, and git-backed knowledge sources. The existing `builtin.markdown-kb`, `builtin.workstream`, and `builtin.git` connectors are the implementation reference. The adapter documentation should explain how these fit the shared contract and how a site adds its own KB layout.
+- Hermes adapter: imports Hermes conversation or context records into normalized sessions and turns. The input source is an open decision because Hermes has persisted session data and export surfaces with different retention and privacy properties. The adapter must read a documented export or a read-only store, produce an immutable input reference, and never write to a live Hermes database.
+- Cursor adapter: imports Cursor agent transcripts. Current storage is organized as per-session JSONL under a project transcript tree with separate subagent traces and compaction artifacts. The adapter must parse the observed format with version checks, normalize sessions and turns, and decide whether subagent traces are separate sessions or nested artifacts. Terminal logs, screenshots, and repository assets should be excluded from the default import unless a separate policy includes them.
+
+The existing Hermes and Cursor files under `examples/homelab/mcp_adapter` are MCP client configuration proposals. They do not import conversation history. The new adapters are input adapters and need their own contract, fixtures, tests, and documentation.
+
+### Adapter contract documentation
+
+Add `docs/ADAPTER-AUTHORING.md` covering:
+
+1. Source descriptor and declared source kinds.
+2. Read-only and network-access constraints.
+3. Collection, checkpoint, idempotency, cancellation, and error behavior.
+4. Document and turn normalization, identifiers, timestamps, and provenance.
+5. Redaction, residual scan, and screening preset handling.
+6. Optional relevance reduction and its separation from screening.
+7. Tombstones, deletion boundaries, and immutable input handling.
+8. Packaging, explicit registration, and version compatibility.
+9. Synthetic fixtures and adapter contract tests.
+10. Security checklist and operator review requirements.
+
+A scaffold and a minimal contract-test fixture belong with that guide so a new adapter is not written by copying deployment scripts.
+
+## Validation and performance infrastructure
+
+The repository needs a validation kit that a new deployment can run without reading private homelab configuration.
+
+### Accuracy
+
+Add a committed validation guide and generic golden-set schema for new deployments. The kit should support:
+
+- Golden queries with expected documents or sessions, negative queries, and new-capability gates.
+- Metrics already present in the evaluation package: recall@10, MRR, nDCG@10, negative false-positive rate, prompt-injection leaks, and latency.
+- Optional comparison against an incumbent capture.
+- Seed datasets for CI and operator-provided deployment datasets kept outside git.
+- Content-safe JSON reports and approval rules for promoting a seed set to production status.
+
+### Performance
+
+Include a performance harness and runbook that records:
+
+- Index build duration and embedding throughput.
+- Index size, chunk count, document count, and turn count.
+- Search latency p50, p95, and p99 for representative queries.
+- Warm and cold query behavior, concurrency limits, and memory envelope.
+- Baseline and candidate comparisons with explicit acceptance thresholds.
+
+### New deployment validation runbook
+
+`docs/DEPLOYMENT-VALIDATION.md` should give an operator the exact sequence:
+
+1. Validate configuration and policy references.
+2. Run the synthetic fixture smoke test.
+3. Build, validate, and activate the index.
+4. Verify the MCP surface with a small authenticated search.
+5. Run the deployment golden set and inspect the content-safe report.
+6. Run the performance benchmark and record the result.
+7. Run the security canary through every enabled adapter and confirm no raw secret appears in the index, reports, logs, or telemetry.
+8. Run restore and rollback checks, then record the deployment evidence.
+
+CI runs the synthetic portion of this sequence. Live deployment steps remain operator-run and gated.
+
+## CI, lint, and repository polish
+
+Add and enforce:
+
+- `ruff check` and `ruff format --check`.
+- Type checking with a declared mypy or pyright configuration.
+- Pre-commit hooks that match CI.
+- CI jobs for lint, type checks, unit tests, security tests, conformance suites, SQLite integration, Postgres integration or fake-backend conformance, package build, sdist standalone test, sanitizer scan, and release artifact verification.
+- Dependency and workflow hygiene, including pinned actions and an update policy.
+- A top-level license decision, `CONTRIBUTING.md`, `CHANGELOG.md`, security reporting pointer, issue templates, and pull request template.
+- A README restructuring that starts with what Unified Context is, how the repository is organized, and how to choose an adapter and screening preset.
+- Documentation navigation for architecture, adapters, screening, validation, operations, and deployment.
+
+Generated build output and bytecode must stay out of commits. Sanitizer checks must run on the real tree and the built sdist.
+
+## Work packages
+
+| ID | Work package | Scope | Dependencies | Acceptance |
+|---|---|---|---|---|
+| UC-R0 | Repository and product boundary | Naming ADR, license and public-scope decision, adapter package location, compatibility approach | None | Decisions recorded; no breaking rename without shim |
+| UC-R1 | Project documentation base | README restructure, architecture, adapter authoring, screening, validation, deployment, contributing docs | UC-R0 | New reader can locate runtime, adapters, policy, validation, and deployment assets |
+| UC-R2 | Shared screening engine and presets | Detector, redaction, residual scan, strict and balanced and permissive configuration, audit metadata, policy fingerprinting, ChatGPT risk migration | UC-R1 | Same detector behavior across all adapters; strict, balanced, permissive tests pass; no raw values in reports |
+| UC-R3 | Adapter framework and first-party adapters | KB reference adapter, Hermes adapter, Cursor adapter, fixture corpus, contract tests, CLI import path | UC-R0, UC-R2 | Each adapter imports synthetic fixtures, emits normalized records, and passes screening and deletion tests |
+| UC-R4 | Validation and performance kit | Generic golden schema, accuracy runner, benchmark harness, deployment validation guide, synthetic datasets | UC-R1, UC-R2 | New deployment can run accuracy and performance checks from the documented commands with content-safe reports |
+| UC-R5 | CI, lint, type, and release quality | Ruff, type checks, pre-commit, expanded GitHub Actions, packaging, license, contributing, changelog, templates | UC-R1 | Every PR runs lint, type, tests, conformance, package, sdist, and sanitizer checks |
+| UC-R6 | Shareable release and migration | Compatibility aliases, deprecation notes, version and migration guide, docs review, reference deployment cleanup | UC-R2, UC-R3, UC-R4, UC-R5 | Release candidate installs, imports fixtures, and passes validation on a clean environment |
+
+## Sequencing
+
+1. UC-R0 and UC-R1 establish the product language, boundaries, and documentation surface.
+2. UC-R2 defines the shared screening contract before adapters depend on it.
+3. UC-R3 adds adapters against that contract, starting with the knowledge base reference adapter, then Cursor and Hermes after their input decisions are settled.
+4. UC-R4 can begin its schema and synthetic harness in parallel with UC-R3, then integrate adapter fixtures and deployment commands.
+5. UC-R5 adds quality gates incrementally so lint and type checks do not become a late rewrite.
+6. UC-R6 is the first release that presents the repository as the complete Unified Context project rather than only a core package.
+
+## Decisions needed before implementation
+
+1. What is the public sharing scope and license for the repository?
+2. Should `unified-context-core` remain the installable distribution name for the 1.x line while the repository presents itself as Unified Context, or should a distribution rename be planned now with compatibility aliases?
+3. Should first-party adapters ship inside the same distribution as optional extras, as a separate distribution in the same repository, or as a workspace monorepo?
+4. What Hermes input should be supported: a documented export format, a read-only session store adapter, or both?
+5. For Cursor, should the first adapter import main session transcripts only, or also subagent traces and compaction artifacts? Should terminal logs and assets remain excluded by default?
+6. Which sensitive categories belong in the shared detector first, and what review process applies before a real secret is rotated or a restricted conversation is reclassified?
+7. Should strict screening exclude only credential and financial patterns or also contact and personal-data patterns? What acknowledgement is required for permissive mode?
+8. What accuracy and latency thresholds define acceptance for a new deployment?
+9. Which deployment assets stay generic in `examples/` and which move under a named deployment directory?
+
+## Next step
+
+Review and amend this roadmap, answer the decisions above, and then approve one work package at a time. Each implementation proposal will name exact files, validation commands, rollback, and any operator-gated live change.
