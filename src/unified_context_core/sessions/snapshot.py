@@ -8,7 +8,7 @@ retrieval projections, never canonical full-fidelity archives.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -22,7 +22,6 @@ import uuid
 from .._version import SNAPSHOT_SCHEMA_VERSION
 from ..errors import CoreError, ErrorCode
 from ..identity import (
-    MAX_SESSION_ID_CHARS,
     validate_native_id,
     validate_silo,
 )

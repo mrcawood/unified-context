@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable
 import uuid
 
 from ..identity import MAX_SESSION_ID_CHARS, validate_native_id, validate_silo
@@ -33,9 +33,6 @@ from .snapshot import (
     write_v2_snapshot,
 )
 from .tombstones import (
-    ACKNOWLEDGED,
-    PENDING_PRODUCER,
-    Tombstone,
     TombstoneStore,
 )
 

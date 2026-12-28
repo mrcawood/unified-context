@@ -22,11 +22,9 @@ from .._version import (
     STORAGE_SCHEMA_VERSION,
 )
 from ..connectors.base import (
-    DELTA,
     FULL_SNAPSHOT,
     BuildPlan,
     ConnectorBatch,
-    SourceCoverage,
     fingerprint_json,
     plan_build,
 )

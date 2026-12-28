@@ -12,7 +12,6 @@ from unified_context_core.telemetry.errors import TelemetryError
 from unified_context_core.telemetry.metrics import (
     METRIC_FAMILIES,
     export_prometheus,
-    render_prometheus,
 )
 from unified_context_core.telemetry.schema import make_event
 from unified_context_core.telemetry.store import TelemetryStore
@@ -232,7 +231,7 @@ def test_export_prometheus_math_format_atomic_and_idempotent(
     assert f"uc_telemetry_soak_total_runs{{{soak_labels}}} 2" in text
     assert f"uc_telemetry_soak_eligible_comparable_queries{{{soak_labels}}} 100" in text
     assert f"uc_telemetry_soak_queries_executed{{{soak_labels}}} 120" in text
-    assert f'uc_telemetry_soak_runs_total{{build_id="build-a",category="eligible",epoch_id="epoch-a",state="open"}} 2' in text
+    assert 'uc_telemetry_soak_runs_total{build_id="build-a",category="eligible",epoch_id="epoch-a",state="open"} 2' in text
     assert f"uc_telemetry_soak_credit{{{soak_labels}}} 1" in text
     assert f"uc_telemetry_soak_eligible_for_new_soak{{{soak_labels}}} 1" in text
     assert f"uc_telemetry_soak_required_comparable_count{{{soak_labels}}} 50" in text

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import math
-from typing import Mapping, Protocol
+from typing import Mapping, Protocol, Sequence
 
 from ..errors import CoreError, ErrorCode
 from ..identity import DocumentURI, parse_uri

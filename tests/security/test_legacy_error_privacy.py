@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from tests._helpers import abs_path, make_service
+from tests._helpers import abs_path
 from unified_context_core.conformance.runner import load_profile
 from unified_context_core.mcp import tools
 from unified_context_core.models import CoreConfig, IndexConfig, PolicyConfig, SourceConfig

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import re
-from typing import Any, Collection, Iterable, Mapping, Sequence
+from typing import Iterable, Mapping, Sequence
 
 
 DEFAULT_FORBIDDEN_PATTERNS: tuple[tuple[str, str], ...] = (

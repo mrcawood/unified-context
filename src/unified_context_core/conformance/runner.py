@@ -6,7 +6,7 @@ extends profile loading for the full security/conformance campaign.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from importlib import resources
 import inspect
@@ -19,17 +19,14 @@ from typing import Mapping, Sequence
 
 from .._version import __version__ as CORE_VERSION
 from ..chunking import chunk_document as _chunk_document
-from ..config import GIT_PIN_CONFLICT_OPTIONS
 from ..connectors.base import (
     DELTA,
     FULL_SNAPSHOT,
     BuildPlan,
     CheckpointLedger,
-    CollectRequest,
     ConnectorBatch,
     NeverCancelled,
     SourceCheckpoint,
-    SourceCoverage,
     apply_collection_dedupe,
     network_guard,
     normalize_document,
@@ -39,7 +36,7 @@ from ..connectors.base import (
 from ..connectors.conversation_archive import ConversationArchiveConnector
 from ..connectors.git import GitConnector
 from ..connectors.markdown_kb import MarkdownKBConnector
-from ..connectors.registry import builtin_connector_registry, collect_source
+from ..connectors.registry import collect_source
 from ..connectors.workstream import WorkstreamConnector
 from ..errors import CoreError, ErrorCode
 from ..identity import document_uri
@@ -72,14 +69,12 @@ from ..policy.reduction import (
     build_reduction_plan,
     validate_reduction_decision,
 )
-from ..retrieval import lexical as lexical_module
 from ..retrieval import rrf as rrf_module
 from ..retrieval.lexical import (
     PORTABLE_BM25,
     SQLITE_BM25,
     LexicalCandidate,
     build_lexical_query,
-    compute_corpus_statistics,
     lexical_index_config,
     lexical_query_config,
     profile_fingerprint,
@@ -91,13 +86,11 @@ from ..retrieval.pipeline import (
     StorageUnavailable,
 )
 from ..retrieval.query import validate_query
-from ..retrieval.rrf import reciprocal_rank_fusion, rrf_scores
+from ..retrieval.rrf import rrf_scores
 from ..retrieval.vector import (
-    EmbedderDescriptor,
     FakeQueryEmbedder,
     FakeVectorProvider,
     VectorCandidate,
-    VectorIndexMetadata,
     VectorProviderDescriptor,
     VectorQuery,
     binding_mismatch,
@@ -2207,7 +2200,7 @@ def _wp07_namespace_mutations():
 
 def _wp07_alias_probe() -> bool:
     from ..errors import AmbiguousAliasError
-    from ..identity import IdentityMap, document_uri
+    from ..identity import IdentityMap
 
     mapping = IdentityMap()
     first = document_uri("silo-a", "kb", "kb-main", "a")
@@ -2956,7 +2949,6 @@ def _wp07_diagnostics_probe() -> bool:
 
 def _wp07_input_limits_probe(policy) -> bool:
     from ..models import LimitsConfig
-    from ..retrieval.query import validate_query
 
     limits = LimitsConfig()
     if validate_query("synthetic", 1, limits, policy).limit != 1:
@@ -3550,7 +3542,7 @@ def _wp07_snapshot_modes_mutations():
 
 
 def _wp07_restore_gate_probe() -> bool:
-    from ..models import PruneOutcome, PrunePlan
+    from ..models import PrunePlan
     from ..storage.receipts import evaluate_prune_gate
 
     plan = PrunePlan(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import fnmatch
 import json
-import os
 from pathlib import Path
 from typing import Mapping
 
@@ -18,7 +17,6 @@ from ..models import (
     SourceState,
 )
 from .base import (
-    DELTA,
     FULL_SNAPSHOT,
     CollectRequest,
     ConnectorBatch,

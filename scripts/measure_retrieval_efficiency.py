@@ -60,7 +60,7 @@ import re
 import statistics
 import sys
 import time
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 from urllib import request as urllib_request
@@ -1654,7 +1654,6 @@ def run_measurement(args: argparse.Namespace) -> tuple[dict[str, object], int]:
         if surface not in CANDIDATE_SURFACES:
             raise ValueError(f"unknown candidate surface: {surface}")
 
-    candidate_kind: str
     candidate_client: McpHttpClient | DirectCoreClient
     candidate_surfaces: dict[str, dict[str, object]]
     if args.candidate_url:
@@ -1691,7 +1690,6 @@ def run_measurement(args: argparse.Namespace) -> tuple[dict[str, object], int]:
                         schemas.get(surface)
                     ),
                 }
-        candidate_kind = "mcp-http"
     elif args.candidate_config:
         if args.candidate_env_file:
             load_env_file(args.candidate_env_file)
@@ -1707,7 +1705,6 @@ def run_measurement(args: argparse.Namespace) -> tuple[dict[str, object], int]:
             backend_registry=args.backend_registry,
         )
         candidate_surfaces = candidate_client.surfaces()
-        candidate_kind = "direct-core"
     else:
         raise ValueError("--candidate-url or --candidate-config is required")
 

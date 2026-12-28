@@ -6,12 +6,12 @@ lexical order consumed by RRF; no backend-native rank enters the pipeline.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import hashlib
 import json
 import math
 import re
-from typing import Mapping, Protocol, Sequence
+from typing import Protocol, Sequence
 
 from ..policy.base import LexicalProfile, validate_text_search_config
 

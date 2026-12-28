@@ -27,7 +27,6 @@ from ..screening import (
 )
 from ..models import (
     Completeness,
-    ConnectorDescriptor,
     Document,
     PruneOutcome,
     PrunePlan,

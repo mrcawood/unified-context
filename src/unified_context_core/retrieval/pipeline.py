@@ -9,16 +9,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
-from typing import Mapping, Sequence
+from typing import Sequence
 
 from ..errors import CoreError, ErrorCode
-from ..identity import document_uri
 from ..models import AuthorityAnnotation, Document, LimitsConfig
 from ..policy.authority import (
     apply_authority_weight,
     ensure_finite_score,
 )
-from ..policy.base import PolicyPack, RankingPolicy
+from ..policy.base import PolicyPack
 from .lexical import (
     LexicalCandidate,
     LexicalQuery,
@@ -30,11 +29,9 @@ from .lexical import (
 )
 from .query import ValidatedQuery, validate_query
 from .rrf import RRFHit, dedupe_stable_uri, reciprocal_rank_fusion
-from .temporal import apply_temporal_status, multiplier_for
+from .temporal import apply_temporal_status
 from .vector import (
     EmbedderBinding,
-    FakeQueryEmbedder,
-    FakeVectorProvider,
     QueryEmbedder,
     VectorCandidateProvider,
     VectorLegUnavailable,

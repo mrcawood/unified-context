@@ -10,11 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-import hashlib
-import json
 import os
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Iterable
 
 from ..connectors.base import BuildPlan, SystemClock
 from ..errors import CoreError, ErrorCode
@@ -23,7 +21,6 @@ from ..screening import screening_settings_by_source
 from ..storage.build_planner import metadata_for_plan
 from ..storage.sqlite import (
     DB_FILENAME,
-    MANIFEST_FILENAME,
     SQLiteIndexAdmin,
     SQLiteIndexReader,
     SQLiteIndexWriter,

@@ -7,7 +7,6 @@ import fnmatch
 import json
 import os
 from pathlib import Path
-from typing import Iterable
 
 import yaml
 
@@ -21,7 +20,6 @@ from ..models import (
     SourceState,
 )
 from .base import (
-    DELTA,
     FULL_SNAPSHOT,
     CollectRequest,
     ConnectorBatch,

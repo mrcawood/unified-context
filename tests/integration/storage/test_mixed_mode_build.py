@@ -7,7 +7,6 @@ from pathlib import Path
 from unified_context_core.connectors.base import (
     DELTA,
     FULL_SNAPSHOT,
-    plan_build,
 )
 from unified_context_core.conformance.runner import _make_batch
 from unified_context_core.storage.conformance import _build_generation

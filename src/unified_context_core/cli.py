@@ -993,7 +993,6 @@ def _collect_batches(config: object, clock: object, tombstones: object = None):
     from .connectors.base import (
         FULL_SNAPSHOT,
         ConnectorBatch,
-        batch_is_complete,
     )
     from .connectors.registry import collect_source
     from .models import Completeness, PruneOutcome, RunCounters, SourceState
@@ -2175,7 +2174,7 @@ def _golden_index_info(metadata: object) -> dict[str, object]:
 
 
 def _golden_validate_command(args: argparse.Namespace) -> int:
-    from .evaluation.golden import GoldenValidationError, load_golden, validate_golden
+    from .evaluation.golden import GoldenValidationError, load_golden
 
     try:
         loaded = load_golden(args.golden)
@@ -2294,7 +2293,9 @@ def _golden_run_command(args: argparse.Namespace) -> int:
             if args.include_new_capability:
                 session_func = getattr(reader, "session_search", None)
                 if callable(session_func):
-                    session_search = lambda query, limit: session_func(query, limit)
+
+                    def session_search(query: str, limit: int):
+                        return session_func(query, limit)
             report = run_golden_harness(
                 golden,
                 search=search,

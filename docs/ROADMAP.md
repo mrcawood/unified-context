@@ -30,10 +30,19 @@ The current repository is already the project repository. The word "core" descri
 | Security screening | Generic redaction rules, silo policy packs, independent leak scan | Redaction and risk detection are split across policy files; ChatGPT risk exclusion is source-specific; no unified preset model |
 | Relevance reduction | `chatgpt-default-v1` rule pack attached to `archive-main`; `reduction.enabled` is off globally | Reduction is conflated with sensitivity handling in the ChatGPT pack; no shared model for other source families |
 | Evaluation | Golden harness, metrics, parity and tool-parity tooling, telemetry | Golden data and runbooks are deployment-specific; no general accuracy or performance kit for a new deployment |
-| CI | One GitHub Actions workflow on Python 3.14 with pytest, conformance, pinned release artifact checks, and sdist test | No lint, type checking, dependency hygiene, docs checks, package build on every change, or adapter contract CI |
+| CI | `ci.yml` on Python 3.14 with pytest, conformance, pinned release artifact checks, and a fresh-sdist standalone suite; `quality.yml` with ruff, compileall, and sanitized-source scan | No type checking, dependency hygiene, docs checks, or adapter contract CI |
 | Repository polish | `docs/SECURITY.md`, `docs/OPERATIONS.md`, substantial feature documentation | No top-level license, contributing guide, changelog, issue or pull request templates, or clear architecture and adapter guides |
 | Deployment assets | `examples/homelab` contains configs, scripts, systemd units, and MCP client proposals for Hermes and Cursor | These are client and deployment examples, not source import adapters; generic and deployment-specific material are mixed |
 | Scheduling and freshness | Incumbent has an active Forgejo webhook receiver, nightly `agent-kb-sync` timer with post-pull indexing, Gmail sync timer, and five-minute index metrics | Incumbent nightly sync currently exits at foundation consumption drift before its index step; UC has `ops/index_cycle.py` and webhook, indexer, reconcile, and metrics unit templates that are not installed on the index host |
+
+## Status notes
+
+Repository state beyond the gaps listed above (see the linked code and docs for detail):
+
+- **UC-R2 (shared screening engine and presets) is implemented.** One shared detector, redactor, and independent residual scan lives in `src/unified_context_core/screening.py`, with `strict`, `balanced` (default), and acknowledged `permissive` presets, source checkpoint fingerprint coverage (the preset and acknowledgement are carried in source options; policy-pack redaction rules remain in the policy fingerprint), and documented categories and guardrails in `docs/SCREENING.md`.
+- **UC-R3a (first-party adapter framework) is implemented.** `src/unified_context_adapters` provides the explicit closed registry, contract helpers, `firstparty.kb` (KB reference adapter), and `firstparty.cursor`, with synthetic fixtures, contract tests, and `docs/ADAPTER-AUTHORING.md`. The Hermes adapter remains deferred pending the input-format decision.
+- **UC-R5 progress.** `pyproject.toml` declares the initial ruff rule set (`E4`, `E7`, `E9`, `F`; `target-version = "py314"`) and a `quality` extra (`build==1.6.1`, `ruff==0.17.8`). `.github/workflows/quality.yml` runs `ruff check .`, `python -m compileall -q src scripts`, and `python scripts/scan_sanitized.py --source-tree .` on pushes to main and pull requests. CI builds and tests a fresh sdist from the current checkout while the pinned historical release artifact hash check stays separate, and workflows use `actions/checkout@v7.0.1` and `actions/setup-python@v7.1.0`. Type checking, pre-commit hooks, dependency hygiene, license/contributing/changelog files, and adapter contract CI remain open.
+- **Repository documentation.** The README presents Unified Context with CI and quality badges and an orientation section; `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, and `docs/AGENT-BOOTSTRAP-PROMPT.md` were added; the consolidated `docs/DEPLOYMENT-VALIDATION.md` runbook is still to be authored.
 
 ## Repository and naming boundary
 
@@ -98,7 +107,7 @@ The balanced preset is the intelligent default. It should detect and redact span
 
 Screening must run before relevance reduction and before chunking or embedding. A detector match that survives redaction fails closed for that record. The residual scan remains independent of the redactor so a missed replacement is not hidden by the same code that produced it.
 
-Screening metadata is content-free. Reports may contain rule identifiers, counts, policy fingerprints, source identifiers, and record identifiers, but never raw detected values. The detector rules and preset version belong in the policy fingerprint so existing indexes are invalidated when screening changes.
+Screening metadata is content-free. Reports may contain rule identifiers, counts, policy fingerprints, source identifiers, and record identifiers, but never raw detected values. The target design puts the detector rules and preset version in the policy fingerprint so existing indexes are invalidated when screening changes. In the current implementation, policy-pack redaction rules are hashed in the policy fingerprint and the preset and acknowledgement are carried in source options (source checkpoint fingerprint); adding screening detection settings to the policy fingerprint remains open.
 
 Permissive mode is not a convenience setting for shared deployments. It requires an explicit source-level opt-in and acknowledgement, must never be selected by fallback, and must be recorded in the build metadata. The operator owns the privacy consequence of importing unredacted data.
 

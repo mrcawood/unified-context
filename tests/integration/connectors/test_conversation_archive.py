@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import socket
@@ -17,7 +16,6 @@ import pytest
 
 from unified_context_core.connectors import base
 from unified_context_core.connectors.conversation_archive import (
-    ARCHIVE_SCHEMA_VERSION,
     ArchiveCitation,
     ConversationArchiveConnector,
 )
@@ -735,7 +733,7 @@ def test_fixture_projection_rollback_and_tombstone_canary(
     assert {state.session_id for state in filtered_batch.session_states} == {
         "archive-conv-002"
     }
-    second_path = _build_generation(
+    _build_generation(
         profile, filtered_batch, work, "archive-two", config
     )
     result = activation.activate("archive-two")

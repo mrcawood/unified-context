@@ -9,7 +9,6 @@ from pathlib import Path
 
 from tests._helpers import build_index, config_for
 from unified_context_core.api import ContextService
-from unified_context_core.conformance.runner import load_profile
 from unified_context_core.identity import document_uri
 from unified_context_core.mcp import tools
 from unified_context_core.models import Document

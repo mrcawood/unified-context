@@ -1,13 +1,44 @@
-# unified-context-core
+# Unified Context
+
+[![ci](https://github.com/mrcawood/unified-context/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mrcawood/unified-context/actions/workflows/ci.yml)
+[![quality](https://github.com/mrcawood/unified-context/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/mrcawood/unified-context/actions/workflows/quality.yml)
+
+This repository contains the complete Unified Context project: the
+`unified-context-core` installable runtime distribution, first-party source
+adapters, shared screening policy, evaluation and performance tooling,
+deployment examples and runbooks, and CI. `unified-context-core` (import
+package `unified_context_core`, console command `unified-context-core`) is
+the runtime distribution to install; "core" names that package, not a
+separate project.
 
 Project direction, repository boundary, adapter, screening, CI, and validation
 plans are tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-Portable, backend-neutral contract/config/identity core for the
-unified-context abstraction.  WP-01 is the first vertical slice: strict JSON
-config validation, stable URIs and legacy aliases, an explicit backend
-registry contract, and the authoritative JSON Schemas.  It does not import a
-silo adapter and it does not open or create an index.
+## Orientation
+
+- [Agent bootstrap prompt](docs/AGENT-BOOTSTRAP-PROMPT.md) — copy-paste prompt for an agent new to this repository.
+- [Architecture](docs/ARCHITECTURE.md) — components, data flow, supported adapters, storage/retrieval/MCP, trust boundaries.
+- [Deployment](docs/DEPLOYMENT.md) — clean checkout to running retrieval, including MCP client wiring and rollback.
+- [Adapters](docs/ADAPTER-AUTHORING.md) — adapter contract, `firstparty.kb`, `firstparty.cursor`, and the Hermes boundary.
+- [Screening](docs/SCREENING.md) — shared sensitivity engine and strict/balanced/permissive presets.
+- [Validation](docs/GOLDEN-HARNESS-RUNBOOK.md) — golden sets, parity scoring, and runbook; see also [retrieval efficiency acceptance](docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md).
+- [Operations](docs/OPERATIONS.md) — release build, runtime operation, backups, restore drills, scheduled indexing, and policy tooling.
+- [Security](docs/SECURITY.md) — transport, authentication/authorization, audit, storage controls, and sanitizer scanning.
+- [Compatibility](docs/COMPATIBILITY.md) — distribution, runtime, schema, and contract compatibility matrix.
+- [Roadmap](docs/ROADMAP.md) — work packages, status notes, and open decisions.
+
+A consolidated deployment validation runbook (`docs/DEPLOYMENT-VALIDATION.md`)
+is roadmap-tracked; see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+Earlier work packages built the repository around a portable, backend-neutral
+contract/config/identity core for the unified-context abstraction. WP-01 was
+the first vertical slice: strict JSON config validation, stable URIs and
+legacy aliases, an explicit backend registry contract, and the authoritative
+JSON Schemas. In that slice alone the core did not import a silo adapter and
+did not open or create an index; the project now also ships builtin
+connectors and first-party source adapters (`src/unified_context_adapters`),
+index build/validate/activate tooling for SQLite and Postgres, and the
+CLI/MCP surfaces documented below.
 
 ## Runtime contract
 
