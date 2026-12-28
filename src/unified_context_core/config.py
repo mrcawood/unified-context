@@ -19,7 +19,7 @@ from typing import Any, Mapping
 
 from ._version import CONFIG_SCHEMA_VERSION
 from .errors import BackendNotRegisteredError, ConfigError, CoreError, ErrorCode
-from .identity import TOKEN_RE, validate_silo, validate_source_id, validate_source_kind
+from .identity import validate_silo, validate_source_id, validate_source_kind
 from .models import (
     ClientScope,
     CoreConfig,

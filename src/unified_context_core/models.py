@@ -16,11 +16,9 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from ._version import (
-    BACKEND_CONTRACT_VERSION,
     CONFIG_SCHEMA_VERSION,
     DOCUMENT_SCHEMA_VERSION,
     IDENTITY_MAP_VERSION,
-    POLICY_SCHEMA_VERSION,
     STORAGE_SCHEMA_VERSION,
     TURN_SCHEMA_VERSION,
 )
@@ -32,7 +30,6 @@ from .identity import (
     TOKEN_RE,
     DocumentURI,
     TurnURI,
-    decode_native_id,
     document_uri,
     parse_uri,
     session_uri,

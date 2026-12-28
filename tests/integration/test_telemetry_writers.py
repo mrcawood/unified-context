@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 from tests.golden_support import golden_payload
 from tests.integration.test_golden_harness import _build_index, _write_config
@@ -76,7 +75,9 @@ def test_adapter_audit_hook_emits_one_content_free_event_and_closes(
         from unified_context_core.adapter.server import build_adapter_server
 
         server = build_adapter_server(runtime)
-        tool = lambda name: server._tool_manager._tools[name].fn
+
+        def tool(name):
+            return server._tool_manager._tools[name].fn
         with client_context("hermes"):
             tool("search_context")("UniqueSensitiveQueryMarker", 5)
             tool("context_search_v1")("UniqueSensitiveQueryMarker", 5)
@@ -489,11 +490,6 @@ def test_ops_backup_restore_and_session_enablement_emit_events(
         ]
     )
     assert code == 0, capsys.readouterr()
-    gate_report = {
-        "ready_for_operator_approval": True,
-        "gate_fingerprint": "c" * 64,
-        "config_fingerprint": "d" * 64,
-    }
     approval = {
         "approval_fingerprint": "e" * 64,
         "gate_fingerprint": "c" * 64,

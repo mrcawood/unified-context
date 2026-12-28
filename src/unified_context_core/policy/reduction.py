@@ -11,7 +11,6 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from types import MappingProxyType
 from typing import Mapping
 
 from ..errors import CoreError, ErrorCode

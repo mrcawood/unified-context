@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 from types import MappingProxyType
-from typing import Mapping, Protocol, runtime_checkable
+from typing import Mapping, Protocol
 
 from ..models import AuthorityAnnotation, Identifier, ReductionDecision
 from ..screening import DEFAULT_SCREENING_PRESET

@@ -8,7 +8,6 @@ from the pinned commit tree, never the working tree.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -16,7 +15,7 @@ import re
 import selectors
 import subprocess
 import time
-from typing import Iterable, Sequence
+from typing import Sequence
 
 from ..config import GIT_PIN_CONFLICT_OPTIONS
 from ..errors import CoreError, ErrorCode

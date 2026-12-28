@@ -327,7 +327,6 @@ def test_authority_policy_applies_pack_weights_and_session_demotion_in_search(
     session = _doc("session", "session-main", "session-1", "sessions/session-1", "decision session history")
     repository = InMemoryRepository((decisions, notes, session), pack)
     response = service.search("decision", 10, reader=repository, policy=pack)
-    by_uri = {result.uri: result for result in response.results}
     decision_hit = next(r for r in response.results if r.document.native_id == "decisions.md")
     notes_hit = next(r for r in response.results if r.document.native_id == "notes.md")
     session_hit = next(r for r in response.results if r.document.native_id == "session-1")

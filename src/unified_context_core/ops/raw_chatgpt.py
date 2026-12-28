@@ -43,7 +43,6 @@ from typing import Mapping, Sequence
 
 from ..connectors.conversation_archive import (
     ARCHIVE_SCHEMA_VERSION,
-    CONNECTOR_ID as ARCHIVE_CONNECTOR_ID,
     MANIFEST_NAME,
     ArchiveCitation,
     ArchiveShard,

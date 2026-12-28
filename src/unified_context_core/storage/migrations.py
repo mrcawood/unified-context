@@ -12,7 +12,6 @@ from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -51,7 +50,6 @@ from .sqlite import (
     DB_FILENAME,
     SQLiteIndexWriter,
     _ensure_private_dir,
-    _json,
     _secure_file,
     file_sha256,
 )

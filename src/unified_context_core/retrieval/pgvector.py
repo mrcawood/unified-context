@@ -15,7 +15,6 @@ difference.  An unavailable provider raises a typed
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import re

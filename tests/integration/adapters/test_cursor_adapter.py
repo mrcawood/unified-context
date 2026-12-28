@@ -13,7 +13,6 @@ from tests.integration.adapters.cursor_fixtures import (
     synthetic_token,
     text_block,
     tool_block,
-    write_lines,
     write_records,
     write_session,
 )

@@ -19,7 +19,7 @@ import re
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 import uuid
 
-from .errors import TelemetryError, TelemetryWriteError
+from .errors import TelemetryWriteError
 from .schema import (
     ERROR_CODES,
     EVAL_QUERY_STATUSES,
@@ -34,7 +34,6 @@ from .schema import (
     SCALE_LABELS,
     WARNING_CODES,
     make_event,
-    utc_now,
 )
 from .sink import (
     NullTelemetrySink,

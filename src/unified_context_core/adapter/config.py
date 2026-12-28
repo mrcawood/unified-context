@@ -10,9 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import ipaddress
 import json
-import os
 from pathlib import Path
-import stat
 from typing import Any, Mapping
 
 from ..config import _secure_regular_file

@@ -33,7 +33,6 @@ import re
 from typing import Any, Mapping, Sequence
 
 from ..errors import CoreError, ErrorCode
-from .postgres_schema import POSTGRES_SCHEMA_VERSION
 
 _TAG_RE = re.compile(r"/\* uc:([a-z_]+) \*/")
 _TABLE_RE = re.compile(

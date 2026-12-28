@@ -24,8 +24,6 @@ from urllib.parse import quote
 
 from .._version import (
     BACKEND_CONTRACT_VERSION,
-    CORE_VERSION,
-    IDENTITY_MAP_VERSION,
     STORAGE_SCHEMA_VERSION,
 )
 from ..chunking import (
@@ -37,14 +35,11 @@ from ..chunking import (
     count_tokens as _count_chunk_tokens,
 )
 from ..connectors.base import (
-    DELTA,
-    FULL_SNAPSHOT,
     BuildPlan,
     EmptySecretProvider,
-    fingerprint_json,
 )
 from ..errors import AmbiguousAliasError, CoreError, ErrorCode
-from ..identity import document_uri, parse_uri, session_uri, turn_uri
+from ..identity import parse_uri
 from ..models import (
     AuthorityAnnotation,
     Completeness,
@@ -83,12 +78,10 @@ from ..sessions.models import (
     filter_session_turns,
 )
 from .base import (
-    ActivationResult,
     BuildReceipt,
     IndexAdmin,
     IndexReader,
     IndexWriter,
-    LegacyInventory,
     MigrationReport,
     ValidationReport,
 )

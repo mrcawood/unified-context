@@ -28,6 +28,7 @@ env.bak/
 venv.bak/
 
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 .tox/

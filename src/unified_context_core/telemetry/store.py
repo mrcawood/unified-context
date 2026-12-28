@@ -9,12 +9,11 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 import uuid
 
 from ..evaluation.metrics import latency_percentile
@@ -29,7 +28,6 @@ from .schema import (
     GOLDEN_STATUSES,
     MODES,
     SCALE_LABELS,
-    TELEMETRY_SCHEMA_VERSION,
     make_event,
     validate_eval_queries,
     validate_event,

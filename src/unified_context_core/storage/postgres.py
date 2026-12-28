@@ -47,7 +47,6 @@ from ..models import (
 from ..retrieval.lexical import (
     CorpusStatistics,
     LexicalCandidate,
-    LexicalFeatures,
     PostgresLexicalFeatureBuilder,
     TermFrequency,
     lexical_index_config,
@@ -73,9 +72,7 @@ from .base import (
 from .postgres_schema import (
     DEFAULT_EMBEDDING_DIMENSIONS,
     DEFAULT_SCHEMA,
-    GENERATION_SCOPED_TABLES,
     POSTGRES_TABLES,
-    POSTGRES_SCHEMA_MAJOR,
     POSTGRES_SCHEMA_VERSION,
     drop_hnsw_ddl,
     hnsw_index_name,

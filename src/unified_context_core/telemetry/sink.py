@@ -6,7 +6,6 @@ synchronous and fail closed.
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import queue
@@ -24,15 +23,15 @@ from .errors import (
 )
 from .fingerprint import TelemetryKeyRing, load_key_ring
 from .schema import (
-    ENVELOPE_FIELDS,
     OUTCOME_ALIASES,
-    make_event,
     utc_now,
     validate_event,
 )
 from .store import DEFAULT_BUSY_TIMEOUT_MS, TelemetryStore
 
-_TODAY = lambda: utc_now()[:10]
+
+def _today() -> str:
+    return utc_now()[:10]
 
 
 class TelemetrySink(Protocol):
@@ -272,7 +271,7 @@ class SQLiteTelemetrySink:
                 self._invalid_total += count
         if self._store_ready:
             try:
-                self._store.increment_counter(kind, count, day=_TODAY())
+                self._store.increment_counter(kind, count, day=_today())
             except Exception:  # noqa: BLE001 - counter persistence is best effort
                 pass
 
