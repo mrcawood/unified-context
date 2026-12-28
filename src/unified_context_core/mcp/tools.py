@@ -490,6 +490,10 @@ def _config_fingerprint(config: object) -> str:
         payload = to_dict() if callable(to_dict) else {}
     except Exception:
         payload = {}
+    if isinstance(payload, Mapping):
+        payload = {
+            key: value for key, value in payload.items() if key != "telemetry"
+        }
     return _canonical_fingerprint(
         {
             "config": payload,

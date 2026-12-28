@@ -14,7 +14,9 @@ import io
 import json
 from pathlib import Path
 import re
+import time
 from typing import Mapping, Sequence
+import uuid
 
 _TRIGGER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 
@@ -145,13 +147,17 @@ def run_index_cycle(
 
     if trigger is not None and _TRIGGER_RE.fullmatch(trigger) is None:
         raise ValueError("trigger label is invalid")
+    started = time.monotonic()
+    cycle_id = f"cycle-{uuid.uuid4().hex[:12]}"
+    try:
+        parsed_config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        parsed_config = {}
     if registry == "builtin:sqlite":
-        try:
-            config_payload = json.loads(Path(config_path).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            config_payload = {}
         index_config = (
-            config_payload.get("index") if isinstance(config_payload, Mapping) else None
+            parsed_config.get("index")
+            if isinstance(parsed_config, Mapping)
+            else None
         )
         if (
             isinstance(index_config, Mapping)
@@ -173,6 +179,7 @@ def run_index_cycle(
     report: dict[str, object] = {
         "schema_version": "1.0.0",
         "kind": "index-cycle",
+        "cycle_id": cycle_id,
         "started_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "trigger": trigger,
         "activate_requested": bool(activate),
@@ -181,23 +188,54 @@ def run_index_cycle(
         "build": build_payload,
         "activation": None,
     }
+
+    def finalize(current: dict[str, object]) -> dict[str, object]:
+        from ..telemetry.writers import emit_index_event_for_config_path
+
+        current["finished_at"] = datetime.now(timezone.utc).replace(
+            microsecond=0
+        ).isoformat()
+        status = str(current.get("status") or "BUILD_FAILED")
+        ok = status in {"ACTIVATED", "BUILD_ONLY"}
+        build_info = current.get("build") if isinstance(current.get("build"), Mapping) else {}
+        sources = (
+            parsed_config.get("sources")
+            if isinstance(parsed_config, Mapping)
+            else None
+        )
+        source_count = len(sources) if isinstance(sources, (list, tuple)) else 0
+        emit_index_event_for_config_path(
+            config_path,
+            "index_cycle",
+            status="ok" if ok else "error",
+            error_code=None
+            if ok
+            else (current.get("reason") if isinstance(current.get("reason"), str) else "INTERNAL"),
+            build_id=current.get("build_id"),
+            cycle_id=cycle_id,
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            document_count=int(build_info.get("document_count") or 0)
+            if isinstance(build_info, Mapping)
+            else 0,
+            chunk_count=0,
+            source_count=source_count,
+            activated=status == "ACTIVATED",
+        )
+        return current
+
     if build_code != 0 or not isinstance(build_payload, dict) or build_payload.get("error"):
-        report["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        return report
+        return finalize(report)
     build_id = build_payload.get("build_id")
     if not isinstance(build_id, str) or not build_id:
         report["status"] = "BUILD_INVALID"
-        report["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        return report
+        return finalize(report)
     report["build_id"] = build_id
     if not activate:
         report["status"] = "BUILD_ONLY"
-        report["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        return report
+        return finalize(report)
     if build_payload.get("publishable") is False:
         report["status"] = "BUILD_ONLY_NOT_PUBLISHABLE"
-        report["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        return report
+        return finalize(report)
     argv = [
         "--backend-registry",
         registry,
@@ -248,7 +286,7 @@ def run_index_cycle(
         except Exception as exc:
             report["metrics_error"] = getattr(exc, "reason", None) or "METRICS_RECORD_FAILED"
     report["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-    return report
+    return finalize(report)
 
 
 __all__ = ["run_index_cycle"]

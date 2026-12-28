@@ -133,7 +133,10 @@ the backend lease on shutdown.
 - Structured audit accepts only contract fields (`timestamp`, `client_id`,
   `tool`, `source_instances`, optional `silo`, `outcome`, `error_code`,
   `latency_ms`, optional `index_build_id`). Queries, bodies, paths, headers,
-  and token values are dropped and never written.
+  and token values are dropped and never written. When core telemetry is
+  enabled, the same sanitized audit record is the single source for one
+  content-free telemetry retrieval/tool event; the JSONL audit file remains
+  an optional export.
 - Tool calls run under `limits.request_timeout_ms` in a fixed bounded worker
   pool with a capped number of in-flight calls; stable bounded
   `TIMEOUT`/`INTERNAL` errors are returned and raw exception text is never

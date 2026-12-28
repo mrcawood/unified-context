@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import math
+import os
 import re
 from types import MappingProxyType
 from typing import Any, Mapping
@@ -435,6 +436,106 @@ class ReductionConfig:
 
 
 @dataclass(frozen=True)
+class TelemetryConfig:
+    enabled: bool = False
+    path: Any = None
+    queue_size: int = 2048
+    batch_size: int = 100
+    flush_seconds: float = 2.0
+    detail_retention_days: int = 30
+    evaluation_retention_days: int = 730
+    rollup_retention_days: int = 365
+    max_detail_bytes: int = 512 * 1024 * 1024
+    probe_min_chunks: int | None = None
+    key_file: Any = None
+
+    def __post_init__(self) -> None:
+        _boolean(self.enabled, "telemetry.enabled")
+        if self.path is not None:
+            _require(
+                hasattr(self.path, "__fspath__"),
+                "telemetry.path",
+                "must be a path",
+            )
+        if self.enabled:
+            _require(
+                self.path is not None,
+                "telemetry.path",
+                "is required when telemetry is enabled",
+            )
+        _integer(self.queue_size, "telemetry.queue_size", minimum=1)
+        _require(
+            self.queue_size <= 1_000_000,
+            "telemetry.queue_size",
+            "must be <= 1000000",
+        )
+        _integer(self.batch_size, "telemetry.batch_size", minimum=1)
+        _require(
+            self.batch_size <= 10_000,
+            "telemetry.batch_size",
+            "must be <= 10000",
+        )
+        flush = _finite_number(self.flush_seconds, "telemetry.flush_seconds")
+        _require(
+            flush > 0.0 and flush <= 3600.0,
+            "telemetry.flush_seconds",
+            "must be in (0, 3600]",
+        )
+        object.__setattr__(self, "flush_seconds", flush)
+        for name in (
+            "detail_retention_days",
+            "evaluation_retention_days",
+            "rollup_retention_days",
+            "max_detail_bytes",
+        ):
+            _integer(getattr(self, name), f"telemetry.{name}", minimum=1)
+        if self.probe_min_chunks is not None:
+            _integer(
+                self.probe_min_chunks,
+                "telemetry.probe_min_chunks",
+                minimum=1,
+            )
+        if self.key_file is not None:
+            if isinstance(self.key_file, str) and self.key_file.startswith("env:"):
+                name = self.key_file[4:]
+                _require(
+                    re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is not None,
+                    "telemetry.key_file",
+                    "environment reference must be env:NAME",
+                )
+            else:
+                _require(
+                    hasattr(self.key_file, "__fspath__")
+                    or isinstance(self.key_file, str),
+                    "telemetry.key_file",
+                    "must be a path or env:NAME reference",
+                )
+
+    def to_dict(self) -> dict[str, JsonValue]:
+        return {
+            "enabled": self.enabled,
+            "path": str(self.path) if self.path is not None else None,
+            "queue_size": self.queue_size,
+            "batch_size": self.batch_size,
+            "flush_seconds": self.flush_seconds,
+            "detail_retention_days": self.detail_retention_days,
+            "evaluation_retention_days": self.evaluation_retention_days,
+            "rollup_retention_days": self.rollup_retention_days,
+            "max_detail_bytes": self.max_detail_bytes,
+            "probe_min_chunks": self.probe_min_chunks,
+            "key_file": _telemetry_key_file_text(self.key_file),
+        }
+
+
+def _telemetry_key_file_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and value.startswith("env:"):
+        return value
+    return os.fspath(value)
+
+
+@dataclass(frozen=True)
 class LimitsConfig:
     default_limit: int = 5
     max_limit: int = 50
@@ -758,6 +859,7 @@ class CoreConfig:
     sessions: SessionConfig = field(default_factory=SessionConfig)
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     reduction: ReductionConfig = field(default_factory=ReductionConfig)
+    telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     restore_receipts_dir: Any = None
     restore_receipt_selection: str = "explicit"
     restore_receipt_key_file: Any = None
@@ -809,6 +911,8 @@ class CoreConfig:
             _fail("runtime", "must be a RuntimeConfig")
         if not isinstance(self.reduction, ReductionConfig):
             _fail("reduction", "must be a ReductionConfig")
+        if not isinstance(self.telemetry, TelemetryConfig):
+            _fail("telemetry", "must be a TelemetryConfig")
         if self.reduction.policy_ref is not None:
             _require(
                 self.reduction.policy_ref in policies,
@@ -848,6 +952,7 @@ class CoreConfig:
             "sessions": self.sessions.to_dict(),
             "runtime": self.runtime.to_dict(),
             "reduction": self.reduction.to_dict(),
+            "telemetry": self.telemetry.to_dict(),
             "restore_receipts_dir": str(self.restore_receipts_dir)
             if self.restore_receipts_dir is not None
             else None,
@@ -856,6 +961,19 @@ class CoreConfig:
             if self.restore_receipt_key_file is not None
             else None,
         }
+
+    def to_fingerprint_dict(self) -> dict[str, JsonValue]:
+        """Return the retrieval/index fingerprint payload without telemetry."""
+
+        return config_fingerprint_payload(self.to_dict())
+
+
+def config_fingerprint_payload(
+    payload: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Drop telemetry settings so telemetry changes keep index/cache identity."""
+
+    return {key: value for key, value in payload.items() if key != "telemetry"}
 
 
 # ---------------------------------------------------------------------------
@@ -2925,9 +3043,11 @@ __all__ = [
     "SourceState",
     "TOKEN_PATTERN",
     "TURN_SCHEMA_VERSION",
+    "TelemetryConfig",
     "TransportConfig",
     "Turn",
     "ClientScope",
+    "config_fingerprint_payload",
     "LegacyV1ProducerGrant",
     "ProducerGrant",
     "RuntimeConfig",

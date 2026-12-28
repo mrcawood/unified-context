@@ -34,6 +34,7 @@ from .models import (
     RuntimeConfig,
     SessionConfig,
     SourceConfig,
+    TelemetryConfig,
     TransportConfig,
 )
 from .storage.registry import BackendRegistry, load_backend_registry
@@ -79,6 +80,7 @@ _TOP_LEVEL_FIELDS = frozenset(
         "sessions",
         "runtime",
         "reduction",
+        "telemetry",
         "restore_receipts_dir",
         "restore_receipt_selection",
         "restore_receipt_key_file",
@@ -185,6 +187,21 @@ _CLIENT_SCOPE_FIELDS = frozenset(
 _REDUCTION_FIELDS = frozenset(
     {"enabled", "dry_run", "policy_ref", "max_reason_samples"}
 )
+_TELEMETRY_FIELDS = frozenset(
+    {
+        "enabled",
+        "path",
+        "queue_size",
+        "batch_size",
+        "flush_seconds",
+        "detail_retention_days",
+        "evaluation_retention_days",
+        "rollup_retention_days",
+        "max_detail_bytes",
+        "probe_min_chunks",
+        "key_file",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -273,6 +290,129 @@ def _integer(value: object, field_name: str, *, minimum: int = 0) -> int:
     _require(value >= minimum, f"{field_name} is below its minimum",
              field_name=field_name, reason="CONFIG_VALUE")
     return value
+
+
+def _number(value: object, field_name: str, *, minimum: float = 0.0) -> float:
+    _require(
+        isinstance(value, (int, float)) and not isinstance(value, bool),
+        f"{field_name} must be a number",
+        field_name=field_name,
+        reason="CONFIG_TYPE",
+    )
+    number = float(value)
+    _require(
+        number == number and number not in (float("inf"), float("-inf")),
+        f"{field_name} must be finite",
+        field_name=field_name,
+        reason="CONFIG_VALUE",
+    )
+    _require(
+        number > minimum,
+        f"{field_name} is below its minimum",
+        field_name=field_name,
+        reason="CONFIG_VALUE",
+    )
+    return number
+
+
+def _parse_telemetry(
+    raw: object, *, base: Path, roots: tuple[Path, ...], field_name: str
+) -> TelemetryConfig:
+    if raw is None:
+        raw = {}
+    data = _mapping(raw, field_name)
+    _reject_unknown(data, _TELEMETRY_FIELDS, field_name)
+    enabled = _boolean(data.get("enabled", False), f"{field_name}.enabled")
+    path = None
+    if data.get("path") is not None:
+        path = _resolve_output_path(data["path"], base, f"{field_name}.path")
+        _ensure_outside_roots(path, roots, f"{field_name}.path")
+    if enabled and path is None:
+        _fail(
+            "telemetry.path is required when telemetry is enabled",
+            field_name=f"{field_name}.path",
+            reason="CONFIG_VALUE",
+        )
+    key_file = None
+    raw_key_file = data.get("key_file")
+    if raw_key_file is not None:
+        key_text = _string(raw_key_file, f"{field_name}.key_file")
+        if key_text.startswith("env:"):
+            import re
+
+            if re.fullmatch(r"env:[A-Za-z_][A-Za-z0-9_]*", key_text) is None:
+                _fail(
+                    "telemetry.key_file env reference must be env:NAME",
+                    field_name=f"{field_name}.key_file",
+                    reason="CONFIG_VALUE",
+                )
+            key_file = key_text
+        else:
+            key_file = _resolve_output_path(
+                key_text, base, f"{field_name}.key_file"
+            )
+            _ensure_outside_roots(key_file, roots, f"{field_name}.key_file")
+    queue_size = _integer(
+        data.get("queue_size", 2048), f"{field_name}.queue_size", minimum=1
+    )
+    _require(
+        queue_size <= 1_000_000,
+        "telemetry.queue_size must be <= 1000000",
+        field_name=f"{field_name}.queue_size",
+        reason="CONFIG_VALUE",
+    )
+    batch_size = _integer(
+        data.get("batch_size", 100), f"{field_name}.batch_size", minimum=1
+    )
+    _require(
+        batch_size <= 10_000,
+        "telemetry.batch_size must be <= 10000",
+        field_name=f"{field_name}.batch_size",
+        reason="CONFIG_VALUE",
+    )
+    flush_seconds = _number(
+        data.get("flush_seconds", 2.0), f"{field_name}.flush_seconds", minimum=0.0
+    )
+    _require(
+        flush_seconds <= 3600.0,
+        "telemetry.flush_seconds must be <= 3600",
+        field_name=f"{field_name}.flush_seconds",
+        reason="CONFIG_VALUE",
+    )
+    probe_min_chunks = None
+    if data.get("probe_min_chunks") is not None:
+        probe_min_chunks = _integer(
+            data["probe_min_chunks"], f"{field_name}.probe_min_chunks", minimum=1
+        )
+    return TelemetryConfig(
+        enabled=enabled,
+        path=path,
+        queue_size=queue_size,
+        batch_size=batch_size,
+        flush_seconds=flush_seconds,
+        detail_retention_days=_integer(
+            data.get("detail_retention_days", 30),
+            f"{field_name}.detail_retention_days",
+            minimum=1,
+        ),
+        evaluation_retention_days=_integer(
+            data.get("evaluation_retention_days", 730),
+            f"{field_name}.evaluation_retention_days",
+            minimum=1,
+        ),
+        rollup_retention_days=_integer(
+            data.get("rollup_retention_days", 365),
+            f"{field_name}.rollup_retention_days",
+            minimum=1,
+        ),
+        max_detail_bytes=_integer(
+            data.get("max_detail_bytes", 512 * 1024 * 1024),
+            f"{field_name}.max_detail_bytes",
+            minimum=1,
+        ),
+        probe_min_chunks=probe_min_chunks,
+        key_file=key_file,
+    )
 
 
 def _string_tuple(value: object, field_name: str) -> tuple[str, ...]:
@@ -1057,6 +1197,13 @@ def load_config(
         max_reason_samples=reduction_raw.get("max_reason_samples", 0),
     )
 
+    telemetry = _parse_telemetry(
+        root.get("telemetry"),
+        base=resolved.parent,
+        roots=roots,
+        field_name="telemetry",
+    )
+
     restore_receipts_dir = None
     if root.get("restore_receipts_dir") is not None:
         restore_receipts_dir = _resolve_output_path(
@@ -1118,6 +1265,7 @@ def load_config(
         sessions=sessions,
         runtime=runtime,
         reduction=reduction,
+        telemetry=telemetry,
         restore_receipts_dir=restore_receipts_dir,
         restore_receipt_selection=restore_receipt_selection,
         restore_receipt_key_file=restore_receipt_key_file,
@@ -1466,6 +1614,27 @@ def config_json_schema() -> dict[str, Any]:
         },
         [],
     )
+    telemetry = object_schema(
+        {
+            "enabled": {"type": "boolean"},
+            "path": {"anyOf": [path_schema, {"type": "null"}]},
+            "queue_size": {"type": "integer", "minimum": 1, "maximum": 1_000_000},
+            "batch_size": {"type": "integer", "minimum": 1, "maximum": 10_000},
+            "flush_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600},
+            "detail_retention_days": {"type": "integer", "minimum": 1},
+            "evaluation_retention_days": {"type": "integer", "minimum": 1},
+            "rollup_retention_days": {"type": "integer", "minimum": 1},
+            "max_detail_bytes": {"type": "integer", "minimum": 1},
+            "probe_min_chunks": {
+                "anyOf": [
+                    {"type": "integer", "minimum": 1},
+                    {"type": "null"},
+                ]
+            },
+            "key_file": {"anyOf": [path_schema, {"type": "null"}]},
+        },
+        [],
+    )
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "urn:unified-context:core:config:1.0.0",
@@ -1496,6 +1665,7 @@ def config_json_schema() -> dict[str, Any]:
             "sessions": {"anyOf": [sessions, {"type": "null"}]},
             "runtime": runtime,
             "reduction": reduction,
+            "telemetry": telemetry,
             "restore_receipts_dir": {
                 "anyOf": [path_schema, {"type": "null"}]
             },

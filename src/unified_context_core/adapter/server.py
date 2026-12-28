@@ -18,6 +18,8 @@ from typing import Callable, Sequence
 from ..errors import CoreError, ErrorCode
 from ..mcp import tools as tool_impl
 from ..mcp.schemas import STRUCTURED_TOOL_NAMES, error_envelope
+from ..telemetry.sink import NullTelemetrySink, build_telemetry_sink
+from ..telemetry.writers import config_fingerprint, policy_fingerprint
 from .asgi import BearerAuthMiddleware
 from .audit import StructuredAuditLog
 from .auth import FileTokenAuthenticator
@@ -82,7 +84,18 @@ class AdapterRuntime:
             clock=clock,  # type: ignore[arg-type]
         )
         service = create_adapter_service(config, registry=registry)  # type: ignore[arg-type]
-        audit = StructuredAuditLog(config.audit.path)
+        try:
+            telemetry_sink = build_telemetry_sink(
+                service.config.telemetry, start_worker=True
+            )
+        except Exception:
+            telemetry_sink = NullTelemetrySink("TELEMETRY_STORE_UNAVAILABLE")
+        audit = StructuredAuditLog(
+            config.audit.path,
+            telemetry_sink=telemetry_sink,
+            config_fingerprint=config_fingerprint(service.config),
+            policy_fingerprint=policy_fingerprint(service.policy),
+        )
         return cls(
             config=config,
             service=service,
@@ -133,7 +146,12 @@ class AdapterRuntime:
         }
 
     def close(self) -> None:
-        self.service.close()
+        try:
+            self.service.close()
+        finally:
+            close_audit = getattr(self.audit, "close", None)
+            if callable(close_audit):
+                close_audit()
 
 
 def _session_disabled_structured() -> dict[str, object]:

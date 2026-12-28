@@ -32,6 +32,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import time
 from typing import Callable, Mapping
 
 from ..config import load_config
@@ -899,6 +900,7 @@ def evaluate_session_enablement_gates(
     signing_key = _load_signing_key(key_file)
     current = _clock_now(clock)
     max_age = _resolve_max_age(max_age_seconds)
+    started = time.monotonic()
     if evaluated_at is not None:
         evaluated_dt = _validate_freshness(
             evaluated_at,
@@ -1184,6 +1186,19 @@ def evaluate_session_enablement_gates(
     }
     report = _with_fingerprint(
         report, GATE_FINGERPRINT_FIELD, signing_key=signing_key
+    )
+    from ..telemetry.writers import emit_ops_event_for_config_path
+
+    gate_fingerprint = report.get(GATE_FINGERPRINT_FIELD)
+    emit_ops_event_for_config_path(
+        config_path,
+        "session_enablement",
+        status="ok" if ready else "error",
+        error_code=None if ready else "POLICY_VIOLATION",
+        duration_ms=(time.monotonic() - started) * 1000.0,
+        receipt_fingerprint=gate_fingerprint
+        if isinstance(gate_fingerprint, str) and len(gate_fingerprint) == 64
+        else None,
     )
     return report
 
@@ -1544,6 +1559,7 @@ def apply_session_enablement(
     loaded = load_config(config_file).config
     if loaded.sessions.enabled:
         raise ValueError("sessions are already enabled in the input config")
+    started = time.monotonic()
     config_fingerprint = _sha256_text(_canonical_json(loaded.to_dict()))
     settings_payload = _load_settings(settings)
     gate_report = _load_gate_report(
@@ -1585,7 +1601,7 @@ def apply_session_enablement(
     finally:
         if temporary.exists():
             temporary.unlink()
-    return {
+    result_payload = {
         "schema_version": SCHEMA_VERSION,
         "kind": APPLY_KIND,
         "status": "APPLIED_TO_CONFIG_FILE",
@@ -1602,6 +1618,21 @@ def apply_session_enablement(
         "restart_required": True,
         "content_safe": True,
     }
+    from ..telemetry.writers import emit_ops_event_for_config_path
+
+    artifact = result_payload.get("output_sha256")
+    emit_ops_event_for_config_path(
+        config_path,
+        "session_enablement",
+        status="ok",
+        duration_ms=(time.monotonic() - started) * 1000.0,
+        receipt_fingerprint=gate_report.get(GATE_FINGERPRINT_FIELD)
+        if isinstance(gate_report.get(GATE_FINGERPRINT_FIELD), str)
+        and len(str(gate_report.get(GATE_FINGERPRINT_FIELD))) == 64
+        else None,
+        artifact_fingerprint=artifact if isinstance(artifact, str) else None,
+    )
+    return result_payload
 
 
 def rollback_session_enablement(
@@ -1612,6 +1643,7 @@ def rollback_session_enablement(
 ) -> dict[str, object]:
     """Write a validated rollback config with sessions disabled."""
 
+    started = time.monotonic()
     config_file = Path(config_path)
     loaded = load_config(config_file).config
     output = Path(output_path)
@@ -1654,7 +1686,7 @@ def rollback_session_enablement(
     finally:
         if temporary.exists():
             temporary.unlink()
-    return {
+    result_payload = {
         "schema_version": SCHEMA_VERSION,
         "kind": ROLLBACK_KIND,
         "status": "ROLLED_BACK_TO_CONFIG_FILE",
@@ -1669,6 +1701,17 @@ def rollback_session_enablement(
         "rollback_text": _ROLLBACK_TEXT,
         "content_safe": True,
     }
+    from ..telemetry.writers import emit_ops_event_for_config_path
+
+    artifact = result_payload.get("output_sha256")
+    emit_ops_event_for_config_path(
+        config_path,
+        "session_enablement",
+        status="ok",
+        duration_ms=(time.monotonic() - started) * 1000.0,
+        artifact_fingerprint=artifact if isinstance(artifact, str) else None,
+    )
+    return result_payload
 
 
 __all__ = [

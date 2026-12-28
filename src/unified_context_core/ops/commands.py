@@ -10,6 +10,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import time
 from typing import Mapping
 
 
@@ -104,6 +105,7 @@ def add_ops_parser(subparsers) -> None:
     drill.add_argument("--production-database", default="unified_context")
     drill.add_argument("--restore-target")
     drill.add_argument("--reserved-database", action="append")
+    drill.add_argument("--config", help="optional core config for telemetry ops events")
     drill.add_argument("--json", action="store_true")
 
     reduction = ops_sub.add_parser(
@@ -154,6 +156,7 @@ def add_ops_parser(subparsers) -> None:
     dump.add_argument("--db-host")
     dump.add_argument("--db-port", type=int)
     dump.add_argument("--reserved-database", action="append")
+    dump.add_argument("--config", help="optional core config for telemetry ops events")
     dump.add_argument("--json", action="store_true")
 
     stage = ops_sub.add_parser("stage-dump", help="stage a dump and tag the restic backup")
@@ -163,6 +166,7 @@ def add_ops_parser(subparsers) -> None:
     stage.add_argument("--tag", action="append")
     stage.add_argument("--repository")
     stage.add_argument("--stage-only", action="store_true")
+    stage.add_argument("--config", help="optional core config for telemetry ops events")
     stage.add_argument("--json", action="store_true")
 
     tag = ops_sub.add_parser("tag-snapshot", help="add/remove restic snapshot tags")
@@ -170,6 +174,7 @@ def add_ops_parser(subparsers) -> None:
     tag.add_argument("--add", action="append")
     tag.add_argument("--remove", action="append")
     tag.add_argument("--repository")
+    tag.add_argument("--config", help="optional core config for telemetry ops events")
     tag.add_argument("--json", action="store_true")
 
     webhook = ops_sub.add_parser("webhook", help="run the HMAC webhook receiver")
@@ -189,6 +194,14 @@ def add_ops_parser(subparsers) -> None:
     retire.add_argument("--evidence", required=True)
     retire.add_argument("--disposition", required=True)
     retire.add_argument("--dual-run-log")
+    retire.add_argument(
+        "--telemetry-db",
+        help="telemetry SQLite database for evaluation-event shadow evidence",
+    )
+    retire.add_argument(
+        "--epoch",
+        help="telemetry epoch id (closed historical epochs allowed) with --telemetry-db",
+    )
     retire.add_argument("--output")
     retire.add_argument("--json", action="store_true")
 
@@ -337,6 +350,7 @@ def add_ops_parser(subparsers) -> None:
     approve.add_argument("--note", default="")
     approve.add_argument("--timestamp")
     approve.add_argument("--key-file", required=True)
+    approve.add_argument("--config", help="optional core config for telemetry ops events")
     approve.add_argument("--json", action="store_true")
     apply_cmd = enable_sub.add_parser(
         "apply", help="write a validated config with sessions enabled"
@@ -488,12 +502,33 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _dispatch_receipt(args)
     if command == "restore-drill":
         from .restore import run_restore_drill
+        from ..telemetry.writers import emit_ops_event_for_config_path
 
-        result = run_restore_drill(
-            args.dump,
-            production_database=args.production_database,
-            restore_target=args.restore_target,
-            reserved_databases=tuple(args.reserved_database or ()),
+        started = time.monotonic()
+        try:
+            result = run_restore_drill(
+                args.dump,
+                production_database=args.production_database,
+                restore_target=args.restore_target,
+                reserved_databases=tuple(args.reserved_database or ()),
+            )
+        except Exception:
+            emit_ops_event_for_config_path(
+                getattr(args, "config", None),
+                "restore_drill",
+                status="error",
+                error_code="INTERNAL",
+                duration_ms=(time.monotonic() - started) * 1000.0,
+            )
+            raise
+        ok = result.status == "PASS"
+        emit_ops_event_for_config_path(
+            getattr(args, "config", None),
+            "restore_drill",
+            status="ok" if ok else "error",
+            error_code=None if ok else "INTERNAL",
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            artifact_fingerprint=getattr(result, "dump_artifact_sha256", None),
         )
         _emit(result.to_dict())
         return 0 if result.status == "PASS" else 1
@@ -535,23 +570,44 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
     if command == "dump":
         from .backup import run_dump, write_dump_manifest
+        from ..telemetry.writers import emit_ops_event_for_config_path
 
+        started = time.monotonic()
         reserved = tuple(args.reserved_database or ())
-        manifest = run_dump(
-            args.output,
-            database=args.database,
-            db_user=args.db_user,
-            db_host=args.db_host,
-            db_port=args.db_port,
-            reserved_databases=reserved,
-        )
+        try:
+            manifest = run_dump(
+                args.output,
+                database=args.database,
+                db_user=args.db_user,
+                db_host=args.db_host,
+                db_port=args.db_port,
+                reserved_databases=reserved,
+            )
+        except Exception:
+            emit_ops_event_for_config_path(
+                getattr(args, "config", None),
+                "backup",
+                status="error",
+                error_code="INTERNAL",
+                duration_ms=(time.monotonic() - started) * 1000.0,
+            )
+            raise
         if args.manifest:
             write_dump_manifest(manifest, args.manifest)
+        emit_ops_event_for_config_path(
+            getattr(args, "config", None),
+            "backup",
+            status="ok",
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            artifact_fingerprint=getattr(manifest, "artifact_sha256", None),
+        )
         _emit({"status": "DUMPED", "manifest": manifest.to_dict()})
         return 0
     if command == "stage-dump":
         from .backup import DEFAULT_RESTIC_TAG, DumpManifest, stage_for_restic
+        from ..telemetry.writers import emit_ops_event_for_config_path
 
+        started = time.monotonic()
         tags = tuple(args.tag) if args.tag else (DEFAULT_RESTIC_TAG,)
         manifest = None
         if args.manifest:
@@ -568,25 +624,60 @@ def _dispatch(args: argparse.Namespace) -> int:
                 toc_table_count=int(raw.get("toc_table_count", 0)),
                 tables_present=tuple(str(item) for item in raw.get("tables_present", ())),
             )
-        result = stage_for_restic(
-            args.dump,
-            staging_dir=args.staging_dir,
-            manifest=manifest,
-            tags=tags,
-            repository=args.repository,
-            run_backup=not bool(args.stage_only),
+        try:
+            result = stage_for_restic(
+                args.dump,
+                staging_dir=args.staging_dir,
+                manifest=manifest,
+                tags=tags,
+                repository=args.repository,
+                run_backup=not bool(args.stage_only),
+            )
+        except Exception:
+            emit_ops_event_for_config_path(
+                getattr(args, "config", None),
+                "backup_stage",
+                status="error",
+                error_code="INTERNAL",
+                duration_ms=(time.monotonic() - started) * 1000.0,
+            )
+            raise
+        emit_ops_event_for_config_path(
+            getattr(args, "config", None),
+            "backup_stage",
+            status="ok",
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            artifact_fingerprint=getattr(result, "dump_sha256", None),
         )
         _emit(result.to_dict())
         return 0
     if command == "tag-snapshot":
         from .backup import DEFAULT_RESTIC_TAG, tag_snapshot
+        from ..telemetry.writers import emit_ops_event_for_config_path
 
+        started = time.monotonic()
         adds = tuple(args.add) if args.add else (DEFAULT_RESTIC_TAG,)
-        result = tag_snapshot(
-            args.snapshot_id,
-            add=adds,
-            remove=tuple(args.remove or ()),
-            repository=args.repository,
+        try:
+            result = tag_snapshot(
+                args.snapshot_id,
+                add=adds,
+                remove=tuple(args.remove or ()),
+                repository=args.repository,
+            )
+        except Exception:
+            emit_ops_event_for_config_path(
+                getattr(args, "config", None),
+                "backup_tag",
+                status="error",
+                error_code="INTERNAL",
+                duration_ms=(time.monotonic() - started) * 1000.0,
+            )
+            raise
+        emit_ops_event_for_config_path(
+            getattr(args, "config", None),
+            "backup_tag",
+            status="ok",
+            duration_ms=(time.monotonic() - started) * 1000.0,
         )
         _emit(result)
         return 0
@@ -602,6 +693,12 @@ def _dispatch(args: argparse.Namespace) -> int:
         from ..evaluation.tool_parity import load_disposition
         from .retirement import RetirementEvidenceError, evaluate_retirement_readiness
 
+        if args.dual_run_log and args.telemetry_db:
+            raise RetirementEvidenceError("MIXED_SHADOW_EVIDENCE_INPUTS")
+        if args.epoch and not args.telemetry_db:
+            raise RetirementEvidenceError("EPOCH_REQUIRES_TELEMETRY_DB")
+        if args.telemetry_db and not args.epoch:
+            raise RetirementEvidenceError("TELEMETRY_EPOCH_REQUIRED")
         try:
             evidence_payload = json.loads(
                 Path(args.evidence).read_text(encoding="utf-8")
@@ -621,10 +718,45 @@ def _dispatch(args: argparse.Namespace) -> int:
                 dual_records = load_dual_run_log(log_path)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise RetirementEvidenceError("DUAL_RUN_LOG_UNREADABLE") from exc
+        telemetry_records = None
+        telemetry_epoch = None
+        telemetry_source = None
+        if args.telemetry_db:
+            db_path = Path(args.telemetry_db)
+            if not db_path.is_file():
+                raise RetirementEvidenceError("TELEMETRY_DB_NOT_FOUND")
+            from ..telemetry.errors import TelemetryError
+            from ..telemetry.store import TelemetryStore
+
+            try:
+                store = TelemetryStore(db_path, initialize=False)
+                telemetry_epoch = store.get_epoch(args.epoch)
+                telemetry_records = store.fetch_events(
+                    event_type="evaluation",
+                    epoch_id=telemetry_epoch["epoch_id"],
+                )
+            except TelemetryError as exc:
+                raise RetirementEvidenceError("TELEMETRY_DB_UNREADABLE") from exc
+            except Exception as exc:  # noqa: BLE001 - bounded CLI error surface
+                raise RetirementEvidenceError("TELEMETRY_DB_UNREADABLE") from exc
+            telemetry_source = {
+                "used": True,
+                "path": str(db_path),
+                "epoch_id": telemetry_epoch["epoch_id"],
+                "epoch_state": telemetry_epoch["state"],
+                "epoch_label": telemetry_epoch["label"],
+                "build_id": telemetry_epoch["steady_state_build_id"],
+                "golden_id": telemetry_epoch["golden_id"],
+                "soak_credit": bool(telemetry_epoch.get("soak_credit", True)),
+                "records_source": "evaluation_event_rows",
+            }
         report = evaluate_retirement_readiness(
             evidence_payload,
             disposition=disposition,
             dual_run_records=dual_records,
+            telemetry_records=telemetry_records,
+            telemetry_epoch=telemetry_epoch,
+            telemetry_source=telemetry_source,
         )
         if args.output:
             target = Path(args.output)
@@ -812,14 +944,39 @@ def _dispatch_archive_ops(args: argparse.Namespace) -> int:
             _emit(report)
             return 0 if report.get("ready_for_operator_approval") else 1
         if action == "approve":
-            report = record_session_enablement_approval(
-                args.gate_report,
-                args.output,
-                operator=args.operator,
-                wp_e_parity_verified=bool(args.wp_e_parity_verified),
-                note=args.note,
-                timestamp=args.timestamp,
-                key_file=args.key_file,
+            started = time.monotonic()
+            try:
+                report = record_session_enablement_approval(
+                    args.gate_report,
+                    args.output,
+                    operator=args.operator,
+                    wp_e_parity_verified=bool(args.wp_e_parity_verified),
+                    note=args.note,
+                    timestamp=args.timestamp,
+                    key_file=args.key_file,
+                )
+            except Exception:
+                from ..telemetry.writers import emit_ops_event_for_config_path
+
+                emit_ops_event_for_config_path(
+                    getattr(args, "config", None),
+                    "session_enablement",
+                    status="error",
+                    error_code="POLICY_VIOLATION",
+                    duration_ms=(time.monotonic() - started) * 1000.0,
+                )
+                raise
+            from ..telemetry.writers import emit_ops_event_for_config_path
+
+            approval_fp = report.get("approval_fingerprint")
+            emit_ops_event_for_config_path(
+                getattr(args, "config", None),
+                "session_enablement",
+                status="ok",
+                duration_ms=(time.monotonic() - started) * 1000.0,
+                receipt_fingerprint=approval_fp
+                if isinstance(approval_fp, str) and len(approval_fp) == 64
+                else None,
             )
             _emit(report)
             return 0

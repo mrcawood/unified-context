@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import time
 from typing import Mapping, Sequence
 
 from ..config import load_config
@@ -1855,6 +1856,7 @@ def run_tombstone_canary(
     production projection or production tombstone store.
     """
 
+    started = time.monotonic()
     signing_key = _load_signing_key(key_file)
     d7 = load_d7_decision(d7_record_path)
     config = load_config(config_path).config
@@ -2105,7 +2107,25 @@ def run_tombstone_canary(
         "synthetic_only": bool(synthetic_only),
     }
     report["generated_at"] = _utc_now_iso()
-    return _with_report_fingerprint(report, signing_key=signing_key)
+    report = _with_report_fingerprint(report, signing_key=signing_key)
+    from ..telemetry.writers import emit_ops_event_for_config_path
+
+    fingerprint = report.get(REPORT_FINGERPRINT_FIELD)
+    baseline_digest = report.get("baseline_projection_digest")
+    emit_ops_event_for_config_path(
+        config_path,
+        "deletion_canary",
+        status="ok" if passed else "error",
+        error_code=None if passed else "INTERNAL",
+        duration_ms=(time.monotonic() - started) * 1000.0,
+        receipt_fingerprint=fingerprint
+        if isinstance(fingerprint, str) and len(fingerprint) == 64
+        else None,
+        artifact_fingerprint=baseline_digest
+        if isinstance(baseline_digest, str) and len(baseline_digest) == 64
+        else None,
+    )
+    return report
 
 
 def is_erasure_waiver_document(payload: object) -> bool:
