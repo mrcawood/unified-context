@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Synthetic benchmark queries; used only for mechanics and smoke runs.",
+  "queries": [
+    {
+      "id": "bench-01",
+      "query_text": "alpha beta gamma retrieval",
+      "limit": 10
+    },
+    {
+      "id": "bench-02",
+      "query_text": "portable lexical contract phrase",
+      "limit": 10
+    },
+    {
+      "id": "bench-03",
+      "query_text": "phrase matching notes",
+      "limit": 10
+    },
+    {
+      "id": "bench-04",
+      "query_text": "synthetic retrieval guide",
+      "limit": 10
+    },
+    {
+      "id": "bench-05",
+      "query_text": "zzqxvbnm plmoknji",
+      "limit": 10
+    }
+  ]
+}
