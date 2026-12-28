@@ -33,6 +33,7 @@ The current repository is already the project repository. The word "core" descri
 | CI | One GitHub Actions workflow on Python 3.14 with pytest, conformance, pinned release artifact checks, and sdist test | No lint, type checking, dependency hygiene, docs checks, package build on every change, or adapter contract CI |
 | Repository polish | `docs/SECURITY.md`, `docs/OPERATIONS.md`, substantial feature documentation | No top-level license, contributing guide, changelog, issue or pull request templates, or clear architecture and adapter guides |
 | Deployment assets | `examples/homelab` contains configs, scripts, systemd units, and MCP client proposals for Hermes and Cursor | These are client and deployment examples, not source import adapters; generic and deployment-specific material are mixed |
+| Scheduling and freshness | Incumbent has an active Forgejo webhook receiver, nightly `agent-kb-sync` timer with post-pull indexing, Gmail sync timer, and five-minute index metrics | Incumbent nightly sync currently exits at foundation consumption drift before its index step; UC has `ops/index_cycle.py` and webhook, indexer, reconcile, and metrics unit templates that are not installed on the index host |
 
 ## Repository and naming boundary
 
@@ -136,6 +137,28 @@ Add `docs/ADAPTER-AUTHORING.md` covering:
 
 A scaffold and a minimal contract-test fixture belong with that guide so a new adapter is not written by copying deployment scripts.
 
+## Live corpus growth and scheduling
+
+The incumbent currently has automatic scheduling for the KB:
+
+- `kb-webhook.service` is active and is intended to pull the clone and start `kb-indexer@<target>.service` on main-branch pushes from Forgejo.
+- `agent-kb-sync.timer` runs nightly, pulls the tracked clones, and runs `kb-index.sh all` as a fallback.
+- `kb-gmail-sync.timer` handles the separate Gmail ingest, and `kb-index-metrics.timer` exports freshness metrics every five minutes.
+- The nightly service is currently failing at foundation consumption drift before its KB index step, so the fallback index is not completing even though the timer and webhook receiver are active.
+
+Unified Context already has the implementation and unit templates for a comparable path: `ops/index-cycle`, `uc-webhook.service`, `uc-indexer@.service`, `uc-reconcile.service`, `uc-index-metrics.service`, and their timers. They are documented in `docs/OPERATIONS.md` but are not installed on the index host; only `uc-mcp.service` and `uc-soak.timer` are live there today.
+
+The target operating model is:
+
+1. Push-triggered indexing for main-branch KB changes through the UC webhook receiver, with a fast-forward pull and a single-flight index cycle.
+2. Nightly UC reconcile as the fallback for missed events, failed webhook delivery, and scheduled full checks.
+3. Five-minute UC freshness and health metrics, with alerting when lag crosses the deployment freshness target.
+4. Side-by-side generation builds with validation, restore-receipt gating for source removals, and activation only after the existing safety gates pass.
+5. Growth-aware builds: reuse unchanged content, embed only changed content where the planner supports it, retain the active generation and rollback generation, prune older generations only through the receipt gate, and record document, chunk, turn, storage, and build-duration trends.
+6. A shadow-mode period before activation: build UC generations from scheduled triggers, compare freshness and health with the incumbent, and keep incumbent activation in place until the operator approves the switch. Retirement freezes the incumbent triggers only through the separate retirement gates.
+
+This work is tracked as UC-R7. It needs an operator freshness target and a decision on whether UC runs in shadow mode alongside the incumbent before the incumbent timers are retired.
+
 ## Validation and performance infrastructure
 
 The repository needs a validation kit that a new deployment can run without reading private homelab configuration.
@@ -201,6 +224,7 @@ Generated build output and bytecode must stay out of commits. Sanitizer checks m
 | UC-R4 | Validation and performance kit | Generic golden schema, accuracy runner, benchmark harness, deployment validation guide, synthetic datasets | UC-R1, UC-R2 | New deployment can run accuracy and performance checks from the documented commands with content-safe reports |
 | UC-R5 | CI, lint, type, and release quality | Ruff, type checks, pre-commit, expanded GitHub Actions, packaging, license, contributing, changelog, templates | UC-R1 | Every PR runs lint, type, tests, conformance, package, sdist, and sanitizer checks |
 | UC-R6 | Shareable release and migration | Compatibility aliases, deprecation notes, version and migration guide, docs review, reference deployment cleanup | UC-R2, UC-R3, UC-R4, UC-R5 | Release candidate installs, imports fixtures, and passes validation on a clean environment |
+| UC-R7 | Live corpus growth and scheduled indexing | Push webhook, nightly reconcile, freshness metrics, single-flight builds, shadow-mode validation, growth and pruning metrics | UC-R4, UC-R5, UC-R6 | Scheduled cycle builds and safely activates new generations; freshness stays within target; rollback and receipt gates hold |
 
 ## Sequencing
 
@@ -210,6 +234,7 @@ Generated build output and bytecode must stay out of commits. Sanitizer checks m
 4. UC-R4 can begin its schema and synthetic harness in parallel with UC-R3, then integrate adapter fixtures and deployment commands.
 5. UC-R5 adds quality gates incrementally so lint and type checks do not become a late rewrite.
 6. UC-R6 is the first release that presents the repository as the complete Unified Context project rather than only a core package.
+7. UC-R7 installs and validates scheduled indexing after the release candidate, in shadow mode first, then switches activation only after operator approval.
 
 ## Decisions needed before implementation
 
@@ -222,6 +247,7 @@ Generated build output and bytecode must stay out of commits. Sanitizer checks m
 7. Should strict screening exclude only credential and financial patterns or also contact and personal-data patterns? What acknowledgement is required for permissive mode?
 8. What accuracy and latency thresholds define acceptance for a new deployment?
 9. Which deployment assets stay generic in `examples/` and which move under a named deployment directory?
+10. What KB freshness target and alert threshold should scheduled indexing meet, and should UC run in shadow mode alongside the incumbent before incumbent triggers are retired?
 
 ## Next step
 
