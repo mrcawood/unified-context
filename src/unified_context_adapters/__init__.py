@@ -14,12 +14,14 @@ from .contract import (
     safe_name,
     validate_adapter_descriptor,
 )
+from .bash_history import BashHistoryAdapter
 from .codex import CodexRolloutAdapter
 from .cursor import CursorTranscriptAdapter
 from .hermes import HermesTranscriptAdapter
 from .hx import HxTranscriptAdapter
 from .kb import KnowledgeBaseReferenceAdapter
 from .omp import OmpTranscriptAdapter
+from .zsh_history import ZshHistoryAdapter
 from .registry import (
     FIRST_PARTY_ADAPTERS,
     first_party_adapter_factories,
@@ -31,6 +33,7 @@ __all__ = [
     "ADAPTER_ID_PREFIX",
     "ADAPTER_VERSION",
     "FIRST_PARTY_ADAPTERS",
+    "BashHistoryAdapter",
     "CodexRolloutAdapter",
     "CursorTranscriptAdapter",
     "FirstPartyAdapter",
@@ -38,6 +41,7 @@ __all__ = [
     "HxTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
     "OmpTranscriptAdapter",
+    "ZshHistoryAdapter",
     "adapter_error",
     "first_party_adapter_factories",
     "first_party_connector_registry",

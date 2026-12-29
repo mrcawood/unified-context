@@ -9,6 +9,7 @@ import pytest
 from tests.wp_h_support import write_config
 from unified_context_adapters import (
     FIRST_PARTY_ADAPTERS,
+    BashHistoryAdapter,
     CodexRolloutAdapter,
     CursorTranscriptAdapter,
     FirstPartyAdapter,
@@ -16,6 +17,7 @@ from unified_context_adapters import (
     HxTranscriptAdapter,
     KnowledgeBaseReferenceAdapter,
     OmpTranscriptAdapter,
+    ZshHistoryAdapter,
     first_party_adapter_factories,
     first_party_connector_registry,
     register_first_party_adapters,
@@ -59,12 +61,14 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "builtin.git",
         "builtin.markdown-kb",
         "builtin.workstream",
+        "firstparty.bash-history",
         "firstparty.codex",
         "firstparty.cursor",
         "firstparty.hermes",
         "firstparty.hx",
         "firstparty.kb",
         "firstparty.omp",
+        "firstparty.zsh-history",
     )
     assert [connector_id for connector_id, _ in FIRST_PARTY_ADAPTERS] == [
         "firstparty.kb",
@@ -73,6 +77,8 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.codex",
         "firstparty.omp",
         "firstparty.hx",
+        "firstparty.bash-history",
+        "firstparty.zsh-history",
     ]
     assert set(first_party_adapter_factories()) == {
         "firstparty.kb",
@@ -81,6 +87,8 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.codex",
         "firstparty.omp",
         "firstparty.hx",
+        "firstparty.bash-history",
+        "firstparty.zsh-history",
     }
     descriptors = {item.id: item for item in registry.descriptors()}
     for connector_id in (
@@ -90,6 +98,8 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.codex",
         "firstparty.omp",
         "firstparty.hx",
+        "firstparty.bash-history",
+        "firstparty.zsh-history",
     ):
         descriptor = descriptors[connector_id]
         assert descriptor.network_access is False
@@ -111,18 +121,26 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         registry.resolve("firstparty.omp"), OmpTranscriptAdapter
     )
     assert isinstance(registry.resolve("firstparty.hx"), HxTranscriptAdapter)
+    assert isinstance(
+        registry.resolve("firstparty.bash-history"), BashHistoryAdapter
+    )
+    assert isinstance(
+        registry.resolve("firstparty.zsh-history"), ZshHistoryAdapter
+    )
 
 
 def test_first_party_registry_is_explicit_and_rejects_duplicates() -> None:
     registry = ConnectorRegistry()
     assert register_first_party_adapters(registry) is registry
     assert registry.ids() == (
+        "firstparty.bash-history",
         "firstparty.codex",
         "firstparty.cursor",
         "firstparty.hermes",
         "firstparty.hx",
         "firstparty.kb",
         "firstparty.omp",
+        "firstparty.zsh-history",
     )
     with pytest.raises(ValueError):
         registry.register("firstparty.kb", KnowledgeBaseReferenceAdapter)
@@ -221,12 +239,20 @@ def test_builtin_kind_resolution_is_not_made_ambiguous_by_adapters() -> None:
     explicit_hx = SourceConfig(
         id="hx-main", kind="session", connector="firstparty.hx"
     )
+    explicit_bash = SourceConfig(
+        id="bash-main", kind="session", connector="firstparty.bash-history"
+    )
+    explicit_zsh = SourceConfig(
+        id="zsh-main", kind="session", connector="firstparty.zsh-history"
+    )
     assert isinstance(registry.for_source(explicit_kb), KnowledgeBaseReferenceAdapter)
     assert isinstance(registry.for_source(explicit_cursor), CursorTranscriptAdapter)
     assert isinstance(registry.for_source(explicit_hermes), HermesTranscriptAdapter)
     assert isinstance(registry.for_source(explicit_codex), CodexRolloutAdapter)
     assert isinstance(registry.for_source(explicit_omp), OmpTranscriptAdapter)
     assert isinstance(registry.for_source(explicit_hx), HxTranscriptAdapter)
+    assert isinstance(registry.for_source(explicit_bash), BashHistoryAdapter)
+    assert isinstance(registry.for_source(explicit_zsh), ZshHistoryAdapter)
 
 
 def test_connector_kind_mismatch_fails_closed() -> None:
@@ -254,6 +280,18 @@ def test_connector_kind_mismatch_fails_closed() -> None:
     )
     with pytest.raises(CoreError) as excinfo:
         registry.for_source(wrong_hx)
+    assert excinfo.value.reason == "CONNECTOR_KIND_MISMATCH"
+    wrong_bash = SourceConfig(
+        id="bash-as-kb", kind="kb", connector="firstparty.bash-history"
+    )
+    with pytest.raises(CoreError) as excinfo:
+        registry.for_source(wrong_bash)
+    assert excinfo.value.reason == "CONNECTOR_KIND_MISMATCH"
+    wrong_zsh = SourceConfig(
+        id="zsh-as-kb", kind="kb", connector="firstparty.zsh-history"
+    )
+    with pytest.raises(CoreError) as excinfo:
+        registry.for_source(wrong_zsh)
     assert excinfo.value.reason == "CONNECTOR_KIND_MISMATCH"
 
 

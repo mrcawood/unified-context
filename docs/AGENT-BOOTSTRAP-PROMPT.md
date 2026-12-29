@@ -28,7 +28,10 @@ build/validate/activate, MCP client wiring, validation and performance checks,
 and rollback. Explain the supported source adapters: builtin Markdown KB,
 workstream, Git, and conversation archive; first-party `firstparty.kb`,
 `firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`,
-`firstparty.omp`, and `firstparty.hx`; and that first-party adapters for
+`firstparty.omp`, `firstparty.hx`, and the opt-in shell-history snapshot
+adapters `firstparty.bash-history` and `firstparty.zsh-history` (they run only
+when explicitly listed in `sources` with a matching connector; configured
+history sources are active by default unless `enabled: false`); and that first-party adapters for
 Claude and dsh are
 planned completeness work (UC-R3e and UC-R3f), not implemented or registered
 yet. Do not describe planned adapters as available. Make
