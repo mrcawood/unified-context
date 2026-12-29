@@ -15,6 +15,7 @@ from .contract import (
     validate_adapter_descriptor,
 )
 from .cursor import CursorTranscriptAdapter
+from .hermes import HermesTranscriptAdapter
 from .kb import KnowledgeBaseReferenceAdapter
 from .registry import (
     FIRST_PARTY_ADAPTERS,
@@ -29,6 +30,7 @@ __all__ = [
     "FIRST_PARTY_ADAPTERS",
     "CursorTranscriptAdapter",
     "FirstPartyAdapter",
+    "HermesTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
     "adapter_error",
     "first_party_adapter_factories",
