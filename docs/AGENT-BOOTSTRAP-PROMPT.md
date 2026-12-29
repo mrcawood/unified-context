@@ -27,8 +27,9 @@ policy setup, source adapter configuration, screening preset selection, index
 build/validate/activate, MCP client wiring, validation and performance checks,
 and rollback. Explain the supported source adapters: builtin Markdown KB,
 workstream, Git, and conversation archive; first-party `firstparty.kb`,
-`firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`, and
-`firstparty.omp`; and that first-party adapters for Claude and dsh are
+`firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`,
+`firstparty.omp`, and `firstparty.hx`; and that first-party adapters for
+Claude and dsh are
 planned completeness work (UC-R3e and UC-R3f), not implemented or registered
 yet. Do not describe planned adapters as available. Make
 explicit the distinction between MCP client

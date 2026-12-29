@@ -136,6 +136,7 @@ explicitly.
 | `firstparty.hermes` | `session` | Read-only Hermes JSONL session exports from top-level `<root>/*.jsonl` produced by `hermes sessions export --format jsonl`; excludes inactive/rewound rows and non-conversation roles. |
 | `firstparty.codex` | `session` | Read-only Codex rollout JSONL files from `<root>/sessions/**/*.jsonl`; supports CLI prefixes `0.177.` through `0.179.`; excludes other Codex stores. |
 | `firstparty.omp` | `session` | Read-only omp session JSONL files from `<root>/agent/sessions/<project>/*.jsonl`; supports session format version 3; excludes blobs and other stores. |
+| `firstparty.hx` | `session` | Read-only hx shell-history JSONL exports from top-level `<root>/*.jsonl` produced by `hx export --format jsonl --all`; supports schema version `1.0.0`; excludes hostnames, working directories, artifact blobs, and live hx stores. |
 | Planning only: `firstparty.claude`, `firstparty.dsh` | `session` | Completeness work, not implemented or registered. See `docs/ROADMAP.md` UC-R3e and UC-R3f and `docs/ADAPTER-AUTHORING.md`. |
 
 Examples (replace each placeholder `root` with a real directory, relative to

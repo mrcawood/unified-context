@@ -22,6 +22,8 @@ from .cursor import CONNECTOR_ID as CURSOR_CONNECTOR_ID
 from .cursor import CursorTranscriptAdapter
 from .hermes import CONNECTOR_ID as HERMES_CONNECTOR_ID
 from .hermes import HermesTranscriptAdapter
+from .hx import CONNECTOR_ID as HX_CONNECTOR_ID
+from .hx import HxTranscriptAdapter
 from .kb import CONNECTOR_ID as KB_CONNECTOR_ID
 from .kb import KnowledgeBaseReferenceAdapter
 from .omp import CONNECTOR_ID as OMP_CONNECTOR_ID
@@ -34,6 +36,7 @@ FIRST_PARTY_ADAPTERS: tuple[tuple[str, ConnectorFactory], ...] = (
     (HERMES_CONNECTOR_ID, HermesTranscriptAdapter),
     (CODEX_CONNECTOR_ID, CodexRolloutAdapter),
     (OMP_CONNECTOR_ID, OmpTranscriptAdapter),
+    (HX_CONNECTOR_ID, HxTranscriptAdapter),
 )
 
 
@@ -66,6 +69,7 @@ __all__ = [
     "CodexRolloutAdapter",
     "CursorTranscriptAdapter",
     "HermesTranscriptAdapter",
+    "HxTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
     "OmpTranscriptAdapter",
     "first_party_adapter_factories",
