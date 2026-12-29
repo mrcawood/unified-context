@@ -16,6 +16,8 @@ from unified_context_core.connectors.registry import (
     builtin_connector_registry,
 )
 
+from .codex import CONNECTOR_ID as CODEX_CONNECTOR_ID
+from .codex import CodexRolloutAdapter
 from .cursor import CONNECTOR_ID as CURSOR_CONNECTOR_ID
 from .cursor import CursorTranscriptAdapter
 from .kb import CONNECTOR_ID as KB_CONNECTOR_ID
@@ -25,6 +27,7 @@ from .kb import KnowledgeBaseReferenceAdapter
 FIRST_PARTY_ADAPTERS: tuple[tuple[str, ConnectorFactory], ...] = (
     (KB_CONNECTOR_ID, KnowledgeBaseReferenceAdapter),
     (CURSOR_CONNECTOR_ID, CursorTranscriptAdapter),
+    (CODEX_CONNECTOR_ID, CodexRolloutAdapter),
 )
 
 
@@ -54,6 +57,7 @@ def first_party_connector_registry() -> ConnectorRegistry:
 
 __all__ = [
     "FIRST_PARTY_ADAPTERS",
+    "CodexRolloutAdapter",
     "CursorTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
     "first_party_adapter_factories",

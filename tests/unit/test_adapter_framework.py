@@ -9,6 +9,7 @@ import pytest
 from tests.wp_h_support import write_config
 from unified_context_adapters import (
     FIRST_PARTY_ADAPTERS,
+    CodexRolloutAdapter,
     CursorTranscriptAdapter,
     FirstPartyAdapter,
     KnowledgeBaseReferenceAdapter,
@@ -55,19 +56,26 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "builtin.git",
         "builtin.markdown-kb",
         "builtin.workstream",
+        "firstparty.codex",
         "firstparty.cursor",
         "firstparty.kb",
     )
     assert [connector_id for connector_id, _ in FIRST_PARTY_ADAPTERS] == [
         "firstparty.kb",
         "firstparty.cursor",
+        "firstparty.codex",
     ]
     assert set(first_party_adapter_factories()) == {
         "firstparty.kb",
         "firstparty.cursor",
+        "firstparty.codex",
     }
     descriptors = {item.id: item for item in registry.descriptors()}
-    for connector_id in ("firstparty.kb", "firstparty.cursor"):
+    for connector_id in (
+        "firstparty.kb",
+        "firstparty.cursor",
+        "firstparty.codex",
+    ):
         descriptor = descriptors[connector_id]
         assert descriptor.network_access is False
         assert descriptor.mutates_sources is False
@@ -78,12 +86,19 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
     assert isinstance(
         registry.resolve("firstparty.cursor"), CursorTranscriptAdapter
     )
+    assert isinstance(
+        registry.resolve("firstparty.codex"), CodexRolloutAdapter
+    )
 
 
 def test_first_party_registry_is_explicit_and_rejects_duplicates() -> None:
     registry = ConnectorRegistry()
     assert register_first_party_adapters(registry) is registry
-    assert registry.ids() == ("firstparty.cursor", "firstparty.kb")
+    assert registry.ids() == (
+        "firstparty.codex",
+        "firstparty.cursor",
+        "firstparty.kb",
+    )
     with pytest.raises(ValueError):
         registry.register("firstparty.kb", KnowledgeBaseReferenceAdapter)
     with pytest.raises(ValueError):
@@ -169,8 +184,12 @@ def test_builtin_kind_resolution_is_not_made_ambiguous_by_adapters() -> None:
     explicit_cursor = SourceConfig(
         id="cursor-main", kind="session", connector="firstparty.cursor"
     )
+    explicit_codex = SourceConfig(
+        id="codex-main", kind="session", connector="firstparty.codex"
+    )
     assert isinstance(registry.for_source(explicit_kb), KnowledgeBaseReferenceAdapter)
     assert isinstance(registry.for_source(explicit_cursor), CursorTranscriptAdapter)
+    assert isinstance(registry.for_source(explicit_codex), CodexRolloutAdapter)
 
 
 def test_connector_kind_mismatch_fails_closed() -> None:

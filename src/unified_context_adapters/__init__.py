@@ -14,6 +14,7 @@ from .contract import (
     safe_name,
     validate_adapter_descriptor,
 )
+from .codex import CodexRolloutAdapter
 from .cursor import CursorTranscriptAdapter
 from .kb import KnowledgeBaseReferenceAdapter
 from .registry import (
@@ -27,6 +28,7 @@ __all__ = [
     "ADAPTER_ID_PREFIX",
     "ADAPTER_VERSION",
     "FIRST_PARTY_ADAPTERS",
+    "CodexRolloutAdapter",
     "CursorTranscriptAdapter",
     "FirstPartyAdapter",
     "KnowledgeBaseReferenceAdapter",
