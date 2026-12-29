@@ -185,6 +185,33 @@ def _extract_build_id(result: object) -> str | None:
     return None
 
 
+def _extract_result_count(tool: str, result: object) -> int:
+    """Return a content-free result count for search and document tools."""
+
+    if isinstance(result, Mapping):
+        if result.get("ok") is False or result.get("error"):
+            return 0
+        data = result.get("data")
+        if isinstance(data, Mapping):
+            for key in ("results", "hits", "documents"):
+                value = data.get(key)
+                if isinstance(value, list):
+                    return len(value)
+            if data.get("document") is not None or data.get("content") is not None:
+                return 1
+        return 0
+    if not isinstance(result, str) or result.startswith("Error:"):
+        return 0
+    if tool in {"search_homelab_kb", "search_personal_corpus"}:
+        match = re.search(r"\bHits:\s*(\d+)\b", result)
+        if match is not None:
+            return int(match.group(1))
+        return 0
+    if tool in {"get_homelab_doc", "kb_get_page", "context_get_document_v1"}:
+        return 1 if result.strip() else 0
+    return 0
+
+
 class AdapterToolRunner:
     """Invoke adapter tools with timeout, bounded errors, and audit."""
 
@@ -216,6 +243,7 @@ class AdapterToolRunner:
         error_code: str | None,
         latency_ms: int,
         result: object = None,
+        result_count: int | None = None,
     ) -> None:
         record = getattr(self.audit, "record", None)
         if not callable(record):
@@ -229,6 +257,11 @@ class AdapterToolRunner:
                 source_instances=self._source_instances,
                 silo=self._silo,
                 index_build_id=_extract_build_id(result),
+                result_count=(
+                    result_count
+                    if result_count is not None
+                    else _extract_result_count(tool, result)
+                ),
             )
         except Exception:
             # Audit failures must never leak content or change tool output.

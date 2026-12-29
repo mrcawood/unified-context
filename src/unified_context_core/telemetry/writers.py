@@ -235,7 +235,7 @@ def audit_record_to_retrieval_fields(
         "cache_state": "not_applicable",
         "latency_ms": latency,
         "degraded": False,
-        "result_count": 0,
+        "result_count": _int_value(record.get("result_count"), minimum=0) or 0,
         "source_instance_count": source_count,
     }
     error_code = map_error_code(record.get("error_code"))
