@@ -19,7 +19,7 @@ plans are tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - [Agent bootstrap prompt](docs/AGENT-BOOTSTRAP-PROMPT.md) — copy-paste prompt for an agent new to this repository.
 - [Architecture](docs/ARCHITECTURE.md) — components, data flow, supported adapters, storage/retrieval/MCP, trust boundaries.
 - [Deployment](docs/DEPLOYMENT.md) — clean checkout to running retrieval, including MCP client wiring and rollback.
-- [Adapters](docs/ADAPTER-AUTHORING.md) — adapter contract, `firstparty.kb`, `firstparty.cursor`, and the Hermes boundary.
+- [Adapters](docs/ADAPTER-AUTHORING.md): adapter contract, `firstparty.kb`, `firstparty.cursor`, and planned harness adapters.
 - [Screening](docs/SCREENING.md) — shared sensitivity engine and strict/balanced/permissive presets.
 - [Deployment validation](docs/DEPLOYMENT-VALIDATION.md) — new-deployment runbook for accuracy, performance, security canaries, and restore checks.
 - [Golden harness](docs/GOLDEN-HARNESS-RUNBOOK.md) — golden sets and parity scoring; see also [retrieval efficiency acceptance](docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md).
@@ -27,6 +27,9 @@ plans are tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - [Security](docs/SECURITY.md) — transport, authentication/authorization, audit, storage controls, and sanitizer scanning.
 - [Compatibility](docs/COMPATIBILITY.md) — distribution, runtime, schema, and contract compatibility matrix.
 - [Roadmap](docs/ROADMAP.md) — work packages, status notes, and open decisions.
+- [Contributing](CONTRIBUTING.md): development setup, validation commands, PR expectations, and adapter/data rules.
+- [Changelog](CHANGELOG.md): notable project changes.
+- [Security policy](SECURITY.md): how to report a vulnerability and where the security contract lives.
 
 Earlier work packages built the repository around a portable, backend-neutral
 contract/config/identity core for the unified-context abstraction. WP-01 was
@@ -305,9 +308,13 @@ UC-R3a ships:
   contracts with shared screening presets and tombstone filtering. Synthetic
   fixtures live under `conformance/fixtures/cursor/`.
 
-The Hermes adapter is deferred until the Hermes input-format decision is
-settled. See `docs/ADAPTER-AUTHORING.md` for the adapter lifecycle, descriptor
-and read-only rules, normalization/provenance, screening obligations, fixture
+First-party session adapters for Hermes, omp, Codex, Claude, and dsh are
+planned open work (`UC-R3b` through `UC-R3f`). None is implemented or
+registered yet; each waits for its source-artifact and schema decision, then
+follows the same contract, fixtures, screening, and tombstone rules as
+`firstparty.cursor`. See `docs/ROADMAP.md` for the open adapter work and
+`docs/ADAPTER-AUTHORING.md` for the adapter lifecycle, descriptor and
+read-only rules, normalization/provenance, screening obligations, fixture
 requirements, packaging guidance, and unsupported-input handling.
 
 ## Tests and offline use

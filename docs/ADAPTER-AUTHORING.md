@@ -13,10 +13,7 @@ UC-R3a ships two adapters and one reference example:
 | `firstparty.kb` | `kb` | Reference adapter delegating to builtin Markdown KB behavior |
 | `firstparty.cursor` | `session` | Read-only Cursor agent-transcript projection |
 
-The Hermes adapter is deliberately deferred until the Hermes input-format
-decision is settled. Do not guess a live Hermes transcript schema or add a
-partial Hermes adapter; when that format is decided, implement it through the
-same contract described here.
+Additional first-party session adapters for Hermes, omp, Codex, Claude, and dsh are planned open work (`UC-R3b` through `UC-R3f`). They are not implemented or registered yet. Do not guess a live harness transcript schema or add a partial adapter before its source artifact and version decision is recorded; when a format is decided, implement it through the same contract described here.
 
 ## Adapter lifecycle
 
@@ -329,13 +326,19 @@ using fixed content-free messages. Duplicate session IDs fail with
 are ignored and counted rather than guessed; no real Cursor data is read to
 infer them.
 
-## Hermes boundary (deferred)
+## Planned first-party session adapters (open work)
 
-Hermes agent history is not implemented by UC-R3a. The Hermes adapter must wait
-for the Hermes input-format decision; do not inspect live Hermes storage, guess
-a schema from memory, or add speculative parsing. When the decision lands,
-implement it through this contract with synthetic fixtures, explicit
-registration, shared screening, and the same fail-closed/read-only rules.
+UC-R3a ships only `firstparty.kb` and `firstparty.cursor`. The following first-party session adapters are open work, tracked as UC-R3b through UC-R3f in `docs/ROADMAP.md`. None is implemented or registered. Each candidate layout below is a planning input, not a supported schema; the source artifact, version, projection, and exclusions must be decided and covered by synthetic fixtures before implementation.
+
+| Planned ID | Work package | Candidate read-only surface | Open decision |
+| --- | --- | --- | --- |
+| `firstparty.hermes` | UC-R3b | Documented Hermes export artifact or read-only snapshot of Hermes session state (`state.db` conversations/messages); never a live database write path | Export artifact versus snapshot contract, schema version, exclusion of memories/skills/cron/configuration/telemetry/credentials |
+| `firstparty.omp` | UC-R3c | `<omp-root>/agent/sessions/<encoded-project>/<session>.jsonl` plus per-session `blobs/` sidecars | Supported JSONL record version, event-to-turn projection, blob/attachment policy, exclusion of logs/terminal sessions/state databases/caches/config |
+| `firstparty.codex` | UC-R3d | `<codex-root>/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl` event records (`type`, `payload`, `timestamp`, `ordinal`) and optional session index | Pinned event schema versions, event-to-turn and tool-call mapping, exclusion of auth/config/plugins/SQLite stores/caches/history indexes |
+| `firstparty.claude` | UC-R3e | `<claude-root>/projects/<encoded-project>/<session-id>.jsonl` Claude Code project transcripts | Verified root/export form and record schema from documented format and synthetic fixtures; no live-store inspection |
+| `firstparty.dsh` | UC-R3f | Container-persisted `DSH_HOME` state volume with session state and storages | Pinned pre-release DSH release and session format, operator-provided read-only export/snapshot contract, exclusion of settings/patch/credentials/telemetry/image state |
+
+Do not inspect live harness storage to infer a schema, copy real transcripts into fixtures, or register a speculative adapter. When a decision lands, implement the adapter through this contract with synthetic fixtures, explicit registration, shared screening, tombstone handling, content-safe fail-closed diagnostics, and the read-only rules above. Planned adapter IDs are `firstparty.hermes`, `firstparty.omp`, `firstparty.codex`, `firstparty.claude`, and `firstparty.dsh`.
 
 ## Fixture and contract-test requirements
 

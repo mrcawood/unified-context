@@ -11,7 +11,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8.0.0"]
-quality = ["build==1.6.1", "ruff==0.17.8"]
+quality = ["build==1.6.1", "pre-commit==4.7.0", "ruff==0.17.8"]
 postgres = ["psycopg[binary]==3.3.11"]
 
 [project.scripts]

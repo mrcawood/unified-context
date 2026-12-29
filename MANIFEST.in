@@ -1,4 +1,8 @@
 include README.md
+include CONTRIBUTING.md
+include CHANGELOG.md
+include SECURITY.md
+include .pre-commit-config.yaml
 include pyproject.toml
 include .gitignore
 recursive-include tests *
