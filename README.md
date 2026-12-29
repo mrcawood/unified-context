@@ -19,7 +19,7 @@ plans are tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - [Agent bootstrap prompt](docs/AGENT-BOOTSTRAP-PROMPT.md) — copy-paste prompt for an agent new to this repository.
 - [Architecture](docs/ARCHITECTURE.md) — components, data flow, supported adapters, storage/retrieval/MCP, trust boundaries.
 - [Deployment](docs/DEPLOYMENT.md) — clean checkout to running retrieval, including MCP client wiring and rollback.
-- [Adapters](docs/ADAPTER-AUTHORING.md): adapter contract, `firstparty.kb`, `firstparty.cursor`, and planned harness adapters.
+- [Adapters](docs/ADAPTER-AUTHORING.md): adapter contract, `firstparty.kb`, `firstparty.cursor`, and implemented Hermes, Codex, and omp harness adapters.
 - [Screening](docs/SCREENING.md) — shared sensitivity engine and strict/balanced/permissive presets.
 - [Deployment validation](docs/DEPLOYMENT-VALIDATION.md) — new-deployment runbook for accuracy, performance, security canaries, and restore checks.
 - [Golden harness](docs/GOLDEN-HARNESS-RUNBOOK.md) — golden sets and parity scoring; see also [retrieval efficiency acceptance](docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md).
@@ -308,14 +308,15 @@ UC-R3a ships:
   contracts with shared screening presets and tombstone filtering. Synthetic
   fixtures live under `conformance/fixtures/cursor/`.
 
-First-party session adapters for Hermes, omp, Codex, Claude, and dsh are
-planned open work (`UC-R3b` through `UC-R3f`). None is implemented or
-registered yet; each waits for its source-artifact and schema decision, then
-follows the same contract, fixtures, screening, and tombstone rules as
-`firstparty.cursor`. See `docs/ROADMAP.md` for the open adapter work and
-`docs/ADAPTER-AUTHORING.md` for the adapter lifecycle, descriptor and
-read-only rules, normalization/provenance, screening obligations, fixture
-requirements, packaging guidance, and unsupported-input handling.
+First-party session adapters now include Hermes (`firstparty.hermes`),
+Codex (`firstparty.codex`), and omp (`firstparty.omp`), in deployment priority
+after Cursor. Each uses the same contract, fixtures, screening, and tombstone
+rules as `firstparty.cursor`. Claude and dsh remain completeness work
+(`UC-R3e` and `UC-R3f`) and are not implemented or registered. See
+`docs/ROADMAP.md` for work-package status and `docs/ADAPTER-AUTHORING.md` for
+the adapter lifecycle, formats, descriptor and read-only rules,
+normalization/provenance, screening obligations, fixture requirements,
+packaging guidance, and unsupported-input handling.
 
 ## Tests and offline use
 

@@ -215,3 +215,35 @@ def test_first_party_cursor_reduction_policy_fails_config_validation(
     rendered = json.dumps(excinfo.value.to_dict(), sort_keys=True)
     assert str(tmp_path) not in rendered
     assert marker not in rendered
+
+
+@pytest.mark.parametrize(
+    "connector",
+    ["firstparty.hermes", "firstparty.codex", "firstparty.omp"],
+)
+def test_all_first_party_session_adapters_reject_reduction_policy_at_config(
+    tmp_path: Path, connector: str
+) -> None:
+    root = tmp_path / connector.rsplit(".", 1)[-1]
+    root.mkdir()
+    marker = "SYNTHETIC_POLICY_PATH_MARKER"
+    policy = tmp_path / f"{marker}.json"
+    policy.write_text("{}", encoding="utf-8")
+    config = write_config(
+        tmp_path,
+        sources=[
+            {
+                "id": "adapter-main",
+                "kind": "session",
+                "connector": connector,
+                "root": str(root),
+                "options": {"reduction_policy": str(policy)},
+            }
+        ],
+    )
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(config)
+    assert excinfo.value.reason == "SOURCE_OPTION_UNSUPPORTED"
+    rendered = json.dumps(excinfo.value.to_dict(), sort_keys=True)
+    assert str(tmp_path) not in rendered
+    assert marker not in rendered

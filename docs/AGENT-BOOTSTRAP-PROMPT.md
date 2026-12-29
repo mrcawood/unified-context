@@ -26,10 +26,11 @@ Explain the deployment process end to end: prerequisites, install, config and
 policy setup, source adapter configuration, screening preset selection, index
 build/validate/activate, MCP client wiring, validation and performance checks,
 and rollback. Explain the supported source adapters: builtin Markdown KB,
-workstream, Git, and conversation archive; first-party `firstparty.kb` and
-`firstparty.cursor`; and that first-party adapters for Hermes, omp, Codex,
-Claude, and dsh are planned open work (UC-R3b through UC-R3f), not implemented
-or registered yet. Do not describe planned adapters as available. Make
+workstream, Git, and conversation archive; first-party `firstparty.kb`,
+`firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`, and
+`firstparty.omp`; and that first-party adapters for Claude and dsh are
+planned completeness work (UC-R3e and UC-R3f), not implemented or registered
+yet. Do not describe planned adapters as available. Make
 explicit the distinction between MCP client
 configuration (how an MCP client launches or connects to the server through
 stdio or an authenticated loopback adapter) and source import
@@ -47,9 +48,9 @@ resolved location relative to the config file); existing storage backends and
 whether SQLite, PostgreSQL, pgvector, and pg_trgm are available; existing MCP
 clients and their configuration file paths; and the existence and layout of
 candidate source data roots (KB trees, workstream notes, Git checkouts,
-conversation archives, Cursor projects, and, when present, Hermes, omp, Codex,
-Claude, or dsh session stores/exports for future planned adapters). Report only
-paths, types, counts,
+conversation archives, Cursor projects, Hermes session exports, Codex and omp
+session roots, and, when present, Claude or dsh session stores/exports for
+future completeness adapters). Report only paths, types, counts,
 versions, and permission/mode summaries. Never print secrets, tokens, keys,
 environment variable values, credential stores, file contents, transcript
 contents, or personal data.

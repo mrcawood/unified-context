@@ -710,9 +710,10 @@ def _parse_source(
     json.dumps(options, allow_nan=False)
     if "reduction_policy" in options:
         policy_field = f"{field_name}.options.reduction_policy"
-        if data.get("connector") == "firstparty.cursor":
+        connector_name = data.get("connector")
+        if isinstance(connector_name, str) and connector_name.startswith("firstparty."):
             _fail(
-                "source.options.reduction_policy is not supported by firstparty.cursor",
+                "source.options.reduction_policy is not supported by first-party adapters",
                 field_name=policy_field,
                 reason="SOURCE_OPTION_UNSUPPORTED",
             )
