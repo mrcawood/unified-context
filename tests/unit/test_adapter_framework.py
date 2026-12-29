@@ -9,6 +9,7 @@ import pytest
 from tests.wp_h_support import write_config
 from unified_context_adapters import (
     FIRST_PARTY_ADAPTERS,
+    CodexRolloutAdapter,
     CursorTranscriptAdapter,
     FirstPartyAdapter,
     HermesTranscriptAdapter,
@@ -56,6 +57,7 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "builtin.git",
         "builtin.markdown-kb",
         "builtin.workstream",
+        "firstparty.codex",
         "firstparty.cursor",
         "firstparty.hermes",
         "firstparty.kb",
@@ -64,17 +66,20 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.kb",
         "firstparty.cursor",
         "firstparty.hermes",
+        "firstparty.codex",
     ]
     assert set(first_party_adapter_factories()) == {
         "firstparty.kb",
         "firstparty.cursor",
         "firstparty.hermes",
+        "firstparty.codex",
     }
     descriptors = {item.id: item for item in registry.descriptors()}
     for connector_id in (
         "firstparty.kb",
         "firstparty.cursor",
         "firstparty.hermes",
+        "firstparty.codex",
     ):
         descriptor = descriptors[connector_id]
         assert descriptor.network_access is False
@@ -89,12 +94,16 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
     assert isinstance(
         registry.resolve("firstparty.hermes"), HermesTranscriptAdapter
     )
+    assert isinstance(
+        registry.resolve("firstparty.codex"), CodexRolloutAdapter
+    )
 
 
 def test_first_party_registry_is_explicit_and_rejects_duplicates() -> None:
     registry = ConnectorRegistry()
     assert register_first_party_adapters(registry) is registry
     assert registry.ids() == (
+        "firstparty.codex",
         "firstparty.cursor",
         "firstparty.hermes",
         "firstparty.kb",
@@ -187,9 +196,13 @@ def test_builtin_kind_resolution_is_not_made_ambiguous_by_adapters() -> None:
     explicit_hermes = SourceConfig(
         id="hermes-main", kind="session", connector="firstparty.hermes"
     )
+    explicit_codex = SourceConfig(
+        id="codex-main", kind="session", connector="firstparty.codex"
+    )
     assert isinstance(registry.for_source(explicit_kb), KnowledgeBaseReferenceAdapter)
     assert isinstance(registry.for_source(explicit_cursor), CursorTranscriptAdapter)
     assert isinstance(registry.for_source(explicit_hermes), HermesTranscriptAdapter)
+    assert isinstance(registry.for_source(explicit_codex), CodexRolloutAdapter)
 
 
 def test_connector_kind_mismatch_fails_closed() -> None:
@@ -205,6 +218,12 @@ def test_connector_kind_mismatch_fails_closed() -> None:
     )
     with pytest.raises(CoreError) as excinfo:
         registry.for_source(wrong_hermes)
+    assert excinfo.value.reason == "CONNECTOR_KIND_MISMATCH"
+    wrong_codex = SourceConfig(
+        id="codex-as-kb", kind="kb", connector="firstparty.codex"
+    )
+    with pytest.raises(CoreError) as excinfo:
+        registry.for_source(wrong_codex)
     assert excinfo.value.reason == "CONNECTOR_KIND_MISMATCH"
 
 
