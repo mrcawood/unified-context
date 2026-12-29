@@ -309,9 +309,13 @@ UC-R3a ships:
   fixtures live under `conformance/fixtures/cursor/`.
 
 First-party session adapters now include Hermes (`firstparty.hermes`),
-Codex (`firstparty.codex`), and omp (`firstparty.omp`), in deployment priority
-after Cursor. Each uses the same contract, fixtures, screening, and tombstone
-rules as `firstparty.cursor`. Claude and dsh remain completeness work
+Codex (`firstparty.codex`), omp (`firstparty.omp`), and hx (`firstparty.hx`),
+in deployment priority after Cursor. Each uses the same contract, fixtures,
+screening, and tombstone rules as `firstparty.cursor`. The hx adapter reads
+`hx export --format jsonl --all` shell-history exports (`schema_version`
+`1.0.0`), projects each event to one turn with a screened command prompt and
+content-safe outcome summary, and excludes hostnames, working directories, and
+artifact blobs. Claude and dsh remain completeness work
 (`UC-R3e` and `UC-R3f`) and are not implemented or registered. See
 `docs/ROADMAP.md` for work-package status and `docs/ADAPTER-AUTHORING.md` for
 the adapter lifecycle, formats, descriptor and read-only rules,

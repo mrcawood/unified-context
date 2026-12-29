@@ -13,6 +13,7 @@ from unified_context_adapters import (
     CursorTranscriptAdapter,
     FirstPartyAdapter,
     HermesTranscriptAdapter,
+    HxTranscriptAdapter,
     KnowledgeBaseReferenceAdapter,
     OmpTranscriptAdapter,
     first_party_adapter_factories,
@@ -61,6 +62,7 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.codex",
         "firstparty.cursor",
         "firstparty.hermes",
+        "firstparty.hx",
         "firstparty.kb",
         "firstparty.omp",
     )
@@ -70,6 +72,7 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.hermes",
         "firstparty.codex",
         "firstparty.omp",
+        "firstparty.hx",
     ]
     assert set(first_party_adapter_factories()) == {
         "firstparty.kb",
@@ -77,6 +80,7 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.hermes",
         "firstparty.codex",
         "firstparty.omp",
+        "firstparty.hx",
     }
     descriptors = {item.id: item for item in registry.descriptors()}
     for connector_id in (
@@ -85,6 +89,7 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
         "firstparty.hermes",
         "firstparty.codex",
         "firstparty.omp",
+        "firstparty.hx",
     ):
         descriptor = descriptors[connector_id]
         assert descriptor.network_access is False
@@ -105,6 +110,7 @@ def test_default_registry_registers_builtins_and_explicit_first_party_adapters()
     assert isinstance(
         registry.resolve("firstparty.omp"), OmpTranscriptAdapter
     )
+    assert isinstance(registry.resolve("firstparty.hx"), HxTranscriptAdapter)
 
 
 def test_first_party_registry_is_explicit_and_rejects_duplicates() -> None:
@@ -114,6 +120,7 @@ def test_first_party_registry_is_explicit_and_rejects_duplicates() -> None:
         "firstparty.codex",
         "firstparty.cursor",
         "firstparty.hermes",
+        "firstparty.hx",
         "firstparty.kb",
         "firstparty.omp",
     )
@@ -211,11 +218,15 @@ def test_builtin_kind_resolution_is_not_made_ambiguous_by_adapters() -> None:
     explicit_omp = SourceConfig(
         id="omp-main", kind="session", connector="firstparty.omp"
     )
+    explicit_hx = SourceConfig(
+        id="hx-main", kind="session", connector="firstparty.hx"
+    )
     assert isinstance(registry.for_source(explicit_kb), KnowledgeBaseReferenceAdapter)
     assert isinstance(registry.for_source(explicit_cursor), CursorTranscriptAdapter)
     assert isinstance(registry.for_source(explicit_hermes), HermesTranscriptAdapter)
     assert isinstance(registry.for_source(explicit_codex), CodexRolloutAdapter)
     assert isinstance(registry.for_source(explicit_omp), OmpTranscriptAdapter)
+    assert isinstance(registry.for_source(explicit_hx), HxTranscriptAdapter)
 
 
 def test_connector_kind_mismatch_fails_closed() -> None:
@@ -237,6 +248,12 @@ def test_connector_kind_mismatch_fails_closed() -> None:
     )
     with pytest.raises(CoreError) as excinfo:
         registry.for_source(wrong_codex)
+    assert excinfo.value.reason == "CONNECTOR_KIND_MISMATCH"
+    wrong_hx = SourceConfig(
+        id="hx-as-kb", kind="kb", connector="firstparty.hx"
+    )
+    with pytest.raises(CoreError) as excinfo:
+        registry.for_source(wrong_hx)
     assert excinfo.value.reason == "CONNECTOR_KIND_MISMATCH"
 
 

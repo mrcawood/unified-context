@@ -8,7 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - Deployment validation and performance kit: `docs/DEPLOYMENT-VALIDATION.md`, portable synthetic golden and query examples under `examples/validation/`, `scripts/search_smoke.py`, `scripts/benchmark_deployment.py`, the content-safe benchmark module, and integration tests.
 - First-party adapter framework documentation, explicit closed registry, `firstparty.kb`, `firstparty.cursor`, synthetic fixtures, and contract tests.
-- First-party harness adapters `firstparty.hermes`, `firstparty.codex`, and `firstparty.omp`, in deployment priority order after Cursor, with synthetic fixtures, integration tests, and security tests. Hermes reads JSONL session exports; Codex supports rollout CLI prefixes `0.177.` through `0.179.`; omp supports session format version 3.
+- First-party harness adapters `firstparty.hermes`, `firstparty.codex`, `firstparty.omp`, and `firstparty.hx`, in deployment priority order after Cursor, with synthetic fixtures, integration tests, and security tests. Hermes reads JSONL session exports; Codex supports rollout CLI prefixes `0.177.` through `0.179.`; omp supports session format version 3; hx reads shell-history JSONL exports with schema version `1.0.0`.
 - Shared screening engine with strict, balanced, and acknowledged permissive presets, enforcement across connectors and archive paths, and screening documentation.
 - Repository quality surface: ruff configuration and fixes, quality workflow, fresh-sdist CI verification, adapter contract CI job, pre-commit hooks, contributing guide, changelog, security pointer, and GitHub issue and pull request templates.
 - Architecture, deployment, and agent bootstrap prompt documentation, plus README orientation links and badges.
@@ -17,7 +17,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - README now presents the complete Unified Context project and explains the `unified-context-core` runtime distribution boundary.
-- Roadmap records first-party Hermes, Codex, and omp adapters as implemented in deployment priority order (Hermes, then Cursor, Codex, omp); Claude and dsh remain completeness work (UC-R3e and UC-R3f).
+- Roadmap records first-party Hermes, Codex, omp, and hx adapters as implemented in deployment priority order (Hermes, then Cursor, Codex, omp, hx); Claude and dsh remain completeness work (UC-R3e and UC-R3f).
 - CI builds and tests a fresh source distribution from the current checkout while keeping pinned historical release artifact verification separate.
 - Setup-python actions updated to the current pinned release; checkout action remains pinned for SHA-256 repository support.
 

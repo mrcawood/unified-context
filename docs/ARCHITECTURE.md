@@ -18,7 +18,7 @@ the installable runtime distribution; first-party adapters live in
 | --- | --- | --- |
 | Contracts, identity, config | `src/unified_context_core/identity.py`, `models.py`, `config.py`, `contracts/` | Stable `ucdoc:v1`/`ucsession:v1`/`ucturn:v1` identity and legacy aliases, frozen record models, strict JSON config and policy validation, authoritative JSON Schemas. |
 | Builtin connectors | `src/unified_context_core/connectors/` | Read-only source connectors (`builtin.markdown-kb`, `builtin.git`, `builtin.workstream`, `builtin.conversation-archive`), connector registry, collection and checkpoint contracts. |
-| First-party adapters | `src/unified_context_adapters/` | Explicit closed registration table, `FirstPartyAdapter` contract helpers, `firstparty.kb`, `firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`, and `firstparty.omp`; planned completeness work for `firstparty.claude` and `firstparty.dsh`. |
+| First-party adapters | `src/unified_context_adapters/` | Explicit closed registration table, `FirstPartyAdapter` contract helpers, `firstparty.kb`, `firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`, `firstparty.omp`, and `firstparty.hx`; planned completeness work for `firstparty.claude` and `firstparty.dsh`. |
 | Shared screening | `src/unified_context_core/screening.py` | One detector, redactor, and independent residual scan used by every connector and adapter and by raw-import tooling. |
 | Policy and reduction | `src/unified_context_core/policy/` | Generic policy, data-driven policy packs, authority tiers, optional source-specific relevance reduction. |
 | Chunking | `src/unified_context_core/chunking.py` | Deterministic `chunker-v1` chunk generation with metadata prefixes and bounded token windows. |
@@ -35,7 +35,7 @@ the installable runtime distribution; first-party adapters live in
 ```text
 read-only source material (KB, workstream files, Git repositories,
 conversation archive, Cursor transcripts, Hermes exports, Codex rollouts,
-omp sessions)
+omp sessions, hx exports)
   -> source adapter / builtin connector
      (read-only, contained, no network, fail closed)
   -> normalized documents and turns
@@ -82,6 +82,7 @@ adapter. Both emit the same normalized document/turn contracts.
 | `firstparty.hermes` | `session` | Read-only Hermes JSONL session-export projection from top-level `<root>/*.jsonl`. Includes active/compacted user and assistant text rows, excludes inactive/rewound rows and non-conversation roles, and never reads live Hermes state. |
 | `firstparty.codex` | `session` | Read-only Codex rollout projection from `<root>/sessions/**/*.jsonl`; supports CLI prefixes `0.177.` through `0.179.`, projects user/assistant message text, and ignores tool/reasoning/event metadata and other stores. |
 | `firstparty.omp` | `session` | Read-only omp session projection from `<root>/agent/sessions/<project>/*.jsonl`; supports session format version 3, projects user/assistant text blocks, and ignores tool/thinking/non-message records and blob sidecars. |
+| `firstparty.hx` | `session` | Read-only hx shell-history projection from top-level `<root>/*.jsonl` (`schema_version` `1.0.0`); projects each event to a screened command prompt and content-safe exit/duration summary, and ignores hostnames, working directories, artifact blobs, and live hx stores. |
 | Planning only: `firstparty.claude`, `firstparty.dsh` | `session` | Completeness work, not implemented or registered. Candidate harness inputs, decisions, and exclusions are listed in `docs/ROADMAP.md` and `docs/ADAPTER-AUTHORING.md`. |
 
 First-party adapters are registered in one closed table in

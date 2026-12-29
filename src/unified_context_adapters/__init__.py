@@ -17,6 +17,7 @@ from .contract import (
 from .codex import CodexRolloutAdapter
 from .cursor import CursorTranscriptAdapter
 from .hermes import HermesTranscriptAdapter
+from .hx import HxTranscriptAdapter
 from .kb import KnowledgeBaseReferenceAdapter
 from .omp import OmpTranscriptAdapter
 from .registry import (
@@ -34,6 +35,7 @@ __all__ = [
     "CursorTranscriptAdapter",
     "FirstPartyAdapter",
     "HermesTranscriptAdapter",
+    "HxTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
     "OmpTranscriptAdapter",
     "adapter_error",

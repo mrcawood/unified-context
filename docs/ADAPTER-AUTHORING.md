@@ -15,6 +15,7 @@ UC-R3a ships two base adapters and one reference example, and UC-R3b through UC-
 | `firstparty.hermes` | `session` | Read-only Hermes JSONL session-export projection (UC-R3b) |
 | `firstparty.codex` | `session` | Read-only Codex rollout JSONL projection (UC-R3c) |
 | `firstparty.omp` | `session` | Read-only omp session JSONL projection (UC-R3d) |
+| `firstparty.hx` | `session` | Read-only hx shell-history JSONL export projection |
 
 First-party adapters for Claude and dsh are planned completeness work (`UC-R3e` and `UC-R3f`). They are not implemented or registered yet. Do not guess a live harness transcript schema or add a partial adapter before its source artifact and version decision is recorded; when a format is decided, implement it through the same contract described here.
 
@@ -390,6 +391,27 @@ Record contract:
 - Turn index is the non-empty record line index. Title is `omp / <project> / <session_id>`. Identifiers are `omp_session`, `omp_project`, `omp_transcript`, `omp_record_index`, `omp_version`. Source revision is file SHA-256; duplicate session IDs fail `OMP_SESSION_DUPLICATE`.
 
 Reason codes: `OMP_RECORD_INVALID`, `OMP_LAYOUT_INVALID`, `OMP_SESSION_DUPLICATE`, `OMP_VERSION_UNSUPPORTED`. Warnings: `OMP_NON_TEXT_BLOCKS_SKIPPED`, `OMP_EMPTY_RECORDS_SKIPPED`, `OMP_NON_MESSAGE_RECORDS_SKIPPED`, `TOMBSTONED_SESSION_SKIPPED`. Stats include `transcripts_scanned`, `sessions`, `turns`, `skipped_blocks`, `skipped_records`, `non_message_records_skipped`, tombstoned/screening counts, and `screening_preset`. Synthetic fixtures live in `tests/integration/adapters/omp_fixtures.py` and tests in `test_omp_adapter.py` and `tests/security/test_omp_adapter_security.py`.
+
+## hx shell-history export adapter (`firstparty.hx`)
+
+Supported layout (read-only):
+
+```text
+<root>/*.jsonl
+```
+
+Read only top-level regular non-dot `*.jsonl` files directly under the configured root (normally `hx-export.jsonl`), produced by `hx export --format jsonl --all`. Do not point this adapter at live hx databases, WAL/state paths, artifact blobs, or configuration; only the configured export root is read. Non-JSONL files and dotfiles are ignored; symlinks, symlinked components, path escapes, unexpected top-level directories, and non-directory roots fail closed. The adapter rejects `reduction_policy` (config and collection) and supports only `mode=full_snapshot`.
+
+Options: `screening_preset`, `screening_permissive_acknowledged`, `mode` (only `full_snapshot`). Unknown options fail with `SOURCE_OPTION_UNSUPPORTED`.
+
+Record contract:
+- Each non-empty LF-delimited line is one session object with `schema_version` exactly `1.0.0` (unsupported string versions fail `HX_VERSION_UNSUPPORTED`; missing or non-string versions fail `HX_RECORD_INVALID`). Required `session_id` non-empty identifier, required `host` non-empty string (validated but never emitted), required finite epoch-second `started_at`, nullable finite `ended_at`, required `events` list, and required `artifacts` list. Arrays may be empty; nullable fields may be JSON null.
+- Sessions with zero events are emitted as complete `SessionSourceState` records with zero turns and a deterministic content digest.
+- Each event object requires integer non-bool `event_id` and `seq` (non-negative), finite epoch-second `started_at`, string `cwd` and `cmd`, nullable finite `ended_at`/`duration_ms`, and nullable integer `exit_code`. Events are ordered deterministically by `(seq, event_id, source position)`. One turn is emitted per event: `prompt` is the screened `cmd`, `summary` is content-safe outcome metadata such as `exit_code=0 duration_ms=1000` (`exit_code=unknown` when null), `timestamp` is `started_at` converted to UTC ISO-8601, and `title` is `hx / <session_id>`.
+- `cwd`, `host`, artifact `kind`/`blob_path` values are validated for shape but never emitted in content, summaries, identifiers, or diagnostics. Artifacts are counted in `artifacts_excluded` and trigger `HX_ARTIFACTS_EXCLUDED`; they are not ingested.
+- Turn index is the positional index in deterministic event order. Identifiers are `hx_session`, `hx_export` (relative path), `hx_event_seq`, and `hx_event_id`. Source revision is the export file SHA-256; content digest is deterministic over ordered event fields. Duplicate session IDs fail `HX_SESSION_DUPLICATE`. Tombstones skip sessions before payload validation.
+
+Reason codes: `HX_RECORD_INVALID`, `HX_LAYOUT_INVALID`, `HX_SESSION_DUPLICATE`, `HX_VERSION_UNSUPPORTED`. Warnings: `HX_ARTIFACTS_EXCLUDED`, `TOMBSTONED_SESSION_SKIPPED`. Stats include `exports_scanned`, `sessions`, `turns`, `artifacts_excluded`, tombstoned/screening counts, `screening_preset`, `network_attempts`, and `required`. Synthetic fixtures live in `tests/integration/adapters/hx_fixtures.py` and tests in `test_hx_adapter.py` and `tests/security/test_hx_adapter_security.py`.
 
 ## Planned first-party session adapters (completeness work)
 
