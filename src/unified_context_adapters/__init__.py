@@ -14,8 +14,11 @@ from .contract import (
     safe_name,
     validate_adapter_descriptor,
 )
+from .codex import CodexRolloutAdapter
 from .cursor import CursorTranscriptAdapter
+from .hermes import HermesTranscriptAdapter
 from .kb import KnowledgeBaseReferenceAdapter
+from .omp import OmpTranscriptAdapter
 from .registry import (
     FIRST_PARTY_ADAPTERS,
     first_party_adapter_factories,
@@ -27,9 +30,12 @@ __all__ = [
     "ADAPTER_ID_PREFIX",
     "ADAPTER_VERSION",
     "FIRST_PARTY_ADAPTERS",
+    "CodexRolloutAdapter",
     "CursorTranscriptAdapter",
     "FirstPartyAdapter",
+    "HermesTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
+    "OmpTranscriptAdapter",
     "adapter_error",
     "first_party_adapter_factories",
     "first_party_connector_registry",

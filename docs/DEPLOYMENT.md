@@ -133,7 +133,10 @@ explicitly.
 | `builtin.conversation-archive` | `session` | Reads only a `conversation-archive-v1` manifest and declared `canonical/` JSONL shards; raw export layouts fail closed. |
 | `firstparty.kb` | `kb` | Reference adapter delegating to Markdown KB behavior. |
 | `firstparty.cursor` | `session` | Read-only Cursor agent transcripts from `<root>/<project>/agent-transcripts/<session-id>/<session-id>.jsonl`; subagents excluded unless `options.include_subagents=true`; compaction artifacts never read. |
-| Planned: `firstparty.hermes`, `firstparty.omp`, `firstparty.codex`, `firstparty.claude`, `firstparty.dsh` | `session` | Open work, not implemented or registered. Each waits for its source artifact and schema decision; see `docs/ROADMAP.md` UC-R3b through UC-R3f and `docs/ADAPTER-AUTHORING.md`. |
+| `firstparty.hermes` | `session` | Read-only Hermes JSONL session exports from top-level `<root>/*.jsonl` produced by `hermes sessions export --format jsonl`; excludes inactive/rewound rows and non-conversation roles. |
+| `firstparty.codex` | `session` | Read-only Codex rollout JSONL files from `<root>/sessions/**/*.jsonl`; supports CLI prefixes `0.177.` through `0.179.`; excludes other Codex stores. |
+| `firstparty.omp` | `session` | Read-only omp session JSONL files from `<root>/agent/sessions/<project>/*.jsonl`; supports session format version 3; excludes blobs and other stores. |
+| Planning only: `firstparty.claude`, `firstparty.dsh` | `session` | Completeness work, not implemented or registered. See `docs/ROADMAP.md` UC-R3e and UC-R3f and `docs/ADAPTER-AUTHORING.md`. |
 
 Examples (replace each placeholder `root` with a real directory, relative to
 the config file or absolute, before running `validate-config`):

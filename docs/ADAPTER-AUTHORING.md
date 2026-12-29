@@ -6,14 +6,17 @@ same Python distribution as the core (`src/unified_context_adapters`) and use
 an explicit, closed registration table. No Python entry points, plugin
 directories, environment variables, or arbitrary module imports are inspected.
 
-UC-R3a ships two adapters and one reference example:
+UC-R3a ships two base adapters and one reference example, and UC-R3b through UC-R3d add the deployment-priority harness adapters:
 
 | Adapter ID | Source kind | Purpose |
 | --- | --- | --- |
 | `firstparty.kb` | `kb` | Reference adapter delegating to builtin Markdown KB behavior |
 | `firstparty.cursor` | `session` | Read-only Cursor agent-transcript projection |
+| `firstparty.hermes` | `session` | Read-only Hermes JSONL session-export projection (UC-R3b) |
+| `firstparty.codex` | `session` | Read-only Codex rollout JSONL projection (UC-R3c) |
+| `firstparty.omp` | `session` | Read-only omp session JSONL projection (UC-R3d) |
 
-Additional first-party session adapters for Hermes, omp, Codex, Claude, and dsh are planned open work (`UC-R3b` through `UC-R3f`). They are not implemented or registered yet. Do not guess a live harness transcript schema or add a partial adapter before its source artifact and version decision is recorded; when a format is decided, implement it through the same contract described here.
+First-party adapters for Claude and dsh are planned completeness work (`UC-R3e` and `UC-R3f`). They are not implemented or registered yet. Do not guess a live harness transcript schema or add a partial adapter before its source artifact and version decision is recorded; when a format is decided, implement it through the same contract described here.
 
 ## Adapter lifecycle
 
@@ -326,19 +329,78 @@ using fixed content-free messages. Duplicate session IDs fail with
 are ignored and counted rather than guessed; no real Cursor data is read to
 infer them.
 
-## Planned first-party session adapters (open work)
+## Hermes session-export adapter (`firstparty.hermes`)
 
-UC-R3a ships only `firstparty.kb` and `firstparty.cursor`. The following first-party session adapters are open work, tracked as UC-R3b through UC-R3f in `docs/ROADMAP.md`. None is implemented or registered. Each candidate layout below is a planning input, not a supported schema; the source artifact, version, projection, and exclusions must be decided and covered by synthetic fixtures before implementation.
+Supported layout (read-only):
+
+```text
+<root>/*.jsonl
+```
+
+Top-level regular non-dot `.jsonl` files produced by `hermes sessions export --format jsonl`; each non-empty LF-delimited line is one full session object. Do not point this adapter at a live Hermes profile; export sessions to files under the configured root. Top-level non-`.jsonl` files and dotfiles are ignored; symlinks, symlinked components, and unexpected top-level directories fail closed. The adapter rejects `reduction_policy` (config and collection) and supports only `mode=full_snapshot`.
+
+Options: `screening_preset`, `screening_permissive_acknowledged`, `mode` (only `full_snapshot`). Unknown options fail with `SOURCE_OPTION_UNSUPPORTED`.
+
+Record contract:
+- Required `id` non-empty session identifier; required `messages` list. Optional `title` (used as redacted turn title, default `hermes / <session_id>`), `source` (safe provenance only). Other session fields including `timings` are ignored.
+- Message objects require `role`; only `user` and `assistant` contribute turns. `tool`, `system`, `session_meta`, and other roles are skipped and counted in `skipped_records`.
+- `content` is a string or list of typed blocks; `{"type":"text","text":"..."}` blocks contribute text. Non-text blocks are ignored and counted `skipped_blocks`; malformed blocks fail `HERMES_RECORD_INVALID`.
+- `active`/`compacted` flags: include a row when either is truthy; explicit inactive/rewound rows (both falsy) are skipped and counted `inactive_records_skipped`; absent flags include the row.
+- `timestamp` is an optional finite epoch-second number (converted to UTC ISO-8601) or ISO-8601 string with timezone; invalid values fail closed.
+- Turn index is the message's list index (skipped rows preserve index). Identifiers are `hermes_session`, `hermes_export` (relative path), `hermes_message_index`, and optional `hermes_source`. Source revision is the export file SHA-256; content digest is deterministic over role+text records. Duplicate session IDs fail `HERMES_SESSION_DUPLICATE`.
+
+Reason codes: `HERMES_RECORD_INVALID`, `HERMES_LAYOUT_INVALID`, `HERMES_SESSION_DUPLICATE`. Warnings: `HERMES_NON_TEXT_BLOCKS_SKIPPED`, `HERMES_EMPTY_RECORDS_SKIPPED`, `HERMES_INACTIVE_RECORDS_SKIPPED`, `TOMBSTONED_SESSION_SKIPPED`. Stats include `exports_scanned`, `sessions`, `turns`, `skipped_blocks`, `skipped_records`, `inactive_records_skipped`, tombstoned/screening counts, and `screening_preset`. Synthetic fixtures live in `tests/integration/adapters/hermes_fixtures.py` and tests in `test_hermes_adapter.py` and `tests/security/test_hermes_adapter_security.py`.
+
+## Codex rollout adapter (`firstparty.codex`)
+
+Supported layout (read-only):
+
+```text
+<root>/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl
+```
+
+Read only regular non-dot `.jsonl` files recursively under `<root>/sessions`; require `sessions/` to be a directory. Other Codex stores (auth, config, plugins, SQLite state/log/memory/goals, caches, history indexes) are never read. Symlinks and path escapes fail closed. The adapter rejects `reduction_policy` and supports only `mode=full_snapshot`.
+
+Options: `screening_preset`, `screening_permissive_acknowledged`, `mode` (only `full_snapshot`). Unknown options fail with `SOURCE_OPTION_UNSUPPORTED`.
+
+Record contract:
+- Each rollout file requires a `session_meta` record with payload `session_id` or `id` and `cli_version`; supported CLI prefixes are `0.177.`, `0.178.`, and `0.179.`. Unsupported versions fail `CODEX_VERSION_UNSUPPORTED`. Session id is preserved as provenance; cwd, account/user IDs, git metadata, and base instructions are not emitted.
+- Only `response_item` payloads with `type: "message"` and role `user` or `assistant` yield turns; content blocks `input_text`, `output_text`, and `text` contribute text. Other roles, tool/reasoning/auth/config fields, encrypted payloads, and all other record/payload types are ignored and counted in `skipped_records` or `non_message_records_skipped`.
+- Malformed known record/message/block shapes and invalid/naive timestamps fail `CODEX_RECORD_INVALID`. Top-level timestamps are ISO-8601 with timezone; missing timestamps are allowed.
+- Turn index is the non-empty record line index. Title is `codex / <session_id>`. Identifiers are `codex_session`, `codex_rollout`, `codex_record_index`, `codex_cli_version`. Source revision is rollout SHA-256; duplicate session IDs fail `CODEX_SESSION_DUPLICATE`.
+
+Reason codes: `CODEX_RECORD_INVALID`, `CODEX_LAYOUT_INVALID`, `CODEX_SESSION_DUPLICATE`, `CODEX_VERSION_UNSUPPORTED`. Warnings: `CODEX_NON_TEXT_BLOCKS_SKIPPED`, `CODEX_EMPTY_RECORDS_SKIPPED`, `CODEX_NON_MESSAGE_RECORDS_SKIPPED`, `TOMBSTONED_SESSION_SKIPPED`. Stats include `rollouts_scanned`, `sessions`, `turns`, `skipped_blocks`, `skipped_records`, `non_message_records_skipped`, tombstoned/screening counts, and `screening_preset`. Synthetic fixtures live in `tests/integration/adapters/codex_fixtures.py` and tests in `test_codex_adapter.py` and `tests/security/test_codex_adapter_security.py`.
+
+## omp session adapter (`firstparty.omp`)
+
+Supported layout (read-only):
+
+```text
+<root>/agent/sessions/<encoded-project>/<session>.jsonl
+```
+
+Read only regular non-dot `.jsonl` files one directory below `agent/sessions/`; require `agent/sessions/` to be a directory. Nested `blobs/` sidecars, logs, terminal sessions, state databases, caches, config, and non-jsonl files are never read. Symlinks and path escapes fail closed. The adapter rejects `reduction_policy` and supports only `mode=full_snapshot`.
+
+Options: `screening_preset`, `screening_permissive_acknowledged`, `mode` (only `full_snapshot`). Unknown options fail with `SOURCE_OPTION_UNSUPPORTED`.
+
+Record contract:
+- Each session file requires exactly one `type: "session"` record with integer `version == 3` and non-empty `id`; unsupported versions fail `OMP_VERSION_UNSUPPORTED`. Session `cwd` and other metadata are not emitted.
+- `type: "message"` records with role `user` or `assistant` yield turns from `text` blocks; `thinking`, `toolCall`, `toolResult`, and other roles/blocks are ignored and counted. Other record types (`title`, `title_change`, `model_change`, `thinking_level_change`, `model_usage`, `custom`, `change`, unknown) are ignored and counted `non_message_records_skipped`.
+- Malformed known session/message/block shapes and invalid/naive timestamps fail `OMP_RECORD_INVALID`. Top-level timestamps are ISO-8601 with timezone; missing timestamps are allowed.
+- Turn index is the non-empty record line index. Title is `omp / <project> / <session_id>`. Identifiers are `omp_session`, `omp_project`, `omp_transcript`, `omp_record_index`, `omp_version`. Source revision is file SHA-256; duplicate session IDs fail `OMP_SESSION_DUPLICATE`.
+
+Reason codes: `OMP_RECORD_INVALID`, `OMP_LAYOUT_INVALID`, `OMP_SESSION_DUPLICATE`, `OMP_VERSION_UNSUPPORTED`. Warnings: `OMP_NON_TEXT_BLOCKS_SKIPPED`, `OMP_EMPTY_RECORDS_SKIPPED`, `OMP_NON_MESSAGE_RECORDS_SKIPPED`, `TOMBSTONED_SESSION_SKIPPED`. Stats include `transcripts_scanned`, `sessions`, `turns`, `skipped_blocks`, `skipped_records`, `non_message_records_skipped`, tombstoned/screening counts, and `screening_preset`. Synthetic fixtures live in `tests/integration/adapters/omp_fixtures.py` and tests in `test_omp_adapter.py` and `tests/security/test_omp_adapter_security.py`.
+
+## Planned first-party session adapters (completeness work)
+
+The remaining first-party session adapters are open completeness work, tracked as UC-R3e and UC-R3f in `docs/ROADMAP.md`. Neither is implemented or registered. Each candidate layout below is a planning input, not a supported schema; the source artifact, version, projection, and exclusions must be decided and covered by synthetic fixtures before implementation.
 
 | Planned ID | Work package | Candidate read-only surface | Open decision |
 | --- | --- | --- | --- |
-| `firstparty.hermes` | UC-R3b | Documented Hermes export artifact or read-only snapshot of Hermes session state (`state.db` conversations/messages); never a live database write path | Export artifact versus snapshot contract, schema version, exclusion of memories/skills/cron/configuration/telemetry/credentials |
-| `firstparty.omp` | UC-R3c | `<omp-root>/agent/sessions/<encoded-project>/<session>.jsonl` plus per-session `blobs/` sidecars | Supported JSONL record version, event-to-turn projection, blob/attachment policy, exclusion of logs/terminal sessions/state databases/caches/config |
-| `firstparty.codex` | UC-R3d | `<codex-root>/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl` event records (`type`, `payload`, `timestamp`, `ordinal`) and optional session index | Pinned event schema versions, event-to-turn and tool-call mapping, exclusion of auth/config/plugins/SQLite stores/caches/history indexes |
 | `firstparty.claude` | UC-R3e | `<claude-root>/projects/<encoded-project>/<session-id>.jsonl` Claude Code project transcripts | Verified root/export form and record schema from documented format and synthetic fixtures; no live-store inspection |
 | `firstparty.dsh` | UC-R3f | Container-persisted `DSH_HOME` state volume with session state and storages | Pinned pre-release DSH release and session format, operator-provided read-only export/snapshot contract, exclusion of settings/patch/credentials/telemetry/image state |
 
-Do not inspect live harness storage to infer a schema, copy real transcripts into fixtures, or register a speculative adapter. When a decision lands, implement the adapter through this contract with synthetic fixtures, explicit registration, shared screening, tombstone handling, content-safe fail-closed diagnostics, and the read-only rules above. Planned adapter IDs are `firstparty.hermes`, `firstparty.omp`, `firstparty.codex`, `firstparty.claude`, and `firstparty.dsh`.
+Do not inspect live harness storage to infer a schema, copy real transcripts into fixtures, or register a speculative adapter. When a decision lands, implement the adapter through this contract with synthetic fixtures, explicit registration, shared screening, tombstone handling, content-safe fail-closed diagnostics, and the read-only rules above. Planned completeness IDs are `firstparty.claude` and `firstparty.dsh`.
 
 ## Fixture and contract-test requirements
 
