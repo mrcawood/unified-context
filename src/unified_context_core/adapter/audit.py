@@ -128,6 +128,7 @@ class StructuredAuditLog:
         silo: str | None = None,
         client_id: str | None = None,
         index_build_id: str | None = None,
+        result_count: int | None = None,
     ) -> dict[str, object]:
         payload: dict[str, object] = {
             "client_id": client_id or current_client_id(),
@@ -142,6 +143,8 @@ class StructuredAuditLog:
             payload["error_code"] = error_code
         if index_build_id is not None:
             payload["index_build_id"] = index_build_id
+        if result_count is not None:
+            payload["result_count"] = result_count
         return self.write(payload)
 
 

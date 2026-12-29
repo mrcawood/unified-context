@@ -348,6 +348,7 @@ _AUDIT_FIELDS = frozenset(
         "outcome",
         "error_code",
         "latency_ms",
+        "result_count",
         "index_build_id",
     }
 )
@@ -406,6 +407,9 @@ def build_audit_record(
         record["index_build_id"] = _safe_audit_code(
             values.get("index_build_id"), "redacted"
         )
+    result_count = values.get("result_count")
+    if isinstance(result_count, int) and not isinstance(result_count, bool) and result_count >= 0:
+        record["result_count"] = result_count
     assert_content_free_audit(record)
     return record
 
@@ -436,6 +440,9 @@ def assert_content_free_audit(record: Mapping[str, object]) -> None:
         if key in {"outcome", "error_code"}:
             if not isinstance(value, str) or _AUDIT_TOKEN.fullmatch(value) is None:
                 raise ValueError("audit token is unsafe")
+        if key == "result_count":
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("audit result_count is invalid")
 
 
 __all__ = [
