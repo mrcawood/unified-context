@@ -27,8 +27,10 @@ policy setup, source adapter configuration, screening preset selection, index
 build/validate/activate, MCP client wiring, validation and performance checks,
 and rollback. Explain the supported source adapters: builtin Markdown KB,
 workstream, Git, and conversation archive; first-party `firstparty.kb` and
-`firstparty.cursor`; and that the Hermes adapter is deferred pending its
-input-format decision. Make explicit the distinction between MCP client
+`firstparty.cursor`; and that first-party adapters for Hermes, omp, Codex,
+Claude, and dsh are planned open work (UC-R3b through UC-R3f), not implemented
+or registered yet. Do not describe planned adapters as available. Make
+explicit the distinction between MCP client
 configuration (how an MCP client launches or connects to the server through
 stdio or an authenticated loopback adapter) and source import
 adapters/connectors (how content is read into normalized documents and turns
@@ -45,7 +47,9 @@ resolved location relative to the config file); existing storage backends and
 whether SQLite, PostgreSQL, pgvector, and pg_trgm are available; existing MCP
 clients and their configuration file paths; and the existence and layout of
 candidate source data roots (KB trees, workstream notes, Git checkouts,
-conversation archives, Cursor projects). Report only paths, types, counts,
+conversation archives, Cursor projects, and, when present, Hermes, omp, Codex,
+Claude, or dsh session stores/exports for future planned adapters). Report only
+paths, types, counts,
 versions, and permission/mode summaries. Never print secrets, tokens, keys,
 environment variable values, credential stores, file contents, transcript
 contents, or personal data.
@@ -59,7 +63,8 @@ loopback adapter with a mode 0600 token file), and the validation and
 performance requirements. Note gaps such as an unsupported Python version,
 missing packages, unreadable or missing source roots, missing database
 extensions, unsupported source layouts (for example Cursor compaction
-artifacts or raw export directories), or missing configuration and policy.
+artifacts, raw export directories, or planned harness adapters that are not
+implemented yet), or missing configuration and policy.
 
 5. Present a concise report, assessment, and deployment plan
 Give the reader: (a) what you verified, with the exact read-only commands used

@@ -1,0 +1,22 @@
+minimum_pre_commit_version: "4.7.0"
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: compileall
+        name: compileall
+        entry: python -m compileall -q
+        language: system
+        types_or: [python]
+        require_serial: true
+      - id: sanitized-source-scan
+        name: sanitized-source scan
+        entry: python scripts/scan_sanitized.py --source-tree .
+        language: system
+        pass_filenames: false
+        always_run: true

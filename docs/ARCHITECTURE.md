@@ -18,7 +18,7 @@ the installable runtime distribution; first-party adapters live in
 | --- | --- | --- |
 | Contracts, identity, config | `src/unified_context_core/identity.py`, `models.py`, `config.py`, `contracts/` | Stable `ucdoc:v1`/`ucsession:v1`/`ucturn:v1` identity and legacy aliases, frozen record models, strict JSON config and policy validation, authoritative JSON Schemas. |
 | Builtin connectors | `src/unified_context_core/connectors/` | Read-only source connectors (`builtin.markdown-kb`, `builtin.git`, `builtin.workstream`, `builtin.conversation-archive`), connector registry, collection and checkpoint contracts. |
-| First-party adapters | `src/unified_context_adapters/` | Explicit closed registration table, `FirstPartyAdapter` contract helpers, `firstparty.kb` and `firstparty.cursor`. |
+| First-party adapters | `src/unified_context_adapters/` | Explicit closed registration table, `FirstPartyAdapter` contract helpers, `firstparty.kb` and `firstparty.cursor`; planned open work for `firstparty.hermes`, `firstparty.omp`, `firstparty.codex`, `firstparty.claude`, and `firstparty.dsh`. |
 | Shared screening | `src/unified_context_core/screening.py` | One detector, redactor, and independent residual scan used by every connector and adapter and by raw-import tooling. |
 | Policy and reduction | `src/unified_context_core/policy/` | Generic policy, data-driven policy packs, authority tiers, optional source-specific relevance reduction. |
 | Chunking | `src/unified_context_core/chunking.py` | Deterministic `chunker-v1` chunk generation with metadata prefixes and bounded token windows. |
@@ -78,7 +78,7 @@ adapter. Both emit the same normalized document/turn contracts.
 | `builtin.conversation-archive` | `session` | Reads only a `conversation-archive-v1` manifest and its declared `canonical/` JSONL shards; raw export layouts are refused. |
 | `firstparty.kb` | `kb` | Reference adapter delegating to the Markdown KB connector behavior. |
 | `firstparty.cursor` | `session` | Read-only Cursor agent-transcript projection from `<project>/agent-transcripts/<session-id>/<session-id>.jsonl`. Main transcripts by default; `subagents/` opt-in as separate sessions; `compaction/` artifacts are never read. |
-| Hermes (deferred) | `session` | Not implemented. The Hermes adapter waits for the input-format decision and must not guess a live schema. |
+| Planning only: `firstparty.hermes`, `firstparty.omp`, `firstparty.codex`, `firstparty.claude`, `firstparty.dsh` | `session` | Open work, not implemented or registered. Candidate harness inputs, decisions, and exclusions are listed in `docs/ROADMAP.md` and `docs/ADAPTER-AUTHORING.md`. None may claim a schema or run against live harness storage before its source artifact decision and synthetic fixture contract are recorded. |
 
 First-party adapters are registered in one closed table in
 `src/unified_context_adapters/registry.py`; there is no entry-point or module
@@ -254,11 +254,11 @@ Operator apply/rollback details and the tool disposition table are in
 | `docs/ARCHITECTURE.md` | This document: components, data flow, adapters, storage/retrieval/MCP, trust boundaries. |
 | `docs/DEPLOYMENT.md` | Clean checkout to running retrieval deployment steps. |
 | `docs/AGENT-BOOTSTRAP-PROMPT.md` | Copy-paste prompt for an agent new to the repository. |
-| `docs/ADAPTER-AUTHORING.md` | Adapter contract, lifecycle, `firstparty.kb`/`firstparty.cursor`, Hermes boundary, fixtures. |
+| `docs/ADAPTER-AUTHORING.md` | Adapter contract, lifecycle, `firstparty.kb`/`firstparty.cursor`, planned harness adapters, fixtures. |
 | `docs/SCREENING.md` | Shared screening engine, presets, detector categories, guardrails. |
 | `docs/GOLDEN-HARNESS-RUNBOOK.md` | Golden-set schema, harness, parity scoring, thresholds, runbook. |
 | `docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md` | Retrieval efficiency and result-shape acceptance checks. |
-| `docs/DEPLOYMENT-VALIDATION.md` | Roadmap-tracked consolidated deployment validation runbook (see `docs/ROADMAP.md`; use `docs/DEPLOYMENT.md` and the runbooks until it lands). |
+| `docs/DEPLOYMENT-VALIDATION.md` | Consolidated deployment validation and performance runbook. |
 | `docs/OPERATIONS.md` | Release build, runtime operation, backups, restore drills, scheduled indexing, policy tooling. |
 | `docs/MCP-ADAPTER.md` | MCP adapter package, tool disposition, auth/audit, apply and rollback. |
 | `docs/SECURITY.md` | Transport, authentication/authorization, audit, snapshot/storage, scanning controls. |
