@@ -20,11 +20,14 @@ from .cursor import CONNECTOR_ID as CURSOR_CONNECTOR_ID
 from .cursor import CursorTranscriptAdapter
 from .kb import CONNECTOR_ID as KB_CONNECTOR_ID
 from .kb import KnowledgeBaseReferenceAdapter
+from .omp import CONNECTOR_ID as OMP_CONNECTOR_ID
+from .omp import OmpTranscriptAdapter
 
 #: Ordered explicit first-party adapter registrations.
 FIRST_PARTY_ADAPTERS: tuple[tuple[str, ConnectorFactory], ...] = (
     (KB_CONNECTOR_ID, KnowledgeBaseReferenceAdapter),
     (CURSOR_CONNECTOR_ID, CursorTranscriptAdapter),
+    (OMP_CONNECTOR_ID, OmpTranscriptAdapter),
 )
 
 
@@ -56,6 +59,7 @@ __all__ = [
     "FIRST_PARTY_ADAPTERS",
     "CursorTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
+    "OmpTranscriptAdapter",
     "first_party_adapter_factories",
     "first_party_connector_registry",
     "register_first_party_adapters",

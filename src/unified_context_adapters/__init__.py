@@ -16,6 +16,7 @@ from .contract import (
 )
 from .cursor import CursorTranscriptAdapter
 from .kb import KnowledgeBaseReferenceAdapter
+from .omp import OmpTranscriptAdapter
 from .registry import (
     FIRST_PARTY_ADAPTERS,
     first_party_adapter_factories,
@@ -30,6 +31,7 @@ __all__ = [
     "CursorTranscriptAdapter",
     "FirstPartyAdapter",
     "KnowledgeBaseReferenceAdapter",
+    "OmpTranscriptAdapter",
     "adapter_error",
     "first_party_adapter_factories",
     "first_party_connector_registry",
