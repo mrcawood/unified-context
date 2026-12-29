@@ -16,6 +16,8 @@ from unified_context_core.connectors.registry import (
     builtin_connector_registry,
 )
 
+from .bash_history import CONNECTOR_ID as BASH_HISTORY_CONNECTOR_ID
+from .bash_history import BashHistoryAdapter
 from .codex import CONNECTOR_ID as CODEX_CONNECTOR_ID
 from .codex import CodexRolloutAdapter
 from .cursor import CONNECTOR_ID as CURSOR_CONNECTOR_ID
@@ -28,6 +30,8 @@ from .kb import CONNECTOR_ID as KB_CONNECTOR_ID
 from .kb import KnowledgeBaseReferenceAdapter
 from .omp import CONNECTOR_ID as OMP_CONNECTOR_ID
 from .omp import OmpTranscriptAdapter
+from .zsh_history import CONNECTOR_ID as ZSH_HISTORY_CONNECTOR_ID
+from .zsh_history import ZshHistoryAdapter
 
 #: Ordered explicit first-party adapter registrations.
 FIRST_PARTY_ADAPTERS: tuple[tuple[str, ConnectorFactory], ...] = (
@@ -37,6 +41,8 @@ FIRST_PARTY_ADAPTERS: tuple[tuple[str, ConnectorFactory], ...] = (
     (CODEX_CONNECTOR_ID, CodexRolloutAdapter),
     (OMP_CONNECTOR_ID, OmpTranscriptAdapter),
     (HX_CONNECTOR_ID, HxTranscriptAdapter),
+    (BASH_HISTORY_CONNECTOR_ID, BashHistoryAdapter),
+    (ZSH_HISTORY_CONNECTOR_ID, ZshHistoryAdapter),
 )
 
 
@@ -66,12 +72,14 @@ def first_party_connector_registry() -> ConnectorRegistry:
 
 __all__ = [
     "FIRST_PARTY_ADAPTERS",
+    "BashHistoryAdapter",
     "CodexRolloutAdapter",
     "CursorTranscriptAdapter",
     "HermesTranscriptAdapter",
     "HxTranscriptAdapter",
     "KnowledgeBaseReferenceAdapter",
     "OmpTranscriptAdapter",
+    "ZshHistoryAdapter",
     "first_party_adapter_factories",
     "first_party_connector_registry",
     "register_first_party_adapters",

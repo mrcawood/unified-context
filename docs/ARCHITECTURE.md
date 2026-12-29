@@ -18,7 +18,7 @@ the installable runtime distribution; first-party adapters live in
 | --- | --- | --- |
 | Contracts, identity, config | `src/unified_context_core/identity.py`, `models.py`, `config.py`, `contracts/` | Stable `ucdoc:v1`/`ucsession:v1`/`ucturn:v1` identity and legacy aliases, frozen record models, strict JSON config and policy validation, authoritative JSON Schemas. |
 | Builtin connectors | `src/unified_context_core/connectors/` | Read-only source connectors (`builtin.markdown-kb`, `builtin.git`, `builtin.workstream`, `builtin.conversation-archive`), connector registry, collection and checkpoint contracts. |
-| First-party adapters | `src/unified_context_adapters/` | Explicit closed registration table, `FirstPartyAdapter` contract helpers, `firstparty.kb`, `firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`, `firstparty.omp`, and `firstparty.hx`; planned completeness work for `firstparty.claude` and `firstparty.dsh`. |
+| First-party adapters | `src/unified_context_adapters/` | Explicit closed registration table, `FirstPartyAdapter` contract helpers, `firstparty.kb`, `firstparty.cursor`, `firstparty.hermes`, `firstparty.codex`, `firstparty.omp`, `firstparty.hx`, and opt-in `firstparty.bash-history` and `firstparty.zsh-history`; planned completeness work for `firstparty.claude` and `firstparty.dsh`. |
 | Shared screening | `src/unified_context_core/screening.py` | One detector, redactor, and independent residual scan used by every connector and adapter and by raw-import tooling. |
 | Policy and reduction | `src/unified_context_core/policy/` | Generic policy, data-driven policy packs, authority tiers, optional source-specific relevance reduction. |
 | Chunking | `src/unified_context_core/chunking.py` | Deterministic `chunker-v1` chunk generation with metadata prefixes and bounded token windows. |
@@ -83,6 +83,8 @@ adapter. Both emit the same normalized document/turn contracts.
 | `firstparty.codex` | `session` | Read-only Codex rollout projection from `<root>/sessions/**/*.jsonl`; supports CLI prefixes `0.177.` through `0.179.`, projects user/assistant message text, and ignores tool/reasoning/event metadata and other stores. |
 | `firstparty.omp` | `session` | Read-only omp session projection from `<root>/agent/sessions/<project>/*.jsonl`; supports session format version 3, projects user/assistant text blocks, and ignores tool/thinking/non-message records and blob sidecars. |
 | `firstparty.hx` | `session` | Read-only hx shell-history projection from top-level `<root>/*.jsonl` (`schema_version` `1.0.0`); projects each event to a screened command prompt and content-safe exit/duration summary, and ignores hostnames, working directories, artifact blobs, and live hx stores. |
+| `firstparty.bash-history` | `session` | Opt-in read-only bash-history snapshot projection from top-level `<root>/*.bash_history`; one session per file, commands as screened prompts, optional `#<epoch>` UTC timestamps, no invented exit status/duration/cwd/host, and never reads live host history. |
+| `firstparty.zsh-history` | `session` | Opt-in read-only zsh-history snapshot projection from top-level `<root>/*.zsh_history`; parses extended `: <epoch>:<elapsed>;<command>` and plain records, zsh escaped-newline multiline entries, and metafied bytes before screening, and never reads live host history. |
 | Planning only: `firstparty.claude`, `firstparty.dsh` | `session` | Completeness work, not implemented or registered. Candidate harness inputs, decisions, and exclusions are listed in `docs/ROADMAP.md` and `docs/ADAPTER-AUTHORING.md`. |
 
 First-party adapters are registered in one closed table in
@@ -91,7 +93,12 @@ auto-discovery. Kind-based auto-resolution by omitting `connector` remains
 limited to `builtin.*` IDs, so first-party adapters are selected explicitly
 with `connector: "firstparty.<name>"`. Adapter descriptors declare
 `network_access=false` and `mutates_sources=false`, and descriptor validation
-rejects any other value. See `docs/ADAPTER-AUTHORING.md` for the lifecycle,
+rejects any other value. `firstparty.bash-history` and `firstparty.zsh-history`
+are opt in: registering them does not add them to any default source
+configuration, so they run only when explicitly listed in `sources` with a
+matching connector (`kind: session`). A configured history source is active by
+default; set `enabled: false` to keep it inactive. See
+`docs/ADAPTER-AUTHORING.md` for the lifecycle,
 read-only rules, normalization/provenance, screening obligations, fixture
 requirements, and unsupported-input behavior.
 

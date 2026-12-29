@@ -219,7 +219,14 @@ def test_first_party_cursor_reduction_policy_fails_config_validation(
 
 @pytest.mark.parametrize(
     "connector",
-    ["firstparty.hermes", "firstparty.codex", "firstparty.omp"],
+    [
+        "firstparty.hermes",
+        "firstparty.codex",
+        "firstparty.omp",
+        "firstparty.hx",
+        "firstparty.bash-history",
+        "firstparty.zsh-history",
+    ],
 )
 def test_all_first_party_session_adapters_reject_reduction_policy_at_config(
     tmp_path: Path, connector: str
@@ -247,3 +254,70 @@ def test_all_first_party_session_adapters_reject_reduction_policy_at_config(
     rendered = json.dumps(excinfo.value.to_dict(), sort_keys=True)
     assert str(tmp_path) not in rendered
     assert marker not in rendered
+
+
+def test_history_adapters_are_opt_in_and_not_default_sources(
+    tmp_path: Path,
+) -> None:
+    kb_root = tmp_path / "kb"
+    kb_root.mkdir()
+    (kb_root / "note.md").write_text("# Synthetic\n", encoding="utf-8")
+    bash_root = tmp_path / "bash"
+    zsh_root = tmp_path / "zsh"
+    bash_root.mkdir()
+    zsh_root.mkdir()
+    (bash_root / "snapshot.bash_history").write_text(
+        "echo bash\n", encoding="utf-8"
+    )
+    (zsh_root / "snapshot.zsh_history").write_text(
+        "echo zsh\n", encoding="utf-8"
+    )
+
+    default_config = write_config(
+        tmp_path / "without-history",
+        sources=[
+            {
+                "id": "kb-main",
+                "kind": "kb",
+                "connector": "firstparty.kb",
+                "root": str(kb_root),
+                "options": {},
+            }
+        ],
+    )
+    loaded_default = load_config(default_config)
+    assert [source.connector for source in loaded_default.config.sources] == [
+        "firstparty.kb"
+    ]
+    assert {
+        source["connector"] for source in loaded_default.effective["sources"]
+    } == {"firstparty.kb"}
+
+    explicit_config = write_config(
+        tmp_path / "with-history",
+        sources=[
+            {
+                "id": "bash-history",
+                "kind": "session",
+                "connector": "firstparty.bash-history",
+                "root": str(bash_root),
+                "options": {},
+            },
+            {
+                "id": "zsh-history",
+                "kind": "session",
+                "connector": "firstparty.zsh-history",
+                "root": str(zsh_root),
+                "enabled": False,
+                "options": {},
+            },
+        ],
+    )
+    loaded_explicit = load_config(explicit_config)
+    assert [
+        (source.connector, source.enabled)
+        for source in loaded_explicit.config.sources
+    ] == [
+        ("firstparty.bash-history", True),
+        ("firstparty.zsh-history", False),
+    ]

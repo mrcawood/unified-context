@@ -137,7 +137,16 @@ explicitly.
 | `firstparty.codex` | `session` | Read-only Codex rollout JSONL files from `<root>/sessions/**/*.jsonl`; supports CLI prefixes `0.177.` through `0.179.`; excludes other Codex stores. |
 | `firstparty.omp` | `session` | Read-only omp session JSONL files from `<root>/agent/sessions/<project>/*.jsonl`; supports session format version 3; excludes blobs and other stores. |
 | `firstparty.hx` | `session` | Read-only hx shell-history JSONL exports from top-level `<root>/*.jsonl` produced by `hx export --format jsonl --all`; supports schema version `1.0.0`; excludes hostnames, working directories, artifact blobs, and live hx stores. |
+| `firstparty.bash-history` | `session` | Opt-in read-only bash-history snapshots from top-level `<root>/*.bash_history`; one session per file, `#<epoch>` UTC timestamps when present, no invented exit status/duration/cwd/host; never reads live host history. |
+| `firstparty.zsh-history` | `session` | Opt-in read-only zsh-history snapshots from top-level `<root>/*.zsh_history`; extended and plain records, multiline escaped newlines, metafied-byte decoding; never reads live host history. |
 | Planning only: `firstparty.claude`, `firstparty.dsh` | `session` | Completeness work, not implemented or registered. See `docs/ROADMAP.md` UC-R3e and UC-R3f and `docs/ADAPTER-AUTHORING.md`. |
+
+`firstparty.bash-history` and `firstparty.zsh-history` are opt in and run only
+when explicitly listed in `sources` with a matching connector
+(`kind: session`). Registration makes them available only; it does not add them
+to any default source configuration. A configured history source is active by
+default; set `enabled: false` to keep it inactive. Point each configured `root`
+at a snapshot directory, never a live host shell-history location.
 
 Examples (replace each placeholder `root` with a real directory, relative to
 the config file or absolute, before running `validate-config`):

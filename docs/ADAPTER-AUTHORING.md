@@ -16,6 +16,8 @@ UC-R3a ships two base adapters and one reference example, and UC-R3b through UC-
 | `firstparty.codex` | `session` | Read-only Codex rollout JSONL projection (UC-R3c) |
 | `firstparty.omp` | `session` | Read-only omp session JSONL projection (UC-R3d) |
 | `firstparty.hx` | `session` | Read-only hx shell-history JSONL export projection |
+| `firstparty.bash-history` | `session` | Opt-in read-only bash-history snapshot projection |
+| `firstparty.zsh-history` | `session` | Opt-in read-only zsh-history snapshot projection |
 
 First-party adapters for Claude and dsh are planned completeness work (`UC-R3e` and `UC-R3f`). They are not implemented or registered yet. Do not guess a live harness transcript schema or add a partial adapter before its source artifact and version decision is recorded; when a format is decided, implement it through the same contract described here.
 
@@ -412,6 +414,55 @@ Record contract:
 - Turn index is the positional index in deterministic event order. Identifiers are `hx_session`, `hx_export` (relative path), `hx_event_seq`, and `hx_event_id`. Source revision is the export file SHA-256; content digest is deterministic over ordered event fields. Duplicate session IDs fail `HX_SESSION_DUPLICATE`. Tombstones skip sessions before payload validation.
 
 Reason codes: `HX_RECORD_INVALID`, `HX_LAYOUT_INVALID`, `HX_SESSION_DUPLICATE`, `HX_VERSION_UNSUPPORTED`. Warnings: `HX_ARTIFACTS_EXCLUDED`, `TOMBSTONED_SESSION_SKIPPED`. Stats include `exports_scanned`, `sessions`, `turns`, `artifacts_excluded`, tombstoned/screening counts, `screening_preset`, `network_attempts`, and `required`. Synthetic fixtures live in `tests/integration/adapters/hx_fixtures.py` and tests in `test_hx_adapter.py` and `tests/security/test_hx_adapter_security.py`.
+
+## Bash history snapshot adapter (`firstparty.bash-history`)
+
+`firstparty.bash-history` is opt in and inactive unless it is explicitly listed in `sources` with `connector: "firstparty.bash-history"` and a matching `kind: session`. Registering the adapter does not add it to any default source configuration. A configured history source is active by default; set `enabled: false` to keep it inactive. Never point the configured `root` at a live host shell-history location; pass an exported or copied snapshot directory.
+
+Supported layout (read-only):
+
+```text
+<root>/*.bash_history
+```
+
+Read only top-level regular non-dot files ending in `.bash_history`. Non-symlink dotfiles and other top-level regular files are ignored and never opened. Every top-level entry is inspected before dotfile skipping, so symlinks including dotfile symlinks are rejected; symlinked components in the configured root path or snapshot tree, path escapes, non-directory roots, unexpected top-level directories/non-regular entries, and unreadable paths fail closed with content-safe errors. The adapter rejects `reduction_policy` (config and collection) and supports only `mode=full_snapshot`.
+
+Options: `screening_preset`, `screening_permissive_acknowledged`, `mode` (only `full_snapshot`). Unknown options fail with `SOURCE_OPTION_UNSUPPORTED`.
+
+Record contract:
+- Split on LF only (a trailing CR is tolerated); invalid UTF-8 fails closed with `BASH_HISTORY_RECORD_INVALID`. Empty and whitespace-only lines are skipped.
+- A line beginning with `#` is a timestamp marker and must be exactly `#<non-negative-decimal-epoch>`. A malformed, non-numeric, repeated, or dangling timestamp line fails closed with `BASH_HISTORY_RECORD_INVALID`; this is a documented limitation for command lines beginning with `#`. A valid timestamp applies to the next command and is converted to UTC ISO-8601.
+- Every other non-empty physical line is one command record. Bash multiline history entries are not reconstructed; each physical line is a separate turn and a trailing backslash stays part of the command. Lines are not merged or parsed as continuations.
+- One synthetic session is emitted per snapshot file. The session ID is an opaque deterministic SHA-256 of the relative filename, so filename values or tokens never appear raw in session IDs, URIs, identifiers, or session states; the screened turn title is `bash / <relative-filename>`. Turn index is sequential (0-based) in file order. `summary` is empty: no exit status, duration, working directory, host, or session boundary is invented. Missing timestamps stay null.
+- Identifiers are `bash_history_session`, `bash_history_file` (opaque filename identity), and `bash_history_line`. `source_revision` is the snapshot file SHA-256; `content_sha256` is deterministic over normalized `(timestamp, command)` records. Zero-command files emit a complete `SessionSourceState` with zero turns and the deterministic empty digest.
+- Tombstones are checked against the opaque session ID before payload parsing; tombstoned files are skipped, counted, and trigger `TOMBSTONED_SESSION_SKIPPED`. Limits enforce `limits.max_file_bytes`, `limits.max_documents_per_source`, and `limits.max_snapshot_records`; cancellation is checked during discovery, parsing, and emission.
+
+Reason codes: `BASH_HISTORY_RECORD_INVALID`, `BASH_HISTORY_LAYOUT_INVALID`. Warning: `TOMBSTONED_SESSION_SKIPPED`. Stats include `files_scanned`, `sessions`, `turns`, `tombstoned_sessions`, `screening_excluded_sessions`, `screening_preset`, `network_attempts`, and `required`. Synthetic fixtures live in `tests/integration/adapters/shell_history_fixtures.py` and tests in `test_bash_history_adapter.py` and `tests/security/test_shell_history_adapter_security.py`.
+
+## zsh history snapshot adapter (`firstparty.zsh-history`)
+
+`firstparty.zsh-history` is opt in and inactive unless it is explicitly listed in `sources` with `connector: "firstparty.zsh-history"` and a matching `kind: session`. Registering the adapter does not add it to any default source configuration. A configured history source is active by default; set `enabled: false` to keep it inactive. Never point the configured `root` at a live host shell-history location; pass an exported or copied snapshot directory.
+
+Supported layout (read-only):
+
+```text
+<root>/*.zsh_history
+```
+
+Read only top-level regular non-dot files ending in `.zsh_history`. Non-symlink dotfiles and other top-level regular files are ignored and never opened. Every top-level entry is inspected before dotfile skipping, so symlinks including dotfile symlinks are rejected; symlinked components in the configured root path or snapshot tree, path escapes, non-directory roots, unexpected top-level directories/non-regular entries, and unreadable paths fail closed with content-safe errors. The adapter rejects `reduction_policy` (config and collection) and supports only `mode=full_snapshot`.
+
+Options: `screening_preset`, `screening_permissive_acknowledged`, `mode` (only `full_snapshot`). Unknown options fail with `SOURCE_OPTION_UNSUPPORTED`.
+
+Record contract:
+- Physical lines are split on LF (a trailing CR is tolerated). A physical line ending in a backslash continues the record on the next line: the trailing backslash is removed and the joined newline is kept in the command, matching zsh escaped-newline/multiline behavior. A dangling continuation fails closed.
+- Before screening, record bytes are decoded at UTF-8 character boundaries. Raw valid UTF-8 (including multibyte characters containing continuation byte `0x83`) is preserved, and zsh metafied bytes (`0x83` followed by the original byte XOR `0x20`) are decoded safely, including when raw UTF-8 and metafied bytes are mixed in the same logical/multiline record. A trailing or malformed metafication marker or invalid UTF-8 fails closed with `ZSH_HISTORY_RECORD_INVALID`.
+- Extended history records use `: <start_epoch>:<elapsed>;<command>` with non-negative decimal epoch and elapsed values; malformed headers, timestamps, or out-of-range elapsed values fail closed. Start timestamps are converted to UTC ISO-8601; elapsed is validated but not projected. A line beginning with `: ` must be a valid extended record (documented limitation for commands beginning with that prefix).
+- Other non-empty logical lines are plain one-command-per-line records with null timestamps. Empty and whitespace-only records and empty extended commands are skipped. No exit status, working directory, or session boundary is invented.
+- One synthetic session is emitted per snapshot file. The session ID is an opaque deterministic SHA-256 of the relative filename, so filename values or tokens never appear raw in session IDs, URIs, identifiers, or session states; the screened turn title is `zsh / <relative-filename>`. Turn index is sequential (0-based) in file order. `summary` is empty and missing timestamps stay null.
+- Identifiers are `zsh_history_session`, `zsh_history_file` (opaque filename identity), and `zsh_history_line`. `source_revision` is the snapshot file SHA-256; `content_sha256` is deterministic over normalized `(timestamp, command)` records. Zero-command files emit a complete `SessionSourceState` with zero turns and the deterministic empty digest.
+- Tombstones are checked against the opaque session ID before payload parsing; tombstoned files are skipped, counted, and trigger `TOMBSTONED_SESSION_SKIPPED`. Limits enforce `limits.max_file_bytes`, `limits.max_documents_per_source`, and `limits.max_snapshot_records`; cancellation is checked during discovery, parsing, and emission.
+
+Reason codes: `ZSH_HISTORY_RECORD_INVALID`, `ZSH_HISTORY_LAYOUT_INVALID`. Warning: `TOMBSTONED_SESSION_SKIPPED`. Stats include `files_scanned`, `sessions`, `turns`, `tombstoned_sessions`, `screening_excluded_sessions`, `screening_preset`, `network_attempts`, and `required`. Synthetic fixtures live in `tests/integration/adapters/shell_history_fixtures.py` and tests in `test_zsh_history_adapter.py` and `tests/security/test_shell_history_adapter_security.py`.
 
 ## Planned first-party session adapters (completeness work)
 
