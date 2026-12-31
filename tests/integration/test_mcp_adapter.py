@@ -361,7 +361,7 @@ def test_unit_and_client_config_proposal_templates(repo_root: Path) -> None:
 
     hermes = (base / "hermes-mcp.proposed.yaml").read_text(encoding="utf-8")
     assert "http://127.0.0.1:8787/mcp" in hermes
-    assert "Authorization: Bearer " + "REPLACE_" + "WITH_OPERATOR_TOKEN" in hermes
+    assert "Authorization: Bearer " + "PLACEHOLDER_" + "OPERATOR_TOKEN" in hermes
     for tool in (
         "search_context",
         "kb_get_page",
@@ -374,12 +374,12 @@ def test_unit_and_client_config_proposal_templates(repo_root: Path) -> None:
     )
     server = cursor["mcpServers"]["unified-context"]
     assert server["url"] == "http://127.0.0.1:8787/mcp"
-    assert server["headers"]["Authorization"].startswith("Bearer REPLACE_")
+    assert server["headers"]["Authorization"].startswith("Bearer PLACEHOLDER_")
     token_template = json.loads(
         (base / "tokens.example.json").read_text(encoding="utf-8")
     )
     assert all(
-        entry["token"].startswith("REPLACE_")
+        entry["token"].startswith("PLACEHOLDER_")
         for entry in token_template["tokens"]
     )
     assert "0.0.0.0" not in json.dumps(cursor)

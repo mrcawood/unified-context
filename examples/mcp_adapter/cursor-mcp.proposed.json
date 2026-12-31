@@ -3,7 +3,7 @@
     "unified-context": {
       "url": "http://127.0.0.1:8787/mcp",
       "headers": {
-        "Authorization": "Bearer REPLACE_WITH_OPERATOR_TOKEN"
+        "Authorization": "Bearer PLACEHOLDER_OPERATOR_TOKEN"
       }
     }
   }

@@ -879,7 +879,7 @@ class OmpTranscriptAdapter(FirstPartyAdapter):
                     )
                 session_turns.append(
                     Turn(
-                        REDACTED,
+                        schema_version = TURN_SCHEMA_VERSION,
                         uri=turn_uri(
                             request.silo,
                             session_id,

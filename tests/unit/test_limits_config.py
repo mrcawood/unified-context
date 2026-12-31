@@ -51,7 +51,7 @@ def test_max_file_bytes_accepts_values_above_default_up_to_contract_maximum(
 
 def test_max_file_bytes_rejects_values_above_contract_maximum(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        LimitsConfig(REDACTED + 1)
+        LimitsConfig(max_file_bytes = CONTRACT_MAX_FILE_BYTES + 1)
     with pytest.raises(ValueError):
         load_config(_write_config(tmp_path, CONTRACT_MAX_FILE_BYTES + 1))
 

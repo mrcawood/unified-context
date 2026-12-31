@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import zipfile
 from typing import Mapping
 
 FIXED_ENV = {
@@ -185,9 +186,43 @@ def write_synthetic_corpus(root: Path) -> dict[str, object]:
     return manifest
 
 
+def write_raw_export_zip(root: Path) -> Path:
+    """Write a deterministic synthetic raw-export zip for fixture tests."""
+
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / "export.zip"
+    members = {
+        "conversations.json": json.dumps(
+            {
+                "marker": "SYNTHETIC_RAW_ZIP_MARKER",
+                "note": "synthetic raw export archive placeholder; never indexed",
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        "User Online Activity/activity.json": json.dumps(
+            {
+                "marker": "SYNTHETIC_RAW_ZIP_ONLINE_MARKER",
+                "note": "synthetic zip member placeholder",
+            },
+            sort_keys=True,
+        )
+        + "\n",
+    }
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, content.encode("utf-8"))
+    return target
+
+
 __all__ = [
     "FIXED_ENV",
     "create_duplicate_commit_repos",
     "create_two_commit_repo",
+    "write_raw_export_zip",
     "write_synthetic_corpus",
 ]

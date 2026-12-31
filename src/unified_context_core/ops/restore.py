@@ -178,7 +178,7 @@ class PostgresRestoreChecks:
         stdout, _present = verify_dump_list(
             dump_path,
             pg_restore=self.pg_restore,
-            REDACTED,
+            required_tables = REQUIRED_DUMP_TABLES,
             runner=self.runner,
         )
         return stdout

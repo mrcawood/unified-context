@@ -5,7 +5,7 @@ mcp_servers:
   unified-context:
     url: http://127.0.0.1:8787/mcp
     headers:
-      REDACTED
+      Authorization: Bearer PLACEHOLDER_OPERATOR_TOKEN
     tools:
       include:
         - search_context

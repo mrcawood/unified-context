@@ -17,6 +17,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from unified_context_core.conformance.fixtures.generator import (  # noqa: E402
+    create_duplicate_commit_repos,
+    write_raw_export_zip,
     write_synthetic_corpus,
 )
 from unified_context_core.conformance.runner import (  # noqa: E402
@@ -65,17 +67,19 @@ def synthetic_corpus(tmp_path_factory):
     return root
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _ensure_generated_fixtures():
+    write_raw_export_zip(ROOT / "conformance" / "fixtures" / "raw_chatgpt")
+
+
 @pytest.fixture(scope="session")
 def conformance_fixtures(tmp_path_factory):
     import shutil
-    import tarfile
 
     root = tmp_path_factory.mktemp("uc-fixtures")
     shutil.copytree(ROOT / "conformance" / "fixtures", root, dirs_exist_ok=True)
-    archive = root / "git" / "repos.tar.gz"
-    if archive.is_file():
-        with tarfile.open(archive, "r:gz") as tar:
-            tar.extractall(root / "git")
+    if not (root / "git" / "repo-one").is_dir():
+        create_duplicate_commit_repos(root / "git")
     return root
 
 

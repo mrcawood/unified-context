@@ -142,7 +142,7 @@ def test_strength_bands_and_bounded_snippet_sizes() -> None:
             score=100.0,
             body="E" * 900 + " EXACT-TAIL",
             is_identifier_hit=True,
-            matched_identifier="REDACTED",
+            matched_identifier="DOC-101",
         ),
         _hit("strong", strength="strong", score=10.0, body="S" * 900 + " STRONG-TAIL"),
         _hit("moderate", strength="moderate", score=9.0, body="M" * 900 + " MOD-TAIL"),
@@ -221,7 +221,7 @@ def test_single_strong_hit_suppresses_weak_tail() -> None:
             tier=1,
             score=5.0,
             is_identifier_hit=True,
-            matched_identifier="REDACTED",
+            matched_identifier="DOC-101",
         ),
         _hit("weak-1", strength="weak", score=0.1),
         _hit("weak-2", strength="weak", score=0.1),
@@ -343,7 +343,7 @@ def test_dossier_shows_uri_score_tier_excerpt_and_omission_hint() -> None:
             tier=1,
             score=12.5,
             is_identifier_hit=True,
-            matched_identifier="REDACTED",
+            matched_identifier="DOC-101",
             body="A" * 900 + " STRONG-TAIL-MARKER",
         ),
         _hit(
@@ -379,7 +379,7 @@ def test_dossier_shows_uri_score_tier_excerpt_and_omission_hint() -> None:
     assert "URI: ucdoc:v1:silo-a:kb:kb-main:strong.md" in dossier
     assert "Path: path/ucdoc:v1:silo-a:kb:kb-main:strong.md" in dossier
     assert "[tier 1, score 12.5000]" in dossier
-    assert "[Exact: REDACTED]" in dossier
+    assert "[Exact: DOC-101]" in dossier
     assert (
         "Presentation: verbosity 2 | shown 1 of 2; "
         "1 low-confidence results omitted; use verbosity 5 for more"
@@ -469,7 +469,7 @@ def test_default_anchor_window_finds_strong_hit_beyond_nominal_cap() -> None:
             tier=1,
             score=0.5,
             is_identifier_hit=True,
-            matched_identifier="REDACTED",
+            matched_identifier="DOC-101",
             body="anchor body",
         )
     )

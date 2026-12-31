@@ -100,7 +100,11 @@ class TombstoneReconciler:
 
     def generation_path(self, build_id: str) -> Path:
         if not build_id or any(
-            char not in "REDACTED._-"
+            char not in "abcdefghijklmnop"
+    "qrstuvwxyzABCDEF"
+    "GHIJKLMNOPQRSTUV"
+    "WXYZ0123456789._"
+    "-"
             for char in build_id
         ):
             raise ValueError("build ID is invalid")

@@ -2935,7 +2935,7 @@ def _wp07_make_turn(silo, session_id, index, marker):
         f"{silo}:{session_id}:{index}:{marker}".encode("utf-8")
     ).hexdigest()
     return Turn(
-        REDACTED,
+        schema_version = TURN_SCHEMA_VERSION,
         uri=turn_uri(silo, session_id, index),
         session_uri=session_uri(silo, session_id),
         silo=silo,

@@ -49,7 +49,11 @@ CACHE_METRICS: tuple[str, ...] = (
     "uc_cache_misses_total",
     "uc_cache_evictions_total",
 )
-_LABEL_SAFE = set("REDACTED._:-")
+_LABEL_SAFE = set("abcdefghijklmnop"
+    "qrstuvwxyzABCDEF"
+    "GHIJKLMNOPQRSTUV"
+    "WXYZ0123456789._"
+    ":-")
 
 
 def _now(now: str | datetime | None) -> str:

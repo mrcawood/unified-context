@@ -334,7 +334,7 @@ Never commit tokens or paste them into issue trackers.
 Validate and run the adapter:
 
 ```bash
-REDACTED.json
+ADAPTER_CONFIG="config/adapter.json"
 PYTHONPATH=src .venv/bin/python -m unified_context_core.adapter \
   --config "$ADAPTER_CONFIG" --check-config
 PYTHONPATH=src .venv/bin/python -m unified_context_core.adapter \

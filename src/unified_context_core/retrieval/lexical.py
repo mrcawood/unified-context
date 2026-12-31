@@ -254,7 +254,7 @@ def build_lexical_query(text: str, policy: object) -> LexicalQuery:
     )
     normalized = " ".join(text.split())
     return LexicalQuery(
-        REDACTED,
+        schema_version = LEXICAL_QUERY_SCHEMA_VERSION,
         normalized_text=normalized,
         terms=terms,
         phrases=phrases,
@@ -372,7 +372,7 @@ class PortableBM25Scorer:
         return ScorerDescriptor(
             id=PORTABLE_BM25,
             version=SCORER_VERSION,
-            REDACTED,
+            feature_schema_version = LEXICAL_FEATURE_SCHEMA_VERSION,
         )
 
     def score(
@@ -408,7 +408,7 @@ class SQLiteBM25Scorer:
         return ScorerDescriptor(
             id=SQLITE_BM25,
             version=SCORER_VERSION,
-            REDACTED,
+            feature_schema_version = LEXICAL_FEATURE_SCHEMA_VERSION,
         )
 
     def score(
@@ -450,7 +450,7 @@ class PostgresBM25Scorer:
         return ScorerDescriptor(
             id=POSTGRES_BM25,
             version=SCORER_VERSION,
-            REDACTED,
+            feature_schema_version = LEXICAL_FEATURE_SCHEMA_VERSION,
         )
 
     def score(

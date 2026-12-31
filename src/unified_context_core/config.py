@@ -1116,7 +1116,7 @@ def load_config(
             reason="CONFIG_FILE_UNSAFE",
         )
     data = _read_json(
-        resolved, field_name="config", REDACTED
+        resolved, field_name="config", max_bytes = CONFIG_FILE_MAX_BYTES
     )
     root = _mapping(data, "config")
     _reject_unknown(root, _TOP_LEVEL_FIELDS, "config")

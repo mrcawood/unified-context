@@ -62,7 +62,7 @@ class ExplicitBackendRegistry:
             )
         self._registrations[backend_id] = BackendRegistration(
             backend_id=backend_id,
-            REDACTED,
+            contract_version = BACKEND_CONTRACT_VERSION,
             factory=factory,
         )
 

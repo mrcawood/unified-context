@@ -36,3 +36,4 @@ htmlcov/
 
 conformance/fixtures/git/repo-one/
 conformance/fixtures/git/repo-two/
+conformance/fixtures/raw_chatgpt/export.zip

@@ -58,7 +58,11 @@ METRIC_FAMILIES: tuple[str, ...] = (
 )
 
 _LABEL_SAFE = set(
-    "REDACTED._:-"
+    "abcdefghijklmnop"
+    "qrstuvwxyzABCDEF"
+    "GHIJKLMNOPQRSTUV"
+    "WXYZ0123456789._"
+    ":-"
 )
 
 

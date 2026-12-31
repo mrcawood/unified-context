@@ -475,7 +475,7 @@ def metadata_for_plan(
         built_at=built_at,
         core_version=CORE_VERSION,
         contract_version=MCP_CONTRACT_VERSION,
-        REDACTED,
+        storage_schema_version = STORAGE_SCHEMA_VERSION,
         backend_id=str(getattr(config.index, "backend", "sqlite")),
         config_fingerprint=config_fingerprint,
         policy_fingerprint=policy_fingerprint,
@@ -483,7 +483,7 @@ def metadata_for_plan(
         document_count=len(documents),
         session_turn_count=len(turns),
         redaction_count=sum(document.redaction_count for document in documents),
-        REDACTED,
+        identity_map_version = IDENTITY_MAP_VERSION,
         retrieval_legs=RetrievalLegState(
             required=tuple(legs.required),
             optional=tuple(legs.optional),

@@ -41,7 +41,11 @@ EXTENSION_KIND_RE = re.compile(r"^x-[a-z0-9][a-z0-9._-]{0,60}$")
 CORE_KINDS = frozenset({"kb", "git", "workstream", "session"})
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _UNRESERVED = frozenset(
-    "REDACTED._~"
+    "ABCDEFGHIJKLMNOP"
+    "QRSTUVWXYZabcdef"
+    "ghijklmnopqrstuv"
+    "wxyz0123456789-."
+    "_~"
 )
 _PERCENT_RE = re.compile(r"^(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*$")
 

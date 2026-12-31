@@ -1179,7 +1179,7 @@ class ConversationArchiveConnector:
                             continue
                         conversation_turns.append(
                             Turn(
-                                REDACTED,
+                                schema_version = TURN_SCHEMA_VERSION,
                                 uri=turn_uri(
                                     request.silo, source_id, turn_id=turn_id
                                 ),

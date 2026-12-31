@@ -154,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dist", required=True, help="directory with built artifacts")
     parser.add_argument("--output", required=True, help="artifact directory to write")
     parser.add_argument("--source-commit", default=None)
-    parser.add_argument("--rollback-version", REDACTED)
+    parser.add_argument("--rollback-version", default = DEFAULT_ROLLBACK_VERSION)
     parser.add_argument("--test-report", default=None)
     parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args(argv)

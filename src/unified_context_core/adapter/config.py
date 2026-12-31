@@ -321,7 +321,7 @@ def load_adapter_config(path: str | Path) -> AdapterConfig:
     _secure_regular_file(
         target,
         field_name="adapter_config",
-        REDACTED,
+        max_bytes = ADAPTER_CONFIG_MAX_BYTES,
     )
     try:
         raw_bytes = target.read_bytes()

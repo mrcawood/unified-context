@@ -285,7 +285,7 @@ class TieredAuthorityPolicy:
         return PolicyDescriptor(
             policy_id=self.policy_id,
             version=self.version,
-            REDACTED,
+            schema_version = SCHEMA_VERSION,
             fingerprint=digest,
             parser_version="1.0.0",
             redactor_version="1.0.0",
@@ -486,7 +486,7 @@ class DataPolicyPack:
         return PolicyDescriptor(
             policy_id=self.policy_id,
             version=self.version,
-            REDACTED,
+            schema_version = SCHEMA_VERSION,
             fingerprint=fingerprint,
             parser_version=self.parser_version,
             redactor_version=self.redactor_version,

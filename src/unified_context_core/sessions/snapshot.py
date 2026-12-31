@@ -1020,7 +1020,7 @@ def write_v2_snapshot(
     digest = hashlib.sha256(body).hexdigest()
     header = SnapshotHeader(
         envelope=SNAPSHOT_ENVELOPE,
-        REDACTED,
+        schema_version = SNAPSHOT_SCHEMA_VERSION,
         snapshot_id=snapshot_id or str(uuid.uuid4()),
         silo=silo,
         producer_id=producer_id,

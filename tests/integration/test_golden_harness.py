@@ -239,7 +239,7 @@ def test_golden_run_cli_hybrid_degrades_without_vector_adapter(
 def test_route_classification_lexical_first() -> None:
     assert classify_query_route("anything", mode="lexical").route == "lexical"
     for text in (
-        "REDACTED autofs preflight",
+        "DOC-101 autofs preflight",
         "docs/decisions.md",
         "deadbeef1234",
         '"portable lexical contract"',
