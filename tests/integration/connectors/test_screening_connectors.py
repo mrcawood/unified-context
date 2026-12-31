@@ -15,7 +15,7 @@ from tests.session_support import (
     synthetic_conversations,
     write_archive,
     write_config,
-    write_d7,
+    write_citation_record,
     write_signing_key,
 )
 from unified_context_core.connectors.registry import collect_source
@@ -556,7 +556,7 @@ def test_archive_projection_permissive_build_and_screening_report_fields(
             "tombstones_path": str(tmp_path / "session" / "tombstones.json"),
         },
     )
-    d7 = write_d7(tmp_path / "d7.json")
+    citation_record = write_citation_record(tmp_path / "citation_record.json")
     key = write_signing_key(tmp_path / "keys")
     reduction = str(
         repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
@@ -570,7 +570,7 @@ def test_archive_projection_permissive_build_and_screening_report_fields(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         source_id="archive-main",
         synthetic_only=True,
         key_file=key,
@@ -584,7 +584,7 @@ def test_archive_projection_permissive_build_and_screening_report_fields(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="projection-permissive",
         authorize_reduction=True,
@@ -632,7 +632,7 @@ def test_archive_projection_strict_excludes_and_reports_screening(
             "tombstones_path": str(tmp_path / "session" / "tombstones.json"),
         },
     )
-    d7 = write_d7(tmp_path / "d7.json")
+    citation_record = write_citation_record(tmp_path / "citation_record.json")
     key = write_signing_key(tmp_path / "keys")
     reduction = str(
         repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
@@ -646,7 +646,7 @@ def test_archive_projection_strict_excludes_and_reports_screening(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         source_id="archive-main",
         synthetic_only=True,
         key_file=key,
@@ -661,7 +661,7 @@ def test_archive_projection_strict_excludes_and_reports_screening(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="projection-strict",
         authorize_reduction=True,

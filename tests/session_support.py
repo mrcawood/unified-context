@@ -281,7 +281,7 @@ def write_config(
     return path
 
 
-def write_d7(path: Path) -> Path:
+def write_citation_record(path: Path) -> Path:
     path.write_text(
         json.dumps(CITATION_FIXTURE, sort_keys=True, indent=2) + "\n", encoding="utf-8"
     )

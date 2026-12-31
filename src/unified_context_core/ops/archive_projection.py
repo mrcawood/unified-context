@@ -824,7 +824,7 @@ def _preflight(
     config: CoreConfig,
     policy: object,
     reduction_policy: object,
-    d7: Mapping[str, object],
+    citation_record: Mapping[str, object],
     archive_root: Path,
     source_id: str,
     expected_conversations: int | None,
@@ -949,7 +949,7 @@ def _preflight(
         "silo": projection_config.silo,
         "source_id": source_id,
         "archive": archive_summary,
-        "citation": dict(d7),
+        "citation": dict(citation_record),
         "citations": {
             "scheme": CITATION_REQUIRED_SCHEME,
             "manifest_path": MANIFEST_NAME,
@@ -1042,7 +1042,7 @@ def preflight_archive_projection(
     """Read-only preflight/dry-run of a canonical archive projection."""
 
     signing_key = _load_signing_key(key_file)
-    d7 = load_citation_decision(citation_record_path)
+    citation_record = load_citation_decision(citation_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     reduction_policy = load_reduction_rule_pack(reduction_policy_path)
@@ -1059,7 +1059,7 @@ def preflight_archive_projection(
         config=config,
         policy=policy,
         reduction_policy=reduction_policy,
-        d7=d7,
+        citation_record=citation_record,
         archive_root=archive,
         source_id=source_id,
         expected_conversations=expected_conversations,
@@ -1084,7 +1084,7 @@ def _build_generation(
     built_at: str,
     authorize_reduction: bool,
     tombstones_path: Path | None,
-    d7: Mapping[str, object],
+    citation_record: Mapping[str, object],
     signing_key: bytes,
     expected_conversations: int | None = None,
     expected_turns: int | None = None,
@@ -1282,7 +1282,7 @@ def _build_generation(
         "build_id": build_id,
         "built_at": built_at,
         "archive": archive_summary,
-        "citation": dict(d7),
+        "citation": dict(citation_record),
         "reduction": plan_payload,
         "projection": {
             "conversations_total": counts.get("canonical_conversations", len(records)),
@@ -1331,7 +1331,7 @@ def _build_generation(
         "silo": projection_config.silo,
         "source_id": source_id,
         "archive": archive_summary,
-        "citation": dict(d7),
+        "citation": dict(citation_record),
         "reduction": plan_payload,
         "projection": projection_payload["projection"],
         "screening": screening_report,
@@ -1381,7 +1381,7 @@ def build_archive_projection(
     """Build a deterministic reduced archive projection generation."""
 
     signing_key = _load_signing_key(key_file)
-    d7 = load_citation_decision(citation_record_path)
+    citation_record = load_citation_decision(citation_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     reduction_policy = load_reduction_rule_pack(reduction_policy_path)
@@ -1441,7 +1441,7 @@ def build_archive_projection(
         built_at=resolved_built_at,
         authorize_reduction=authorize_reduction,
         tombstones_path=tombstones_path,
-        d7=d7,
+        citation_record=citation_record,
         signing_key=signing_key,
         expected_conversations=expected_conversations,
         expected_turns=expected_turns,
@@ -1550,14 +1550,14 @@ def _verify_projection_generation(
             field_name="projection_manifest",
         )
     archive = manifest.get("archive")
-    d7 = manifest.get("citation")
+    citation_record = manifest.get("citation")
     if (
         not isinstance(archive, Mapping)
         or not isinstance(archive.get("manifest_sha256"), str)
         or _HEX64_RE.fullmatch(str(archive.get("manifest_sha256"))) is None
-        or not isinstance(d7, Mapping)
-        or not isinstance(d7.get("record_fingerprint"), str)
-        or _HEX64_RE.fullmatch(str(d7.get("record_fingerprint"))) is None
+        or not isinstance(citation_record, Mapping)
+        or not isinstance(citation_record.get("record_fingerprint"), str)
+        or _HEX64_RE.fullmatch(str(citation_record.get("record_fingerprint"))) is None
     ):
         raise _error(
             "PROJECTION_MANIFEST_INVALID",
@@ -1685,7 +1685,7 @@ def rollback_archive_generation(
     result = reconciler.activate(build_id, activation, rollback=True)
     status = str(result.activation_status or "")
     archive = manifest.get("archive")
-    d7 = manifest.get("citation")
+    citation_record = manifest.get("citation")
     generation = manifest.get("generation")
     report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
@@ -1704,7 +1704,7 @@ def rollback_archive_generation(
         "direct_activation_refused": result.direct_activation_refused,
         "refusal_code": result.refusal_code,
         "archive": archive if isinstance(archive, Mapping) else None,
-        "citation": d7 if isinstance(d7, Mapping) else None,
+        "citation": citation_record if isinstance(citation_record, Mapping) else None,
         "generation": generation if isinstance(generation, Mapping) else None,
         "generation_hash_verified": True,
         "verified_db_sha256": actual_sha,
@@ -1821,7 +1821,7 @@ def run_tombstone_canary(
 
     started = time.monotonic()
     signing_key = _load_signing_key(key_file)
-    d7 = load_citation_decision(citation_record_path)
+    citation_record = load_citation_decision(citation_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     reduction_policy = load_reduction_rule_pack(reduction_policy_path)
@@ -1892,7 +1892,7 @@ def run_tombstone_canary(
         built_at=resolved_built_at,
         authorize_reduction=authorize_reduction,
         tombstones_path=canary_tombstones,
-        d7=d7,
+        citation_record=citation_record,
         signing_key=signing_key,
         is_canary=True,
     )
@@ -1943,7 +1943,7 @@ def run_tombstone_canary(
         built_at=resolved_built_at,
         authorize_reduction=authorize_reduction,
         tombstones_path=canary_tombstones,
-        d7=d7,
+        citation_record=citation_record,
         signing_key=signing_key,
         is_canary=True,
     )
@@ -2025,7 +2025,7 @@ def run_tombstone_canary(
         "silo": silo,
         "source_id": source_id,
         "archive": archive_summary,
-        "citation": dict(d7),
+        "citation": dict(citation_record),
         "canary_session_id": selected,
         "canary_record_id": selected,
         "tombstone_key": list(tombstone.key),

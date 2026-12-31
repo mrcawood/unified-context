@@ -41,7 +41,7 @@ from tests.session_support import (
     synthetic_conversations,
     write_archive,
     write_config,
-    write_d7,
+    write_citation_record,
     write_signing_key,
 )
 
@@ -62,10 +62,10 @@ def _setup(
         shard_count=shard_count,
     )
     config = write_config(tmp_path)
-    d7 = write_d7(tmp_path / "d7.json")
+    citation_record = write_citation_record(tmp_path / "citation_record.json")
     reduction = repo_root / REDUCTION
     key = write_signing_key(tmp_path / "keys")
-    return archive, manifest, config, d7, reduction, key
+    return archive, manifest, config, citation_record, reduction, key
 
 
 def test_citation_decision_schema_and_example_are_validated(repo_root: Path, tmp_path: Path) -> None:
@@ -135,7 +135,7 @@ def test_archive_citation_parse_roundtrip_and_rejects_malformed() -> None:
 def test_preflight_is_read_only_and_reduces_synthetic_archive(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     before_archive = sorted(
         (path.relative_to(archive).as_posix(), path.stat().st_size)
         for path in archive.rglob("*")
@@ -146,7 +146,7 @@ def test_preflight_is_read_only_and_reduces_synthetic_archive(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         source_id="archive-main",
         expected_conversations=3,
         expected_turns=6,
@@ -209,7 +209,7 @@ def test_preflight_is_read_only_and_reduces_synthetic_archive(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         expected_conversations=99,
         expected_turns=6,
         key_file=key,
@@ -220,10 +220,10 @@ def test_preflight_is_read_only_and_reduces_synthetic_archive(
     assert mismatch["mutation"] is False
 
 
-def test_preflight_refuses_raw_export_and_missing_d7(
+def test_preflight_refuses_raw_export_and_missing_citation_record(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     with pytest.raises(CoreError) as excinfo:
         preflight_archive_projection(
             config,
@@ -244,7 +244,7 @@ def test_preflight_refuses_raw_export_and_missing_d7(
             config,
             archive_root=raw,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             key_file=key,
         )
     assert excinfo.value.reason == "RAW_EXPORT_REFUSED"
@@ -253,14 +253,14 @@ def test_preflight_refuses_raw_export_and_missing_d7(
 def test_build_produces_reduced_generation_with_citation_citations_no_leak(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     work = tmp_path / "work-build"
     with pytest.raises(CoreError) as excinfo:
         build_archive_projection(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             work_dir=work,
             build_id="projection-one",
             authorize_reduction=False,
@@ -274,7 +274,7 @@ def test_build_produces_reduced_generation_with_citation_citations_no_leak(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="projection-one",
         authorize_reduction=True,
@@ -361,14 +361,14 @@ def test_build_produces_reduced_generation_with_citation_citations_no_leak(
 def test_build_is_deterministic_and_rollback_drop_are_safe(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     work = tmp_path / "work-rollback"
     built_at = "2026-01-02T00:00:00+00:00"
     first = build_archive_projection(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="gen-a",
         authorize_reduction=True,
@@ -381,7 +381,7 @@ def test_build_is_deterministic_and_rollback_drop_are_safe(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="gen-b",
         authorize_reduction=True,
@@ -444,7 +444,7 @@ def test_build_is_deterministic_and_rollback_drop_are_safe(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="gen-b",
         authorize_reduction=True,
@@ -466,7 +466,7 @@ def test_build_is_deterministic_and_rollback_drop_are_safe(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=other_work,
         build_id="gen-a",
         authorize_reduction=True,
@@ -489,14 +489,14 @@ def test_build_is_deterministic_and_rollback_drop_are_safe(
 def test_tombstone_canary_passes_and_requires_isolated_workdir(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     work = tmp_path / "canary-work"
     with pytest.raises(CoreError) as excinfo:
         run_tombstone_canary(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             work_dir=work,
             authorize_reduction=False,
             key_file=key,
@@ -507,7 +507,7 @@ def test_tombstone_canary_passes_and_requires_isolated_workdir(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         authorize_reduction=True,
         canary_session_id="conv-eligible-001",
@@ -544,7 +544,7 @@ def test_tombstone_canary_passes_and_requires_isolated_workdir(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             work_dir=work,
             authorize_reduction=True,
             key_file=key,
@@ -557,7 +557,7 @@ def test_tombstone_canary_passes_and_requires_isolated_workdir(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             work_dir=fresh,
             authorize_reduction=True,
             canary_session_id="conv-excluded-003",
@@ -569,7 +569,7 @@ def test_tombstone_canary_passes_and_requires_isolated_workdir(
 def test_rollback_and_drop_require_projection_manifest(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     work = tmp_path / "work-no-gen"
     work.mkdir()
     with pytest.raises(CoreError) as excinfo:
@@ -591,7 +591,7 @@ def test_rollback_and_drop_require_projection_manifest(
 def test_rollback_refuses_swapped_or_reforged_generation_hash(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     work = tmp_path / "work-rollback-hash"
     built_at = "2026-01-02T00:00:00+00:00"
     for build_id in ("gen-a", "gen-b", "gen-c"):
@@ -599,7 +599,7 @@ def test_rollback_refuses_swapped_or_reforged_generation_hash(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             work_dir=work,
             build_id=build_id,
             authorize_reduction=True,
@@ -662,7 +662,7 @@ def test_rollback_refuses_swapped_or_reforged_generation_hash(
 def test_rollback_refuses_projection_manifest_digest_tamper(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     work = tmp_path / "work-rollback-digest"
     built_at = "2026-01-02T00:00:00+00:00"
     for build_id in ("gen-a", "gen-b"):
@@ -670,7 +670,7 @@ def test_rollback_refuses_projection_manifest_digest_tamper(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             work_dir=work,
             build_id=build_id,
             authorize_reduction=True,
@@ -697,7 +697,7 @@ def test_rollback_refuses_projection_manifest_digest_tamper(
 def test_rollback_refuses_tampered_projection_manifest_metadata(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     built_at = "2026-01-02T00:00:00+00:00"
     for mutation in (
         lambda payload: payload["generation"].__setitem__("projection_digest", "f" * 64),
@@ -710,7 +710,7 @@ def test_rollback_refuses_tampered_projection_manifest_metadata(
                 config,
                 archive_root=archive,
                 reduction_policy_path=reduction,
-                citation_record_path=d7,
+                citation_record_path=citation_record,
                 work_dir=work,
                 build_id=build_id,
                 authorize_reduction=True,
@@ -744,13 +744,13 @@ def test_rollback_refuses_tampered_projection_manifest_metadata(
 def test_archive_tools_require_private_signing_key(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     with pytest.raises(CoreError) as excinfo:
         preflight_archive_projection(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
         )
     assert excinfo.value.reason == "REPORT_SIGNING_KEY_REQUIRED"
 
@@ -761,7 +761,7 @@ def test_archive_tools_require_private_signing_key(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             key_file=loose,
         )
     assert excinfo.value.reason == "REPORT_SIGNING_KEY_PERMISSIONS_UNSAFE"
@@ -775,7 +775,7 @@ def test_archive_tools_require_private_signing_key(
             config,
             archive_root=archive,
             reduction_policy_path=reduction,
-            citation_record_path=d7,
+            citation_record_path=citation_record,
             key_file=link,
         )
     assert excinfo.value.reason == "REPORT_SIGNING_KEY_INVALID"
@@ -787,7 +787,7 @@ def test_archive_tools_require_private_signing_key(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         key_file=key,
     )
     assert report["status"] == "PASS"
@@ -797,7 +797,7 @@ def test_archive_tools_require_private_signing_key(
 def test_report_signing_key_owner_empty_and_mode_checks(
     repo_root: Path, tmp_path: Path, monkeypatch
 ) -> None:
-    archive, manifest, config, d7, reduction, key = _setup(repo_root, tmp_path)
+    archive, manifest, config, citation_record, reduction, key = _setup(repo_root, tmp_path)
     empty = tmp_path / "empty-key"
     empty.write_bytes(b"")
     os.chmod(empty, 0o600)

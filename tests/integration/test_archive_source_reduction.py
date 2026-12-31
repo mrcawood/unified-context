@@ -27,7 +27,7 @@ from tests.session_support import (
     synthetic_conversations,
     write_archive,
     write_config,
-    write_d7,
+    write_citation_record,
     write_signing_key,
 )
 
@@ -98,14 +98,14 @@ def test_reduced_connector_matches_archive_projection_filtering(
             "tombstones_path": str(tmp_path / "session" / "tombstones.json"),
         },
     )
-    d7 = write_d7(tmp_path / "d7.json")
+    citation_record = write_citation_record(tmp_path / "citation_record.json")
     key = write_signing_key(tmp_path / "keys")
     work = tmp_path / "projection-work"
     report = build_archive_projection(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="projection-one",
         authorize_reduction=True,

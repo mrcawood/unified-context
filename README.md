@@ -124,16 +124,21 @@ is tracked.
 Install the optional Postgres driver with
 `python -m pip install -e '.[postgres]'` when you need `builtin:postgres`.
 
-Copy the example config. Its three `sources[].root` values already point at
-`../conformance/fixtures/kb`, `../conformance/fixtures/git`, and
-`../conformance/fixtures/workstreams` relative to the config file directory
-(both `examples/` and `config/` are one level below the repository root), so
-the example works without edits. Leave those values in place for the synthetic
-corpus and change them only for real source directories:
+Build a temporary demo directory outside the repository so the clone stays
+clean, then copy the synthetic fixtures and example config into it. The example
+config's three `sources[].root` values (`../conformance/fixtures/kb`,
+`../conformance/fixtures/git`, and `../conformance/fixtures/workstreams`)
+resolve relative to the config file directory; under `$DEMO/config/` they point
+at the copied `$DEMO/conformance/` fixtures without edits. Leave them in place
+for the synthetic corpus and change them only for real source directories:
 
 ```bash
-mkdir -p config state/generations
-cp examples/config.example.json config/context.json
+DEMO="$(mktemp -d)"
+mkdir -p "$DEMO/config" "$DEMO/state/generations" "$DEMO/examples"
+cp -r conformance "$DEMO/conformance"
+cp -r examples/validation "$DEMO/examples/validation"
+cp examples/config.example.json "$DEMO/config/context.json"
+cd "$DEMO"
 ```
 
 The example sets `index.path` to
@@ -186,6 +191,13 @@ To serve the MCP surface over stdio for a client, run
 `python -m unified_context_core.cli serve --config config/context.json`
 (use `--json` to emit a content-safe `READY` line first). The process blocks
 reading MCP messages from stdin.
+
+Return to the repository root before running the test and conformance commands.
+`$DEMO` can be deleted when finished; nothing in it is tracked.
+
+```bash
+cd -
+```
 
 Run the committed test suite and conformance examples:
 

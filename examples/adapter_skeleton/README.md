@@ -15,7 +15,8 @@ the commands with `cd "$REPO"`):
 export UNIFIED_CONTEXT_ROOT="$PWD"
 cd examples/adapter_skeleton
 python -m venv venv
-venv/bin/python -m pip install --no-build-isolation -e ".[test]"
+venv/bin/python -m pip install --upgrade pip
+venv/bin/python -m pip install -e ".[test]"
 venv/bin/python -m pytest -q tests/test_smoke.py
 venv/bin/example-context-adapter-smoke --synthetic --json
 ```

@@ -326,14 +326,14 @@ def _archive_summary_valid(archive: object) -> bool:
     return True
 
 
-def _citation_summary_valid(d7: object) -> bool:
-    if not isinstance(d7, Mapping):
+def _citation_summary_valid(citation_record: object) -> bool:
+    if not isinstance(citation_record, Mapping):
         return False
-    if d7.get("decision_id") != CITATION_DECISION_ID or d7.get("status") != "ACCEPTED":
+    if citation_record.get("decision_id") != CITATION_DECISION_ID or citation_record.get("status") != "ACCEPTED":
         return False
-    if not _is_hex64(d7.get("record_fingerprint")):
+    if not _is_hex64(citation_record.get("record_fingerprint")):
         return False
-    recorded_at = d7.get("recorded_at")
+    recorded_at = citation_record.get("recorded_at")
     if not isinstance(recorded_at, str) or not recorded_at:
         return False
     try:
@@ -342,10 +342,10 @@ def _citation_summary_valid(d7: object) -> bool:
         return False
     if parsed.tzinfo is None:
         return False
-    recorder = d7.get("recorded_by")
+    recorder = citation_record.get("recorded_by")
     if not isinstance(recorder, str) or not recorder.strip():
         return False
-    scheme = d7.get("scheme")
+    scheme = citation_record.get("scheme")
     if not isinstance(scheme, list) or not all(
         isinstance(item, str) and item for item in scheme
     ):
@@ -356,9 +356,9 @@ def _citation_summary_valid(d7: object) -> bool:
         return False
     if any(item not in scheme for item in CITATION_REQUIRED_SCHEME):
         return False
-    if d7.get("citation_format") != CITATION_FORMAT:
+    if citation_record.get("citation_format") != CITATION_FORMAT:
         return False
-    if d7.get("content_safe") is not True:
+    if citation_record.get("content_safe") is not True:
         return False
     return True
 
@@ -876,8 +876,8 @@ def _validate_evidence_payload(
         _validate_rollback_evidence(payload, failures)
     elif name == "tombstone_canary":
         _validate_canary_evidence(payload, failures)
-    d7 = citation_raw if isinstance(citation_raw, Mapping) else None
-    return archive, d7, sorted(set(failures))
+    citation_record = citation_raw if isinstance(citation_raw, Mapping) else None
+    return archive, citation_record, sorted(set(failures))
 
 
 def evaluate_session_enablement_gates(
@@ -971,7 +971,7 @@ def evaluate_session_enablement_gates(
     )
     identities: dict[str, tuple[str | None, str | None]] = {}
     archives: dict[str, dict[str, object] | None] = {}
-    evidence_d7: dict[str, dict[str, object] | None] = {}
+    evidence_citation_record: dict[str, dict[str, object] | None] = {}
     report_fingerprints: dict[str, str | None] = {}
     all_evidence_passed = True
     for name, path, expected_kind, statuses, status_field in evidence_specs:
@@ -988,10 +988,10 @@ def evaluate_session_enablement_gates(
             gates[name] = _gate("FAIL", reason or f"{name.upper()}_INVALID")
             identities[name] = (None, None)
             archives[name] = None
-            evidence_d7[name] = None
+            evidence_citation_record[name] = None
             report_fingerprints[name] = None
             continue
-        archive, d7, failures = _validate_evidence_payload(
+        archive, citation_record, failures = _validate_evidence_payload(
             name,
             payload,
             citation_summary=citation_summary,
@@ -1007,15 +1007,15 @@ def evaluate_session_enablement_gates(
             )
             identities[name] = (None, None)
             archives[name] = None
-            evidence_d7[name] = None
+            evidence_citation_record[name] = None
             report_fingerprints[name] = None
             continue
-        assert archive is not None and d7 is not None
+        assert archive is not None and citation_record is not None
         manifest_sha = str(archive["manifest_sha256"])
-        citation_fp = str(d7["record_fingerprint"])
+        citation_fp = str(citation_record["record_fingerprint"])
         identities[name] = (manifest_sha, citation_fp)
         archives[name] = archive
-        evidence_d7[name] = d7
+        evidence_citation_record[name] = citation_record
         report_fingerprints[name] = str(payload[REPORT_FINGERPRINT_FIELD])
         gates[name] = _gate(
             "PASS",
@@ -1038,8 +1038,8 @@ def evaluate_session_enablement_gates(
         and len({_canonical_json(value) for value in archives.values()}) == 1
     )
     citation_consistent = (
-        all(value is not None for value in evidence_d7.values())
-        and len({_canonical_json(value) for value in evidence_d7.values()}) == 1
+        all(value is not None for value in evidence_citation_record.values())
+        and len({_canonical_json(value) for value in evidence_citation_record.values()}) == 1
     )
     consistent = (
         all_evidence_passed
@@ -1052,11 +1052,11 @@ def evaluate_session_enablement_gates(
     if citation_summary is not None and consistent:
         if citation_fps != {citation_summary["record_fingerprint"]}:
             consistent = False
-        if len({_canonical_json(value) for value in evidence_d7.values()}) == 1:
-            sample_d7 = next(
-                value for value in evidence_d7.values() if value is not None
+        if len({_canonical_json(value) for value in evidence_citation_record.values()}) == 1:
+            sample_citation_record = next(
+                value for value in evidence_citation_record.values() if value is not None
             )
-            if sample_d7 != citation_summary:
+            if sample_citation_record != citation_summary:
                 consistent = False
     if consistent:
         gates["archive_evidence_consistency"] = _gate(

@@ -49,7 +49,7 @@ from tests.session_support import (
     synthetic_conversations,
     write_archive,
     write_config,
-    write_d7,
+    write_citation_record,
     write_signing_key,
 )
 
@@ -118,14 +118,14 @@ def _make_evidence(
         shard_count=2,
     )
     config = write_config(tmp_path, sessions=sessions)
-    d7 = write_d7(tmp_path / "d7.json")
+    citation_record = write_citation_record(tmp_path / "citation_record.json")
     reduction = repo_root / REDUCTION
     key_file = write_signing_key(tmp_path / "keys")
     preflight = preflight_archive_projection(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         expected_conversations=3,
         expected_turns=6,
         synthetic_only=True,
@@ -137,7 +137,7 @@ def _make_evidence(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="gen-a",
         authorize_reduction=True,
@@ -150,7 +150,7 @@ def _make_evidence(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=work,
         build_id="gen-b",
         authorize_reduction=True,
@@ -170,7 +170,7 @@ def _make_evidence(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        citation_record_path=d7,
+        citation_record_path=citation_record,
         work_dir=tmp_path / "canary",
         authorize_reduction=True,
         canary_session_id="conv-eligible-001",
@@ -193,7 +193,7 @@ def _make_evidence(
         "archive": archive,
         "manifest": manifest,
         "config": config,
-        "citation": d7,
+        "citation": citation_record,
         "reduction": reduction,
         "key_file": key_file,
         "reports": reports,
@@ -259,7 +259,7 @@ def test_gate_blocks_without_erasure_or_waiver_and_on_evidence_mismatch(
         "ARCHIVE_EVIDENCE_MISMATCH"
     )
 
-    blocked_d7 = evaluate_session_enablement_gates(
+    blocked_citation_record = evaluate_session_enablement_gates(
         data["config"],
         citation_record_path=None,
         preflight_report_path=data["reports"]["preflight"],
@@ -268,8 +268,8 @@ def test_gate_blocks_without_erasure_or_waiver_and_on_evidence_mismatch(
         canary_report_path=data["reports"]["canary"],
         key_file=data["key_file"],
     )
-    assert blocked_d7["overall_status"] == "BLOCKED"
-    assert blocked_d7["gates"]["citation_record"]["status"] == "FAIL"
+    assert blocked_citation_record["overall_status"] == "BLOCKED"
+    assert blocked_citation_record["gates"]["citation_record"]["status"] == "FAIL"
 
 
 def test_gate_accepts_explicit_waiver_without_claiming_erasure_passed(
@@ -916,8 +916,8 @@ def test_gate_rejects_tampered_status_internals_and_fabricated_reports(
     fake_archive = fake_root / "archive"
     write_archive(fake_archive, records=synthetic_conversations(), shard_count=1)
     fake_config = write_config(fake_root)
-    fake_d7 = write_d7(fake_root / "d7.json")
-    citation_summary = load_citation_decision(fake_d7)
+    fake_citation_record = write_citation_record(fake_root / "citation_record.json")
+    citation_summary = load_citation_decision(fake_citation_record)
     fake_waiver = fake_root / "waiver.json"
     record_backup_erasure_waiver(
         fake_waiver,
@@ -971,7 +971,7 @@ def test_gate_rejects_tampered_status_internals_and_fabricated_reports(
     }
     fake_gate = evaluate_session_enablement_gates(
         fake_config,
-        citation_record_path=fake_d7,
+        citation_record_path=fake_citation_record,
         preflight_report_path=fake_paths["preflight"],
         projection_report_path=fake_paths["projection"],
         rollback_report_path=fake_paths["rollback"],
