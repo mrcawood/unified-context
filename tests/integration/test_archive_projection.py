@@ -79,7 +79,7 @@ def test_citation_decision_schema_and_example_are_validated(repo_root: Path, tmp
     assert excinfo.value.reason == "CITATION_RECORD_REQUIRED"
     for mutation, expected in (
         ({"status": "PROPOSED"}, "CITATION_RECORD_INVALID"),
-        ({"decision_id": "D8"}, "CITATION_RECORD_INVALID"),
+        ({"decision_id": "wrong-citation-decision"}, "CITATION_RECORD_INVALID"),
         ({"scheme": ["manifest_path", "record_id"]}, "CITATION_RECORD_INVALID"),
         ({"scheme": ["manifest_path", "shard_sha256", "record_id", "bogus"]}, "CITATION_RECORD_INVALID"),
         ({"scheme": ["manifest_path", "shard_sha256", "record_id", "record_id"]}, "CITATION_RECORD_INVALID"),

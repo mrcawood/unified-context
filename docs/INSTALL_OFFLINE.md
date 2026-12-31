@@ -70,6 +70,7 @@ checkout so `load_example()` resolves `conformance/fixtures`:
 ```bash
 export SOURCE=/path/to/unified-context-core-1.2.0
 export UNIFIED_CONTEXT_ROOT="$SOURCE"
+python3.14 "$SOURCE/scripts/setup_fixtures.py"
 python -m venv skeleton-venv
 skeleton-venv/bin/python -m pip install --no-index --find-links "$WHEELHOUSE" "setuptools>=68" wheel
 skeleton-venv/bin/python -m pip install --no-index --no-build-isolation --find-links "$WHEELHOUSE" "$SOURCE/examples/adapter_skeleton[test]"

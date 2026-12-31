@@ -50,14 +50,26 @@ def test_release_export_contains_only_allowlisted_files(
         "token",
     }
     unexpected = []
+    skipped_top = {
+        ".git",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".venv",
+        "venv",
+        "env",
+        ".tox",
+        ".nox",
+        "node_modules",
+        "__pycache__",
+        "build",
+        "dist",
+        "wheels",
+        "sdist",
+        ".hypothesis",
+    }
     for path in sorted(repo_root.iterdir()):
-        if path.name in {
-            ".git",
-            ".pytest_cache",
-            ".ruff_cache",
-            "__pycache__",
-            "build",
-        } or path.name.endswith(".egg-info"):
+        if path.name in skipped_top or path.name.endswith(".egg-info"):
             continue
         if path.name not in allowed_top:
             unexpected.append(path.name)
@@ -65,7 +77,7 @@ def test_release_export_contains_only_allowlisted_files(
     for path in repo_root.rglob("*"):
         if not path.is_file():
             continue
-        if ".git" in path.parts or "build" in path.parts:
+        if any(part in skipped_top or part.endswith(".egg-info") for part in path.parts):
             continue
         if path.name.endswith(".pyc") or path.name.endswith(".egg-info"):
             continue

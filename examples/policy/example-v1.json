@@ -10,10 +10,10 @@
     },
     {
       "match": {
-        "display_path_prefix": "phase-reports",
+        "display_path_prefix": "reports",
         "source_kind": "kb"
       },
-      "tier_id": "tier.phase_report"
+      "tier_id": "tier.report"
     },
     {
       "match": {
@@ -53,14 +53,14 @@
       "warning_code": "warning.normative_decision"
     },
     {
-      "epistemic_status": "status.phase_report",
-      "label": "Phase report",
-      "presentation_label": "label.phase_report",
+      "epistemic_status": "status.report",
+      "label": "Report",
+      "presentation_label": "label.report",
       "ranking_weight": 1.25,
       "session": false,
       "tier": 2,
-      "tier_id": "tier.phase_report",
-      "warning_code": "warning.phase_report"
+      "tier_id": "tier.report",
+      "warning_code": "warning.report"
     },
     {
       "epistemic_status": "status.working",
@@ -145,12 +145,8 @@
       "pattern": "\\bucturn:v1:[A-Za-z0-9:._~%=%-]+"
     },
     {
-      "kind": "decision",
-      "pattern": "\\bD[0-9]{3}\\b"
-    },
-    {
-      "kind": "open_question",
-      "pattern": "\\bQ[0-9]{3}\\b"
+      "kind": "reference",
+      "pattern": "\\bREF-[0-9]{3}\\b"
     },
     {
       "kind": "ticket",

@@ -43,13 +43,13 @@ def test_example_policy_pack_loads_with_all_required_sections(repo_root: Path) -
 def test_policy_pack_identifier_patterns_are_data_driven(repo_root: Path) -> None:
     pack = load_policy_pack(_pack_path(repo_root))
     identifiers = pack.extract_identifiers(
-        "See D999 and Q999 for TICKET-42 at "
+        "See REF-101 for TICKET-42 at "
         "ucdoc:v1:silo-a:kb:kb-main:decisions.md and "
         "ucsession:v1:silo-a:session-1 and "
         "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
     )
     kinds = {item.kind for item in identifiers}
-    assert {"decision", "open_question", "ticket", "document_uri", "session_uri", "commit"} <= kinds
+    assert {"reference", "ticket", "document_uri", "session_uri", "commit"} <= kinds
     commit = next(item for item in identifiers if item.kind == "commit")
     assert commit.value == "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
     assert pack.policy_id == "example-v1"
@@ -102,9 +102,9 @@ def test_policy_pack_authority_tiers_demote_sessions_and_preserve_warnings(
     assert decision.authority_tier == "tier.normative"
     assert decision.ranking_weight > 1.0
     phase = authority.annotate(
-        {"source_kind": "kb", "display_path": "phase-reports/p1.md"}, context
+        {"source_kind": "kb", "display_path": "reports/p1.md"}, context
     )
-    assert phase.authority_tier == "tier.phase_report"
+    assert phase.authority_tier == "tier.report"
     session = authority.annotate({"source_kind": "session"}, context)
     assert session.authority_tier == "tier.session"
     assert session.ranking_weight < 1.0

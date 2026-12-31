@@ -296,7 +296,7 @@ and tombstones, and ship synthetic fixtures.
 - `firstparty.hermes` (`kind: session`): Hermes JSONL session exports for user and assistant turns.
 - `firstparty.codex` (`kind: session`): Codex rollout JSONL files under `<root>/sessions` for supported CLI versions.
 - `firstparty.omp` (`kind: session`): omp session JSONL files under `<root>/agent/sessions/<project>/` for session format version 3.
-- `firstparty.hx` (`kind: session`): hx shell-history JSONL exports read from `hx export --format jsonl --all` (`schema_version` `1.0.0`), one screened turn per event with content-safe outcome summary.
+- `firstparty.hx` (`kind: session`): hx shell-history JSONL exports read from `hx export --format jsonl --all` (`schema_version` `1.0.0`), one screened turn per event with content-safe outcome summary; retained as a first-party source adapter.
 - `firstparty.bash-history` (`kind: session`): opt-in bash history snapshot adapter reading top-level `*.bash_history` files from a snapshot root.
 - `firstparty.zsh-history` (`kind: session`): opt-in zsh history snapshot adapter reading top-level `*.zsh_history` files from a snapshot root.
 

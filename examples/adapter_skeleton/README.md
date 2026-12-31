@@ -12,6 +12,8 @@ Run from the repository root (or set `REPO=/path/to/unified-context` and prefix
 the commands with `cd "$REPO"`):
 
 ```bash
+# From the repository root: generate the synthetic fixtures first.
+python3.14 scripts/setup_fixtures.py
 export UNIFIED_CONTEXT_ROOT="$PWD"
 cd examples/adapter_skeleton
 python -m venv venv
