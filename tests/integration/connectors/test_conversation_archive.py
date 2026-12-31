@@ -271,7 +271,7 @@ def test_fixture_projection_maps_sessions_turns_hashes_and_citations(
     assert f"canonical/conversations-000.jsonl#sha256={shard['sha256']}" in citation
     assert "record=archive-conv-001" in citation
     assert "turn=node-001-u1" in citation
-    # D7 helper has explicit fields and a round-trippable formatter.
+    # CITATION helper has explicit fields and a round-trippable formatter.
     helper = ArchiveCitation(
         manifest_path="manifest.json",
         manifest_sha256=manifest_sha256,
@@ -305,7 +305,7 @@ def test_revision_pin_tracks_manifest_sha256(repo_root: Path, tmp_path: Path) ->
     assert (
         second.session_states[0].source_revision == second_manifest_sha
     )
-    # The manifest sha256 is part of every fielded D7 citation.
+    # The manifest sha256 is part of every fielded archive citation.
     assert any(
         item.kind == "archive_citation"
         and f"manifest.json#sha256={second_manifest_sha}" in item.value

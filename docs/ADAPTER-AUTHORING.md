@@ -1,4 +1,4 @@
-# Authoring a Unified Context adapter (UC-R3)
+# Authoring a Unified Context adapter
 
 First-party adapters extend Unified Context with input formats that are not
 covered by the builtin connectors. They live in this repository and in the
@@ -6,20 +6,20 @@ same Python distribution as the core (`src/unified_context_adapters`) and use
 an explicit, closed registration table. No Python entry points, plugin
 directories, environment variables, or arbitrary module imports are inspected.
 
-UC-R3a ships two base adapters and one reference example, and UC-R3b through UC-R3d add the deployment-priority harness adapters:
+The repository ships the following first-party adapters:
 
 | Adapter ID | Source kind | Purpose |
 | --- | --- | --- |
 | `firstparty.kb` | `kb` | Reference adapter delegating to builtin Markdown KB behavior |
 | `firstparty.cursor` | `session` | Read-only Cursor agent-transcript projection |
-| `firstparty.hermes` | `session` | Read-only Hermes JSONL session-export projection (UC-R3b) |
-| `firstparty.codex` | `session` | Read-only Codex rollout JSONL projection (UC-R3c) |
-| `firstparty.omp` | `session` | Read-only omp session JSONL projection (UC-R3d) |
+| `firstparty.hermes` | `session` | Read-only Hermes JSONL session-export projection |
+| `firstparty.codex` | `session` | Read-only Codex rollout JSONL projection |
+| `firstparty.omp` | `session` | Read-only omp session JSONL projection |
 | `firstparty.hx` | `session` | Read-only hx shell-history JSONL export projection |
 | `firstparty.bash-history` | `session` | Opt-in read-only bash-history snapshot projection |
 | `firstparty.zsh-history` | `session` | Opt-in read-only zsh-history snapshot projection |
 
-First-party adapters for Claude and dsh are planned completeness work (`UC-R3e` and `UC-R3f`). They are not implemented or registered yet. Do not guess a live harness transcript schema or add a partial adapter before its source artifact and version decision is recorded; when a format is decided, implement it through the same contract described here.
+A Claude Code transcript adapter is planned completeness work. It is not implemented or registered yet. Do not guess a live harness transcript schema or add a partial adapter before its source artifact and version decision is recorded; when a format is decided, implement it through the same contract described here.
 
 ## Adapter lifecycle
 
@@ -466,14 +466,21 @@ Reason codes: `ZSH_HISTORY_RECORD_INVALID`, `ZSH_HISTORY_LAYOUT_INVALID`. Warnin
 
 ## Planned first-party session adapters (completeness work)
 
-The remaining first-party session adapters are open completeness work, tracked as UC-R3e and UC-R3f in `docs/ROADMAP.md`. Neither is implemented or registered. Each candidate layout below is a planning input, not a supported schema; the source artifact, version, projection, and exclusions must be decided and covered by synthetic fixtures before implementation.
+Claude Code transcript support is planned completeness work and is not
+implemented or registered. Each candidate layout below is a planning input,
+not a supported schema; the source artifact, version, projection, and
+exclusions must be decided and covered by synthetic fixtures before
+implementation.
 
-| Planned ID | Work package | Candidate read-only surface | Open decision |
-| --- | --- | --- | --- |
-| `firstparty.claude` | UC-R3e | `<claude-root>/projects/<encoded-project>/<session-id>.jsonl` Claude Code project transcripts | Verified root/export form and record schema from documented format and synthetic fixtures; no live-store inspection |
-| `firstparty.dsh` | UC-R3f | Container-persisted `DSH_HOME` state volume with session state and storages | Pinned pre-release DSH release and session format, operator-provided read-only export/snapshot contract, exclusion of settings/patch/credentials/telemetry/image state |
+| Planned ID | Candidate read-only surface | Open decision |
+| --- | --- | --- |
+| `firstparty.claude` | `<claude-root>/projects/<encoded-project>/<session-id>.jsonl` Claude Code project transcripts | Verified root/export form and record schema from documented format and synthetic fixtures; no live-store inspection |
 
-Do not inspect live harness storage to infer a schema, copy real transcripts into fixtures, or register a speculative adapter. When a decision lands, implement the adapter through this contract with synthetic fixtures, explicit registration, shared screening, tombstone handling, content-safe fail-closed diagnostics, and the read-only rules above. Planned completeness IDs are `firstparty.claude` and `firstparty.dsh`.
+Do not inspect live harness storage to infer a schema, copy real transcripts
+into fixtures, or register a speculative adapter. When a decision lands,
+implement the adapter through this contract with synthetic fixtures, explicit
+registration, shared screening, tombstone handling, content-safe fail-closed
+diagnostics, and the read-only rules above.
 
 ## Fixture and contract-test requirements
 
@@ -482,7 +489,7 @@ Do not inspect live harness storage to infer a schema, copy real transcripts int
   live service data into tests, fixtures, docs, or issues. Build runtime
   fixtures in temporary directories and keep committed fixtures minimal and
   clearly synthetic.
-- UC-R3a committed a synthetic tree under `conformance/fixtures/cursor/` and
+- The repository includes a synthetic tree under `conformance/fixtures/cursor/` and
   runtime builders in `tests/integration/adapters/cursor_fixtures.py`.
 - Minimum tests for a new adapter:
   - explicit registry resolution, duplicate registration, unknown connector

@@ -21,7 +21,7 @@ from tests.integration.adapters.shell_history_fixtures import (
     zsh_extended,
     zsh_metafied_line,
 )
-from tests.wp_h_support import write_config
+from tests.session_support import write_config
 from unified_context_adapters import ZshHistoryAdapter
 from unified_context_core.cli import main as cli_main
 from unified_context_core.config import load_config

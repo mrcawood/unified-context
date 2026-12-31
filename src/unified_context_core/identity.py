@@ -52,9 +52,6 @@ MAX_TURN_ID_CHARS = 2_048
 MAX_TURN_INDEX = 1_000_000
 MAX_ALIAS_CHARS = 8_192
 
-PRESERVED_SILO_IDS = ("wsl-devin", "tunas-devin")
-TRUST_DOMAIN_LABELS = frozenset({"dell", "homelab"})
-
 
 def _reject_controls(value: str, *, field_name: str) -> None:
     for char in value:
@@ -665,12 +662,10 @@ __all__ = [
     "MAX_TURN_ID_CHARS",
     "MAX_TURN_INDEX",
     "MAX_URI_CHARS",
-    "PRESERVED_SILO_IDS",
     "ParsedURI",
     "SessionURI",
     "SILO_RE",
     "TOKEN_RE",
-    "TRUST_DOMAIN_LABELS",
     "TurnURI",
     "decode_native_id",
     "document_uri",

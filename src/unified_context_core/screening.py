@@ -1,4 +1,4 @@
-"""Portable shared sensitivity screening engine and presets (UC-R2).
+"""Portable shared sensitivity screening engine and presets.
 
 The module owns one detector/redaction rule set shared by the generic policy,
 data-driven policy packs, connector normalization, conversation-archive turn

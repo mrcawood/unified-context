@@ -1,11 +1,11 @@
-"""Upstream MCP adapter for unified-context-core (WP-E).
+"""Loopback MCP adapter for unified-context-core.
 
-The adapter wraps the nine core MCP tools plus disposition-controlled
-compatibility aliases. It enforces loopback bearer verification, injects a
-backend-resolved reader, bounds request latency/errors, and writes a
-content-free structured audit.
+The adapter wraps the nine core MCP tools. It enforces loopback bearer
+verification, injects a backend-resolved reader, bounds request
+latency/errors, and writes a content-free structured audit.
 """
 
+from ..mcp.schemas import LEGACY_TOOL_NAMES, STRUCTURED_TOOL_NAMES
 from .asgi import BearerAuthMiddleware
 from .audit import StructuredAuditLog
 from .auth import AuthDecision, FileTokenAuthenticator
@@ -15,14 +15,9 @@ from .config import (
     load_adapter_config,
     validate_loopback_transport,
 )
-from .disposition import (
-    CORE_TOOL_NAMES,
-    INCUMBENT_TOOL_NAMES,
-    adapter_surface,
-    alias_map,
-    served_tool_names,
-)
 from .service import AdapterService, create_adapter_service
+
+CORE_TOOL_NAMES = tuple(LEGACY_TOOL_NAMES) + tuple(STRUCTURED_TOOL_NAMES)
 
 __all__ = [
     "AdapterConfig",
@@ -32,12 +27,8 @@ __all__ = [
     "BearerAuthMiddleware",
     "CORE_TOOL_NAMES",
     "FileTokenAuthenticator",
-    "INCUMBENT_TOOL_NAMES",
     "StructuredAuditLog",
-    "adapter_surface",
-    "alias_map",
     "create_adapter_service",
     "load_adapter_config",
-    "served_tool_names",
     "validate_loopback_transport",
 ]

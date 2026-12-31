@@ -1,0 +1,166 @@
+{
+  "content_class_rules": {
+    "code": {
+      "index_eligible": true,
+      "keywords": [
+        "```",
+        "def ",
+        "function ",
+        "traceback",
+        "error:",
+        "bash",
+        "yaml",
+        "python",
+        "sql",
+        "git "
+      ],
+      "tier": "T4_FULL_CLEAN"
+    },
+    "planning": {
+      "index_eligible": true,
+      "keywords": [
+        "roadmap",
+        "workstream",
+        "acceptance",
+        "checklist",
+        "decision",
+        "architecture"
+      ],
+      "tier": "T3_MY_TEXT"
+    }
+  },
+  "default_artifact_class": "artifact.conversation",
+  "default_content_class": "content.stub",
+  "default_eligible": false,
+  "default_reasons": [
+    "reason.single_turn_or_empty"
+  ],
+  "default_risk_class": "risk.medium",
+  "description": "ChatGPT conversation-archive relevance reduction rule pack. Sensitivity and risk matching are handled by the shared screening engine; this pack retains relevance reduction only and applies to canonical conversation-archive records.",
+  "indexing_rules": {
+    "embed_tiers": [
+      "T3_MY_TEXT",
+      "T4_FULL_CLEAN"
+    ],
+    "exclude_quarantined": true
+  },
+  "kind": "reduction-rules",
+  "policy_id": "chatgpt-default-v1",
+  "realm": "personal",
+  "rules": [
+    {
+      "artifact_class": "artifact.conversation",
+      "conditions": [
+        {
+          "field": "has_code",
+          "op": "gte",
+          "value": 1
+        },
+        {
+          "field": "turn_count",
+          "op": "gte",
+          "value": 2
+        }
+      ],
+      "content_class": "content.code",
+      "id": "chatgpt_code_conversation",
+      "index_eligible": true,
+      "reasons": [
+        "reason.code_conversation"
+      ],
+      "risk_class": "risk.low"
+    },
+    {
+      "artifact_class": "artifact.conversation",
+      "conditions": [
+        {
+          "field": "user_chars",
+          "op": "gte",
+          "value": 200
+        },
+        {
+          "field": "turn_count",
+          "op": "gte",
+          "value": 2
+        }
+      ],
+      "content_class": "content.planning",
+      "id": "chatgpt_authored_conversation",
+      "index_eligible": true,
+      "reasons": [
+        "reason.authored_conversation"
+      ],
+      "risk_class": "risk.low"
+    },
+    {
+      "artifact_class": "artifact.conversation",
+      "conditions": [
+        {
+          "field": "turn_count",
+          "op": "gte",
+          "value": 2
+        },
+        {
+          "field": "user_chars",
+          "op": "gte",
+          "value": 40
+        }
+      ],
+      "content_class": "content.short_exchange",
+      "id": "chatgpt_short_exchange",
+      "index_eligible": false,
+      "reasons": [
+        "reason.short_exchange"
+      ],
+      "risk_class": "risk.medium"
+    },
+    {
+      "artifact_class": "artifact.conversation",
+      "conditions": [
+        {
+          "field": "source_kind",
+          "op": "always",
+          "value": true
+        }
+      ],
+      "content_class": "content.stub",
+      "id": "chatgpt_default",
+      "index_eligible": false,
+      "reasons": [
+        "reason.single_turn_or_empty"
+      ],
+      "risk_class": "risk.medium"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "sensitivity": "EXAMPLE_CONFIG",
+  "source": "chatgpt_export",
+  "thresholds": {
+    "max_conversation_bytes": 10485760,
+    "min_short_user_chars": 40,
+    "min_user_chars": 200
+  },
+  "tier_mapping_rules": [
+    {
+      "index_eligible": true,
+      "reason": "code_conversation",
+      "tier": "T4_FULL_CLEAN"
+    },
+    {
+      "index_eligible": true,
+      "reason": "authored_conversation",
+      "tier": "T3_MY_TEXT"
+    },
+    {
+      "index_eligible": false,
+      "reason": "short_exchange",
+      "tier": "T2_BODY_STUB"
+    },
+    {
+      "index_eligible": false,
+      "reason": "single_turn_or_empty",
+      "tier": "T1_METADATA_STUB"
+    }
+  ],
+  "version": "1.0.0"
+}

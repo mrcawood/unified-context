@@ -1,8 +1,8 @@
 """Explicit storage backend registry.
 
-No backend is discovered from installed entry points.  WP-01 registers the
+No backend is discovered from installed entry points.  The explicit registry
 ``sqlite`` identifier and its factory; the SQLite implementation itself is
-owned by WP-03.
+owned by the storage layer.
 """
 
 from __future__ import annotations
@@ -83,17 +83,17 @@ class ExplicitBackendRegistry:
 
 
 def builtin_sqlite_factory(*args: Any, **kwargs: Any) -> tuple[Any, ...]:
-    """Construct the WP-03 SQLite backend through the explicit registry.
+    """Construct the SQLite backend through the explicit registry.
 
     Resolving the backend remains side-effect free.  The no-argument call is
-    intentionally not a usable backend: WP-01's contract test asserts that a
+    intentionally not a usable backend: the contract test asserts that a
     bare factory invocation cannot create or open storage.  Callers must pass
     the validated config (and may pass ``policy``/``work_dir``/``clock``).
     """
 
     if not args and not kwargs:
         raise NotImplementedError(
-            "builtin:sqlite requires a validated config; WP-01 only provides "
+            "builtin:sqlite requires a validated config; the contract layer provides "
             "the explicit registry contract"
         )
     config = kwargs.get("config")

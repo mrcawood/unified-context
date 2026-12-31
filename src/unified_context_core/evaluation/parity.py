@@ -77,7 +77,7 @@ def _new_capability_check(
     if status != "OK":
         return {
             "status": "NOT_RUN",
-            "reason": str(status or "PENDING_WP_C"),
+            "reason": str(status or "PENDING_SESSION_FIXTURES"),
             "criteria": "absolute_no_incumbent_parity",
         }
     if not _new_capability_complete(summary):
@@ -524,7 +524,7 @@ def evaluate_parity(
         else:
             status = "PASS"
         if checks["new_capability_absolute"].get("status") == "NOT_RUN":
-            reasons.append("new_capability_absolute:PENDING_WP_C")
+            reasons.append("new_capability_absolute:PENDING_SESSION_FIXTURES")
     return {
         "schema_version": PARITY_SCHEMA_VERSION,
         "comparison": "incumbent-parity-v1",
@@ -664,7 +664,7 @@ def dual_run_status(records: Sequence[Mapping[str, Any]]) -> dict[str, object]:
     """Summarize a dual-run ledger against the 14-day / 200-query threshold.
 
     Only records from passing runs at a satisfied derived or production scale
-    count toward readiness.  Shadow retirement requires 14 distinct calendar
+    count toward readiness.  Shadow evaluation requires 14 distinct calendar
     days, not a sparse span between two runs.
     """
 
@@ -714,8 +714,8 @@ def dual_run_status(records: Sequence[Mapping[str, Any]]) -> dict[str, object]:
         "required_queries": DUAL_RUN_QUERIES,
         "days_satisfied": days_satisfied,
         "queries_satisfied": queries_satisfied,
-        "wp_d_dual_run_ready": days_satisfied or queries_satisfied,
-        "retirement_shadow_days_satisfied": days_satisfied,
+        "dual_run_ready": days_satisfied or queries_satisfied,
+        "shadow_days_satisfied": days_satisfied,
     }
 
 

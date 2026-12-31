@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.wp_h_support import write_config
+from tests.session_support import write_config
 from unified_context_adapters.kb import KnowledgeBaseReferenceAdapter
 from unified_context_core.config import load_config
 from unified_context_core.connectors.markdown_kb import MarkdownKBConnector

@@ -1,6 +1,6 @@
 """Per-source build planning for storage generations.
 
-``BuildPlanner`` is the storage-facing wrapper around the WP-02
+``BuildPlanner`` is the storage-facing wrapper around the
 ``plan_build`` transition.  It keeps the complete per-source mode map, the
 combined ``PrunePlan``, and the exact restore-gate coverage requirement.  A
 full snapshot is authoritative only for its own declared coverage; a delta

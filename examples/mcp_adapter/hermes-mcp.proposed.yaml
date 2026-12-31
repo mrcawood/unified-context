@@ -1,0 +1,19 @@
+# Example MCP client entry for the Unified Context adapter.
+# Apply only after the adapter is verified on loopback. Replace the placeholder
+# with a token from your operator token file; never commit the resolved value.
+mcp_servers:
+  unified-context:
+    url: http://127.0.0.1:8787/mcp
+    headers:
+      REDACTED
+    tools:
+      include:
+        - search_context
+        - kb_get_page
+        - workstream_get
+        - session_get
+        - context_capabilities_v1
+        - context_health_v1
+        - context_search_v1
+        - context_get_document_v1
+        - context_get_session_v1

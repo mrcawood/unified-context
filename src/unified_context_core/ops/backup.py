@@ -363,7 +363,7 @@ def stage_for_restic(
 ) -> StageResult:
     """Stage the dump plus manifest and optionally run the portable restic backup.
 
-    ``run_backup=False`` performs staging only (for an external REDACTED
+    ``run_backup=False`` performs staging only (for an external
     sync/restic script).  An existing staging directory is never chmodded.
     """
 
@@ -448,7 +448,7 @@ def tag_snapshot(
     repository: str | None = None,
     runner: CommandRunner = _default_runner,
 ) -> dict[str, object]:
-    """Update REDACTED restic snapshot tags explicitly."""
+    """Update restic snapshot tags explicitly."""
 
     argv = build_restic_tag_command(
         snapshot_id, add=add, remove=remove, restic=restic, repository=repository

@@ -1,0 +1,22 @@
+{
+  "audit": {
+    "content": false,
+    "path": "../logs/uc-mcp-audit.jsonl"
+  },
+  "auth": {
+    "realm": "unified-context",
+    "token_file": "../operator-tokens/mcp-tokens.json"
+  },
+  "backend_registry": "builtin:sqlite",
+  "core_config": "../config.example.json",
+  "limits": {
+    "max_request_bytes": 1048576,
+    "request_timeout_ms": 10000
+  },
+  "schema_version": "1.0.0",
+  "transport": {
+    "bind_address": "127.0.0.1",
+    "mode": "loopback",
+    "port": 8787
+  }
+}

@@ -1,0 +1,49 @@
+TEXT ONLY — session enablement fragment for the config.
+Applied by after archive readiness, the archive citation decision record,
+projection/rollback/tombstone-canary gates, and either a working backup
+erasure adapter or an explicit recorded operator waiver. This file ships as
+text only; sessions remain disabled (`sessions.enabled=false`) until the
+gates and operator approval pass.
+
+The machine-readable equivalent for `ops session-enablement apply --settings`
+is `examples/session/session-enablement.json`.
+
+  "sessions": {
+    "enabled": true,
+    "authorized_silos": ["silo-a"],
+    "authorized_producers": [
+      {
+        "silo": "silo-a",
+        "source_instance": "session-main",
+        "producer_id": "session-producer"
+      }
+    ],
+    "legacy_v1_producers": [],
+    "snapshots_dir": "session/snapshots",
+    "tombstones_path": "session/tombstones.jsonl",
+    "retention_days": 90,
+    "backup_adapter": null,
+    "backup_adapter_options": {},
+    "allow_unqualified_legacy_lookup": false,
+    "allow_unversioned_remote": false
+  }
+
+Gate note: with `backup_adapter: null`, managed backup erasure reports
+`UNSUPPORTED/UNVERIFIED`. requires a working erasure adapter (for
+example `backup_adapter: "local.session-backup"` with
+`backup_adapter_options.root` pointing at the private backup mirror
+directory) or an explicit recorded operator waiver (`ops erasure-waiver
+record --decision WAIVE_BACKUP_ERASURE --acknowledge-unsupported`). The
+waiver records `erasure_status: UNSUPPORTED` and `erasure_passed: false`;
+documented UNSUPPORTED is not a passed gate.
+
+Do not edit the live config by hand. Use
+`ops session-enablement gates`, then `ops session-enablement approve` with
+`--wp-e-parity-verified`, then `ops session-enablement apply` to write a
+validated config file; each of these and every archive/waiver/probe command
+requires `--key-file` pointing at the operator-owned HMAC signing key file
+(mode 0600/0400, regular non-symlink, owner-only; never commit or print it).
+Rollback: use `ops session-enablement rollback` or the
+fragment in `config.sessions-rollback.txt` (set `sessions.enabled` false),
+install the validated file, and restart the MCP service; keep the existing
+index generation.

@@ -1,0 +1,7 @@
+[
+  {
+    "id": "synthetic-session-1",
+    "query": "portable context handoff",
+    "target_session": "sess-synthetic"
+  }
+]

@@ -2,7 +2,7 @@
 
 The adapter config is portable and secret-free: it points at a core config, a
 runtime token file, an optional audit log, and loopback transport settings.
-No token value, homelab path, or endpoint is embedded in core code.
+No token value, private path, or endpoint is embedded in core code.
 """
 
 from __future__ import annotations
@@ -29,17 +29,12 @@ _TOP_LEVEL_FIELDS = frozenset(
         "auth",
         "limits",
         "audit",
-        "tools",
     }
 )
 _TRANSPORT_FIELDS = frozenset({"mode", "bind_address", "port"})
 _AUTH_FIELDS = frozenset({"token_file", "realm"})
 _LIMITS_FIELDS = frozenset({"request_timeout_ms", "max_request_bytes"})
 _AUDIT_FIELDS = frozenset({"path", "content"})
-_TOOLS_FIELDS = frozenset(
-    {"aliases", "enable_session_inventory_alias"}
-)
-
 
 def _fail(
     message: str,
@@ -174,12 +169,6 @@ class AdapterAudit:
 
 
 @dataclass(frozen=True)
-class AdapterTools:
-    aliases: bool = True
-    enable_session_inventory_alias: bool = False
-
-
-@dataclass(frozen=True)
 class AdapterConfig:
     core_config: Path
     token_file: Path
@@ -188,7 +177,6 @@ class AdapterConfig:
     auth: AdapterAuth | None = None
     limits: AdapterLimits = field(default_factory=AdapterLimits)
     audit: AdapterAudit = field(default_factory=AdapterAudit)
-    tools: AdapterTools = field(default_factory=AdapterTools)
     config_path: Path | None = None
 
     def public_dict(self) -> dict[str, object]:
@@ -207,12 +195,6 @@ class AdapterConfig:
             "audit": {
                 "enabled": self.audit.path is not None,
                 "content": self.audit.content,
-            },
-            "tools": {
-                "aliases": self.tools.aliases,
-                "enable_session_inventory_alias": (
-                    self.tools.enable_session_inventory_alias
-                ),
             },
         }
 
@@ -332,20 +314,6 @@ def _parse_audit(raw: object, *, base: Path) -> AdapterAudit:
     return AdapterAudit(path=path, content=False)
 
 
-def _parse_tools(raw: object) -> AdapterTools:
-    if raw is None:
-        raw = {}
-    data = _mapping(raw, "tools")
-    _reject_unknown(data, _TOOLS_FIELDS, "tools")
-    return AdapterTools(
-        aliases=_boolean(data.get("aliases", True), "tools.aliases"),
-        enable_session_inventory_alias=_boolean(
-            data.get("enable_session_inventory_alias", False),
-            "tools.enable_session_inventory_alias",
-        ),
-    )
-
-
 def load_adapter_config(path: str | Path) -> AdapterConfig:
     """Load and validate an adapter config without opening an index or socket."""
 
@@ -408,7 +376,6 @@ def load_adapter_config(path: str | Path) -> AdapterConfig:
         auth=auth,
         limits=_parse_limits(data.get("limits")),
         audit=_parse_audit(data.get("audit"), base=base),
-        tools=_parse_tools(data.get("tools")),
         config_path=resolved,
     )
 
@@ -420,7 +387,6 @@ __all__ = [
     "AdapterAuth",
     "AdapterConfig",
     "AdapterLimits",
-    "AdapterTools",
     "AdapterTransport",
     "load_adapter_config",
     "validate_loopback_transport",

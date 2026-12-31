@@ -1,11 +1,11 @@
-"""Production archive projection tooling (WP-H; repository/offline scope).
+"""Archive projection tooling (repository/offline scope).
 
 This module implements the operator-gated canonical archive projection path:
 
-* D7 decision validation (manifest path, shard sha256, record identifier);
+* archive citation decision validation (manifest path, shard sha256, record identifier);
 * preflight/dry-run (no writes) over a ``conversation-archive-v1`` archive;
 * reduced projection build into a side-by-side SQLite generation with a
-  content-free projection manifest and resolution-ready D7 citations;
+  content-free projection manifest and resolution-ready archive citations;
 * deterministic build (fixed clock/``built_at``), rollback, and drop helpers;
 * isolated tombstone canary check (baseline -> tombstone -> filtered ->
   rollback through tombstone reconciliation).
@@ -77,17 +77,17 @@ DROP_KIND = "archive-projection-drop"
 CANARY_KIND = "archive-projection-tombstone-canary"
 PROJECTION_MANIFEST_KIND = "archive-projection-manifest"
 PROJECTION_MANIFEST_NAME = "projection.json"
-D7_KIND = "archive-d7-decision"
-D7_DECISION_ID = "D7"
-D7_REQUIRED_SCHEME = ("manifest_path", "shard_sha256", "record_id")
-D7_ALLOWED_SCHEME = frozenset(
+CITATION_KIND = "archive-citation-decision"
+CITATION_DECISION_ID = "archive-citation"
+CITATION_REQUIRED_SCHEME = ("manifest_path", "shard_sha256", "record_id")
+CITATION_ALLOWED_SCHEME = frozenset(
     {"manifest_path", "shard_sha256", "record_id", "shard_path", "turn_id"}
 )
-D7_CITATION_FORMAT = (
+CITATION_FORMAT = (
     "manifest_path#sha256=<manifest_sha256>;"
     "shard_path#sha256=<shard_sha256>;record=<record_id>;turn=<turn_id>"
 )
-D7_FUTURE_SKEW_SECONDS = 300
+CITATION_FUTURE_SKEW_SECONDS = 300
 REPORT_FINGERPRINT_FIELD = "report_fingerprint"
 MANIFEST_FINGERPRINT_FIELD = "manifest_fingerprint"
 CANARY_CHECK_NAMES = frozenset(
@@ -198,63 +198,63 @@ def _read_json_object(path: str | Path, *, label: str, reason: str) -> dict[str,
     return payload
 
 
-def validate_d7_decision(
+def validate_citation_decision(
     payload: object,
     *,
     now: datetime | str | None = None,
 ) -> dict[str, object]:
-    """Validate a recorded D7 archive citation decision."""
+    """Validate a recorded archive citation decision."""
 
     if not isinstance(payload, Mapping):
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision record must be an object",
-            field_name="d7_record",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision record must be an object",
+            field_name="citation_record",
         )
     if payload.get("schema_version") != SCHEMA_VERSION:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision record schema is unsupported",
-            field_name="d7_record.schema_version",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision record schema is unsupported",
+            field_name="citation_record.schema_version",
         )
-    if payload.get("kind") != D7_KIND:
+    if payload.get("kind") != CITATION_KIND:
         raise _error(
-            "D7_RECORD_INVALID",
-            "document is not a D7 decision record",
-            field_name="d7_record.kind",
+            "CITATION_RECORD_INVALID",
+            "document is not a archive citation decision record",
+            field_name="citation_record.kind",
         )
-    if payload.get("decision_id") != D7_DECISION_ID:
+    if payload.get("decision_id") != CITATION_DECISION_ID:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision id is invalid",
-            field_name="d7_record.decision_id",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision id is invalid",
+            field_name="citation_record.decision_id",
         )
     if payload.get("status") != "ACCEPTED":
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision must be recorded as ACCEPTED",
-            field_name="d7_record.status",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision must be recorded as ACCEPTED",
+            field_name="citation_record.status",
         )
     recorded_at = payload.get("recorded_at")
     if not isinstance(recorded_at, str) or not recorded_at:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision recorded_at is required",
-            field_name="d7_record.recorded_at",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision recorded_at is required",
+            field_name="citation_record.recorded_at",
         )
     try:
         parsed_recorded = datetime.fromisoformat(recorded_at)
     except ValueError:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision recorded_at is invalid",
-            field_name="d7_record.recorded_at",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision recorded_at is invalid",
+            field_name="citation_record.recorded_at",
         ) from None
     if parsed_recorded.tzinfo is None:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision recorded_at must include timezone",
-            field_name="d7_record.recorded_at",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision recorded_at must include timezone",
+            field_name="citation_record.recorded_at",
         )
     if now is None:
         current = _utc_now()
@@ -263,81 +263,81 @@ def validate_d7_decision(
             current = datetime.fromisoformat(now)
         except ValueError:
             raise _error(
-                "D7_RECORD_INVALID",
-                "D7 clock value is invalid",
-                field_name="d7_record.recorded_at",
+                "CITATION_RECORD_INVALID",
+                "CITATION clock value is invalid",
+                field_name="citation_record.recorded_at",
             ) from None
         if current.tzinfo is None:
             raise _error(
-                "D7_RECORD_INVALID",
-                "D7 clock value must include timezone",
-                field_name="d7_record.recorded_at",
+                "CITATION_RECORD_INVALID",
+                "CITATION clock value must include timezone",
+                field_name="citation_record.recorded_at",
             )
     elif isinstance(now, datetime):
         current = now
         if current.tzinfo is None:
             raise _error(
-                "D7_RECORD_INVALID",
-                "D7 clock value must include timezone",
-                field_name="d7_record.recorded_at",
+                "CITATION_RECORD_INVALID",
+                "CITATION clock value must include timezone",
+                field_name="citation_record.recorded_at",
             )
     else:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 clock value is invalid",
-            field_name="d7_record.recorded_at",
+            "CITATION_RECORD_INVALID",
+            "CITATION clock value is invalid",
+            field_name="citation_record.recorded_at",
         )
     if parsed_recorded.astimezone(timezone.utc) > (
         current.astimezone(timezone.utc)
-        + timedelta(seconds=D7_FUTURE_SKEW_SECONDS)
+        + timedelta(seconds=CITATION_FUTURE_SKEW_SECONDS)
     ):
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision recorded_at is in the future",
-            field_name="d7_record.recorded_at",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision recorded_at is in the future",
+            field_name="citation_record.recorded_at",
         )
     scheme = payload.get("scheme")
     if not isinstance(scheme, list) or not all(
         isinstance(item, str) and item for item in scheme
     ):
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision scheme must be an array of field names",
-            field_name="d7_record.scheme",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision scheme must be an array of field names",
+            field_name="citation_record.scheme",
         )
     if len(set(scheme)) != len(scheme):
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision scheme contains duplicate fields",
-            field_name="d7_record.scheme",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision scheme contains duplicate fields",
+            field_name="citation_record.scheme",
         )
-    unknown_scheme = sorted(set(scheme) - D7_ALLOWED_SCHEME)
+    unknown_scheme = sorted(set(scheme) - CITATION_ALLOWED_SCHEME)
     if unknown_scheme:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision scheme contains unsupported fields",
-            field_name="d7_record.scheme",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision scheme contains unsupported fields",
+            field_name="citation_record.scheme",
         )
-    missing = [item for item in D7_REQUIRED_SCHEME if item not in scheme]
+    missing = [item for item in CITATION_REQUIRED_SCHEME if item not in scheme]
     if missing:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 citation scheme is incomplete",
-            field_name="d7_record.scheme",
+            "CITATION_RECORD_INVALID",
+            "archive citation scheme is incomplete",
+            field_name="citation_record.scheme",
         )
     citation_format = payload.get("citation_format")
-    if citation_format != D7_CITATION_FORMAT:
+    if citation_format != CITATION_FORMAT:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 citation format is invalid",
-            field_name="d7_record.citation_format",
+            "CITATION_RECORD_INVALID",
+            "archive citation format is invalid",
+            field_name="citation_record.citation_format",
         )
     operator = payload.get("recorded_by")
     if not isinstance(operator, str) or not operator.strip():
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision recorder is invalid",
-            field_name="d7_record.recorded_by",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision recorder is invalid",
+            field_name="citation_record.recorded_by",
         )
     body = {
         key: value
@@ -348,12 +348,12 @@ def validate_d7_decision(
     supplied = payload.get("record_fingerprint")
     if supplied is not None and supplied != fingerprint:
         raise _error(
-            "D7_RECORD_INVALID",
-            "D7 decision record fingerprint does not match",
-            field_name="d7_record.record_fingerprint",
+            "CITATION_RECORD_INVALID",
+            "archive citation decision record fingerprint does not match",
+            field_name="citation_record.record_fingerprint",
         )
     return {
-        "decision_id": D7_DECISION_ID,
+        "decision_id": CITATION_DECISION_ID,
         "status": "ACCEPTED",
         "recorded_at": parsed_recorded.astimezone(timezone.utc)
         .replace(microsecond=0)
@@ -366,21 +366,21 @@ def validate_d7_decision(
     }
 
 
-def load_d7_decision(
+def load_citation_decision(
     path: str | Path | None,
     *,
     now: datetime | str | None = None,
 ) -> dict[str, object]:
     if path is None:
         raise _error(
-            "D7_RECORD_REQUIRED",
-            "D7 archive citation decision record is required before projection",
-            field_name="d7_record",
+            "CITATION_RECORD_REQUIRED",
+            "archive citation decision record is required before projection",
+            field_name="citation_record",
         )
     payload = _read_json_object(
-        path, label="d7_record", reason="D7_RECORD_INVALID"
+        path, label="citation_record", reason="CITATION_RECORD_INVALID"
     )
-    return validate_d7_decision(payload, now=now)
+    return validate_citation_decision(payload, now=now)
 
 
 def _resolve_policy(config: CoreConfig) -> object:
@@ -686,7 +686,7 @@ def _citation_manifest(
         if not isinstance(citation_value, str):
             raise _error(
                 "ARCHIVE_CITATION_INVALID",
-                "projected turn is missing a D7 archive citation",
+                "projected turn is missing a archive citation",
                 field_name="citations",
             )
         try:
@@ -694,7 +694,7 @@ def _citation_manifest(
         except ValueError:
             raise _error(
                 "ARCHIVE_CITATION_INVALID",
-                "projected turn has an invalid D7 archive citation",
+                "projected turn has an invalid archive citation",
                 field_name="citations",
             ) from None
         if (
@@ -704,21 +704,21 @@ def _citation_manifest(
         ):
             raise _error(
                 "ARCHIVE_CITATION_INVALID",
-                "projected turn D7 archive citation does not match the archive manifest",
+                "projected turn archive citation does not match the archive manifest",
                 field_name="citations",
             )
         turn_id = getattr(turn, "turn_id", None)
         if citation.turn_id is not None and citation.turn_id != turn_id:
             raise _error(
                 "ARCHIVE_CITATION_INVALID",
-                "projected turn D7 archive citation turn id mismatch",
+                "projected turn archive citation turn id mismatch",
                 field_name="citations",
             )
         declared = shard_hashes.get(citation.shard_path)
         if declared is None or declared != citation.shard_sha256:
             raise _error(
                 "ARCHIVE_CITATION_INVALID",
-                "projected turn D7 archive citation shard hash mismatch",
+                "projected turn archive citation shard hash mismatch",
                 field_name="citations",
             )
         entry = records.get(citation.record_id)
@@ -738,7 +738,7 @@ def _citation_manifest(
         ):
             raise _error(
                 "ARCHIVE_CITATION_INVALID",
-                "archive record spans multiple D7 shards",
+                "archive record spans multiple CITATION shards",
                 field_name="citations",
             )
         turn_ids = entry["turn_ids"]
@@ -949,9 +949,9 @@ def _preflight(
         "silo": projection_config.silo,
         "source_id": source_id,
         "archive": archive_summary,
-        "d7": dict(d7),
+        "citation": dict(d7),
         "citations": {
-            "scheme": D7_REQUIRED_SCHEME,
+            "scheme": CITATION_REQUIRED_SCHEME,
             "manifest_path": MANIFEST_NAME,
             "manifest_sha256": manifest_sha256,
             "shard_count": len(shards),
@@ -1032,7 +1032,7 @@ def preflight_archive_projection(
     *,
     archive_root: str | Path,
     reduction_policy_path: str | Path,
-    d7_record_path: str | Path,
+    citation_record_path: str | Path,
     source_id: str = "archive-main",
     expected_conversations: int | None = None,
     expected_turns: int | None = None,
@@ -1042,7 +1042,7 @@ def preflight_archive_projection(
     """Read-only preflight/dry-run of a canonical archive projection."""
 
     signing_key = _load_signing_key(key_file)
-    d7 = load_d7_decision(d7_record_path)
+    d7 = load_citation_decision(citation_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     reduction_policy = load_reduction_rule_pack(reduction_policy_path)
@@ -1282,7 +1282,7 @@ def _build_generation(
         "build_id": build_id,
         "built_at": built_at,
         "archive": archive_summary,
-        "d7": dict(d7),
+        "citation": dict(d7),
         "reduction": plan_payload,
         "projection": {
             "conversations_total": counts.get("canonical_conversations", len(records)),
@@ -1331,7 +1331,7 @@ def _build_generation(
         "silo": projection_config.silo,
         "source_id": source_id,
         "archive": archive_summary,
-        "d7": dict(d7),
+        "citation": dict(d7),
         "reduction": plan_payload,
         "projection": projection_payload["projection"],
         "screening": screening_report,
@@ -1366,7 +1366,7 @@ def build_archive_projection(
     *,
     archive_root: str | Path,
     reduction_policy_path: str | Path,
-    d7_record_path: str | Path,
+    citation_record_path: str | Path,
     work_dir: str | Path,
     build_id: str,
     authorize_reduction: bool = False,
@@ -1381,7 +1381,7 @@ def build_archive_projection(
     """Build a deterministic reduced archive projection generation."""
 
     signing_key = _load_signing_key(key_file)
-    d7 = load_d7_decision(d7_record_path)
+    d7 = load_citation_decision(citation_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     reduction_policy = load_reduction_rule_pack(reduction_policy_path)
@@ -1517,7 +1517,7 @@ def _verify_projection_generation(
     *,
     signing_key: bytes,
 ) -> tuple[dict[str, object], Path, str]:
-    """Verify projection manifest archive/D7 binding and generation hash."""
+    """Verify projection manifest archive/CITATION binding and generation hash."""
 
     generation_meta = manifest.get("generation")
     if not isinstance(generation_meta, Mapping):
@@ -1550,7 +1550,7 @@ def _verify_projection_generation(
             field_name="projection_manifest",
         )
     archive = manifest.get("archive")
-    d7 = manifest.get("d7")
+    d7 = manifest.get("citation")
     if (
         not isinstance(archive, Mapping)
         or not isinstance(archive.get("manifest_sha256"), str)
@@ -1561,7 +1561,7 @@ def _verify_projection_generation(
     ):
         raise _error(
             "PROJECTION_MANIFEST_INVALID",
-            "archive projection manifest archive/D7 binding is invalid",
+            "archive projection manifest archive/CITATION binding is invalid",
             field_name="projection_manifest",
         )
     generation_dir = work_dir / "generations" / build_id
@@ -1685,7 +1685,7 @@ def rollback_archive_generation(
     result = reconciler.activate(build_id, activation, rollback=True)
     status = str(result.activation_status or "")
     archive = manifest.get("archive")
-    d7 = manifest.get("d7")
+    d7 = manifest.get("citation")
     generation = manifest.get("generation")
     report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
@@ -1704,7 +1704,7 @@ def rollback_archive_generation(
         "direct_activation_refused": result.direct_activation_refused,
         "refusal_code": result.refusal_code,
         "archive": archive if isinstance(archive, Mapping) else None,
-        "d7": d7 if isinstance(d7, Mapping) else None,
+        "citation": d7 if isinstance(d7, Mapping) else None,
         "generation": generation if isinstance(generation, Mapping) else None,
         "generation_hash_verified": True,
         "verified_db_sha256": actual_sha,
@@ -1791,7 +1791,7 @@ def drop_archive_generation(
         "db_sha256": actual_sha,
         "projection_digest": generation_meta.get("projection_digest"),
         "archive": manifest.get("archive"),
-        "d7": manifest.get("d7"),
+        "citation": manifest.get("citation"),
         "content_safe": True,
         "synthetic_only": bool(synthetic_only),
     }
@@ -1804,7 +1804,7 @@ def run_tombstone_canary(
     *,
     archive_root: str | Path,
     reduction_policy_path: str | Path,
-    d7_record_path: str | Path,
+    citation_record_path: str | Path,
     work_dir: str | Path,
     authorize_reduction: bool = False,
     canary_session_id: str | None = None,
@@ -1821,7 +1821,7 @@ def run_tombstone_canary(
 
     started = time.monotonic()
     signing_key = _load_signing_key(key_file)
-    d7 = load_d7_decision(d7_record_path)
+    d7 = load_citation_decision(citation_record_path)
     config = load_config(config_path).config
     policy = _resolve_policy(config)
     reduction_policy = load_reduction_rule_pack(reduction_policy_path)
@@ -2025,7 +2025,7 @@ def run_tombstone_canary(
         "silo": silo,
         "source_id": source_id,
         "archive": archive_summary,
-        "d7": dict(d7),
+        "citation": dict(d7),
         "canary_session_id": selected,
         "canary_record_id": selected,
         "tombstone_key": list(tombstone.key),
@@ -2099,10 +2099,10 @@ __all__ = [
     "BUILD_KIND",
     "CANARY_CHECK_NAMES",
     "CANARY_KIND",
-    "D7_ALLOWED_SCHEME",
-    "D7_CITATION_FORMAT",
-    "D7_KIND",
-    "D7_REQUIRED_SCHEME",
+    "CITATION_ALLOWED_SCHEME",
+    "CITATION_FORMAT",
+    "CITATION_KIND",
+    "CITATION_REQUIRED_SCHEME",
     "DROP_KIND",
     "PREFLIGHT_KIND",
     "PROJECTION_MANIFEST_KIND",
@@ -2112,9 +2112,9 @@ __all__ = [
     "FixedClock",
     "build_archive_projection",
     "drop_archive_generation",
-    "load_d7_decision",
+    "load_citation_decision",
     "preflight_archive_projection",
     "rollback_archive_generation",
     "run_tombstone_canary",
-    "validate_d7_decision",
+    "validate_citation_decision",
 ]

@@ -1,4 +1,4 @@
-"""WP-I end-to-end canary prune using a produced restore receipt."""
+"""end-to-end canary prune using a produced restore receipt."""
 
 from __future__ import annotations
 

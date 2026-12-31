@@ -1,0 +1,74 @@
+{
+  "config_version": "1.0.0",
+  "default_policy_ref": "default",
+  "index": {
+    "backend": "sqlite",
+    "backend_options": {},
+    "busy_timeout_ms": 5000,
+    "expected_schema_major": 3,
+    "path": "../index/context_index.db",
+    "retain_previous": 1
+  },
+  "limits": {
+    "default_limit": 5,
+    "max_limit": 50
+  },
+  "policy_scopes": {
+    "default": {
+      "builtin": "generic-v1",
+      "fail_closed": true,
+      "retrieval_legs": {
+        "optional": [],
+        "required": [
+          "lexical"
+        ]
+      }
+    }
+  },
+  "reduction": {
+    "dry_run": true,
+    "enabled": false,
+    "max_reason_samples": 0
+  },
+  "runtime": {
+    "allow_source_sync": false,
+    "log_content": false,
+    "read_only": true,
+    "transport": {
+      "mode": "stdio"
+    }
+  },
+  "sessions": {
+    "enabled": false
+  },
+  "silo": "silo-a",
+  "sources": [
+    {
+      "connector": "builtin",
+      "enabled": true,
+      "id": "kb-main",
+      "kind": "kb",
+      "options": {},
+      "required": true,
+      "root": "../conformance/fixtures/kb"
+    },
+    {
+      "connector": "builtin",
+      "enabled": true,
+      "id": "git-main",
+      "kind": "git",
+      "options": {},
+      "required": true,
+      "root": "../conformance/fixtures/git"
+    },
+    {
+      "connector": "builtin",
+      "enabled": true,
+      "id": "workstreams-main",
+      "kind": "workstream",
+      "options": {},
+      "required": true,
+      "root": "../conformance/fixtures/workstreams"
+    }
+  ]
+}

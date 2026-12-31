@@ -1,4 +1,4 @@
-"""Offline tests for process-local retrieval caches (WP-2)."""
+"""Offline tests for process-local retrieval caches."""
 
 from __future__ import annotations
 

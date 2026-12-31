@@ -1,4 +1,4 @@
-"""Explicit first-party adapter contract for Unified Context (UC-R3).
+"""Explicit first-party adapter contract for Unified Context.
 
 An adapter is a read-only connector that lives in this repository and this
 Python distribution.  Adapters are registered explicitly by

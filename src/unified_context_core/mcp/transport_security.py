@@ -126,7 +126,7 @@ def validate_transport_security(
     transport: TransportConfig,
     *,
     authn_resolver: object = None,
-    handover: bool = False,
+    strict_profile: bool = False,
     socket_factory: object = None,
 ) -> ValidatedTransport:
     """Validate the complete transport matrix without creating a socket.
@@ -137,10 +137,10 @@ def validate_transport_security(
 
     del socket_factory
     validate_transport_matrix(transport)
-    if handover and transport.audit_content:
+    if strict_profile and transport.audit_content:
         raise _transport_error(
-            "raw-content audit is forbidden in handover profiles",
-            "HANDOVER_AUDIT_CONTENT",
+            "raw-content audit is forbidden in strict profiles",
+            "STRICT_AUDIT_CONTENT",
         )
     if transport.audit_content and transport.audit_retention_days is None:
         raise _transport_error(

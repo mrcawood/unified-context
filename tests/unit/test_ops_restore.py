@@ -1,4 +1,4 @@
-"""WP-I restore receipt producer/validator, tamper, renewal and drill tests."""
+"""restore receipt producer/validator, tamper, renewal and drill tests."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def _produce(tmp_path: Path, adapter: _Adapter | None = None, **overrides):
         "restore_target": "synthetic-restore-target",
         "owner": "synthetic-owner",
         "covered_store_ids": ["context-index"],
-        "covered_realm_ids": ["homelab"],
+        "covered_realm_ids": ["silo-a"],
         "receipts_dir": receipts,
         "adapter": adapter or _Adapter(),
         "verified_at": NOW,
@@ -140,7 +140,7 @@ def test_receipt_contains_every_schema_field_from_real_dump(
     assert payload["store_checks"] == [
         {
             "store_id": "context-index",
-            "realm_id": "homelab",
+            "realm_id": "silo-a",
             "document_count": 5,
             "chunk_count": 9,
             "integrity_check": "PASS",
@@ -155,7 +155,7 @@ def test_receipt_contains_every_schema_field_from_real_dump(
     outcome = RestoreReceiptValidator(restore_receipts_dir=tmp_path / "receipts").validate(
         loaded,
         ("context-index",),
-        ("homelab",),
+        ("silo-a",),
         BUILD,
         NOW,
     )
@@ -172,7 +172,7 @@ def test_producer_fails_closed_on_checks_hash_and_schema(tmp_path: Path) -> None
             restore_target="target",
             owner="owner",
             covered_store_ids=["context-index"],
-            covered_realm_ids=["homelab"],
+            covered_realm_ids=["silo-a"],
             receipts_dir=receipts,
             adapter=_Adapter(RestoreCheckResult("FAIL", "PASS", 1, 1, BUILD, True)),
             verified_at=NOW,
@@ -187,7 +187,7 @@ def test_producer_fails_closed_on_checks_hash_and_schema(tmp_path: Path) -> None
             restore_target="target",
             owner="owner",
             covered_store_ids=["context-index"],
-            covered_realm_ids=["homelab"],
+            covered_realm_ids=["silo-a"],
             receipts_dir=receipts,
             adapter=_Adapter(RestoreCheckResult("PASS", "FAIL", 1, 1, BUILD, True)),
             verified_at=NOW,
@@ -284,7 +284,7 @@ def test_tampered_receipt_is_rejected_after_signature_and_filename_binding(
     coherent.chmod(0o600)
     loaded = validator.load(coherent)
     outcome = validator.validate(
-        loaded, ("context-index",), ("homelab",), "victim-build", NOW
+        loaded, ("context-index",), ("silo-a",), "victim-build", NOW
     )
     assert outcome.status == "BLOCKED_RESTORE_FAILURE"
     assert "RESTORE_RECEIPT_SIGNATURE_INVALID" in outcome.reason_codes
@@ -297,7 +297,7 @@ def test_tampered_receipt_is_rejected_after_signature_and_filename_binding(
     renamed.chmod(0o600)
     renamed_loaded = validator.load(renamed)
     renamed_outcome = validator.validate(
-        renamed_loaded, ("context-index",), ("homelab",), BUILD, NOW
+        renamed_loaded, ("context-index",), ("silo-a",), BUILD, NOW
     )
     assert renamed_outcome.status == "BLOCKED_RESTORE_FAILURE"
 
@@ -312,7 +312,7 @@ def test_tampered_receipt_is_rejected_after_signature_and_filename_binding(
     signed_outcome = key_validator.validate(
         key_validator.load(signed.path),
         ("context-index",),
-        ("homelab",),
+        ("silo-a",),
         BUILD,
         NOW,
     )
@@ -320,7 +320,7 @@ def test_tampered_receipt_is_rejected_after_signature_and_filename_binding(
     no_key_outcome = validator.validate(
         validator.load(signed.path),
         ("context-index",),
-        ("homelab",),
+        ("silo-a",),
         BUILD,
         NOW,
     )
@@ -336,7 +336,7 @@ def test_tampered_receipt_is_rejected_after_signature_and_filename_binding(
     blocked = key_validator.validate(
         key_validator.load(coherent_file),
         ("context-index",),
-        ("homelab",),
+        ("silo-a",),
         "victim-build",
         NOW,
     )
@@ -369,7 +369,7 @@ def test_tampered_receipt_is_rejected_after_signature_and_filename_binding(
             restore_target="synthetic-restore-target",
             owner="synthetic-owner",
             covered_store_ids=["context-index"],
-            covered_realm_ids=["homelab"],
+            covered_realm_ids=["silo-a"],
             receipts_dir=tmp_path / "receipts",
             adapter=_Adapter(),
             verified_at=NOW,
@@ -386,7 +386,7 @@ def test_expiry_and_renewal_reverify_dump(tmp_path: Path) -> None:
         path,
         receipts_dir=tmp_path / "receipts",
         required_store_ids=["context-index"],
-        required_realm_ids=["homelab"],
+        required_realm_ids=["silo-a"],
         source_build_id=BUILD,
         now="2026-01-03T00:00:00+00:00",
     )
@@ -410,7 +410,7 @@ def test_expiry_and_renewal_reverify_dump(tmp_path: Path) -> None:
         renewed.path,
         receipts_dir=tmp_path / "receipts",
         required_store_ids=["context-index"],
-        required_realm_ids=["homelab"],
+        required_realm_ids=["silo-a"],
         source_build_id=BUILD,
         now="2026-01-03T00:00:00+00:00",
     )
@@ -586,7 +586,7 @@ def test_restore_drill_is_non_destructive_and_always_drops(tmp_path: Path) -> No
         run_restore_drill(
             dump,
             production_database="rag",
-            reserved_databases=("rag", "rag_homelab", "rag_personal"),
+            reserved_databases=("rag", "rag_shared", "rag_personal"),
             runner=runner,
         )
     assert excinfo.value.reason == "DATABASE_NOT_DEDICATED"

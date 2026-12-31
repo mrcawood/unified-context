@@ -1,4 +1,4 @@
-"""Unified-context operations package (WP-I)."""
+"""Unified-context operations package."""
 
 from . import backup, index_cycle, metrics, reduction_review, restore, webhook
 

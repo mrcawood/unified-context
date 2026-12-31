@@ -14,7 +14,7 @@ Mapping (U-02 resolution):
   record ``content_hash``, verified against the canonical turn content;
 * no legacy ``session://`` alias is emitted;
 * the manifest sha256 is the revision pin recorded in the source state
-  watermark/checkpoint and in each D7 archive citation.
+  watermark/checkpoint and in each archive citation.
 
 All failures are fail-closed :class:`CoreError` values with sanitized
 messages and stable reason codes.
@@ -126,7 +126,7 @@ class ArchiveShard:
 
 @dataclass(frozen=True)
 class ArchiveCitation:
-    """D7 archive citation: manifest path, shard sha256, record identifier.
+    """archive citation: manifest path, shard sha256, record identifier.
 
     The manifest path is archive-relative (``manifest.json`` by default), not
     a host path, so core stays silo-portable.
@@ -179,7 +179,7 @@ class ArchiveCitation:
 
     @classmethod
     def parse(cls, text: str) -> "ArchiveCitation":
-        """Parse the canonical D7 citation form emitted by this connector.
+        """Parse the canonical archive citation form emitted by this connector.
 
         All path/identifier fields reject the citation separators (``;``,
         ``=``, ``#``) and control characters, so the form is unambiguous.

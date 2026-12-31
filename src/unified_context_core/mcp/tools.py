@@ -1,7 +1,7 @@
 """Transport-independent MCP tool implementations.
 
 The functions in this module are the single implementation used by the core
-stdio server and by the thin Dell adapter facade.  They never open an index in
+stdio server and by the thin adapter facade.  They never open an index in
 write mode, never read adapter environment variables, and never construct a
 listener.
 """

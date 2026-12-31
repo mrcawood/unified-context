@@ -1,4 +1,4 @@
-"""Keyed authentication for WP-H evidence, gate, and approval artifacts.
+"""Keyed authentication for archive evidence, gate, and approval artifacts.
 
 Archive evidence reports, projection manifests, gate reports, approvals,
 backup-adapter probes, and erasure waivers are authenticated with

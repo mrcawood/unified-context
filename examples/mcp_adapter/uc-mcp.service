@@ -1,0 +1,22 @@
+[Unit]
+Description=Unified Context MCP adapter (loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+# Operator substitutes @UC_PYTHON@ and @UC_ADAPTER_CONFIG@ at install time.
+# The adapter validates the config bind address and rejects anything except
+# loopback (127.0.0.1 or ::1); the unit never sets an interface address.
+ExecStart=@UC_PYTHON@ -m unified_context_core.adapter --config @UC_ADAPTER_CONFIG@
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=default.target

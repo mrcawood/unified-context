@@ -402,7 +402,7 @@ class PortableBM25Scorer:
 
 
 class SQLiteBM25Scorer:
-    """Named Dell-compatible core scorer; never calls SQLite ``bm25()``."""
+    """Named core scorer; never calls SQLite ``bm25()``."""
 
     def describe(self) -> ScorerDescriptor:
         return ScorerDescriptor(

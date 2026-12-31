@@ -202,12 +202,12 @@ def _extract_result_count(tool: str, result: object) -> int:
         return 0
     if not isinstance(result, str) or result.startswith("Error:"):
         return 0
-    if tool in {"search_homelab_kb", "search_personal_corpus"}:
+    if tool == "search_context":
         match = re.search(r"\bHits:\s*(\d+)\b", result)
         if match is not None:
             return int(match.group(1))
         return 0
-    if tool in {"get_homelab_doc", "kb_get_page", "context_get_document_v1"}:
+    if tool in {"kb_get_page", "context_get_document_v1"}:
         return 1 if result.strip() else 0
     return 0
 

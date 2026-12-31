@@ -1,0 +1,21 @@
+{
+  "allow_unqualified_legacy_lookup": false,
+  "allow_unversioned_remote": false,
+  "authorized_producers": [
+    {
+      "producer_id": "session-producer",
+      "silo": "silo-a",
+      "source_instance": "session-main"
+    }
+  ],
+  "authorized_silos": [
+    "silo-a"
+  ],
+  "backup_adapter": null,
+  "backup_adapter_options": {},
+  "enabled": true,
+  "legacy_v1_producers": [],
+  "retention_days": 90,
+  "snapshots_dir": "session/snapshots",
+  "tombstones_path": "session/tombstones.jsonl"
+}

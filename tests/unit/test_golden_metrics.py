@@ -1,4 +1,4 @@
-"""Deterministic metric tests for the WP-D golden harness."""
+"""Deterministic metric tests for the golden harness."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
-"""Public core API for the WP-01 contract vertical slice.
+"""Public core API for the contract vertical slice.
 
 Later work packages add retrieval, storage, and transport methods to
-``ContextService``.  WP-01 exposes the side-effect-free config/identity
+``ContextService``.  This surface exposes the side-effect-free config/identity
 vertical slice only.
 """
 
@@ -31,7 +31,7 @@ class ValidateConfigRequest:
 
 @dataclass(frozen=True)
 class ValidateConfigResponse:
-    """Result of the WP-01 ``validate-config`` operation."""
+    """Result of the ``validate-config`` operation."""
 
     effective: Mapping[str, Any]
     backend_id: str

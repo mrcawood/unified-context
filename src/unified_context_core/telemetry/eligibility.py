@@ -1,6 +1,6 @@
 """Shared soak eligibility rules for telemetry events and epochs.
 
-WP-T3 and retirement readiness call this same pure function so soak status,
+soak status reports call this same pure function so soak status,
 soak-day rollups, and readiness checks cannot drift.
 """
 

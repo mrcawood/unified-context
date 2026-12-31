@@ -30,12 +30,12 @@ def _report(
     scale_satisfied: bool = True,
     index_chunks: int = 65000,
     target_chunks: int = 65000,
-    new_status: str = "NOT_RUN_PENDING_WP_C",
+    new_status: str = "NOT_RUN_PENDING_SESSION_FIXTURES",
     new_recall: float | None = None,
     new_executed: int = 10,
     new_declared: int = 10,
     new_categories: dict | None = None,
-    golden_id: str = "homelab-golden-v1",
+    golden_id: str = "example-golden-v1",
     golden_status: str = "PROVISIONAL",
     degraded_queries: int = 0,
     source: str | None = "incumbent-readonly-capture",
@@ -126,7 +126,7 @@ def test_parity_thresholds_pass_at_boundaries() -> None:
     assert report["checks"]["recall_at_10"]["required_min"] == pytest.approx(0.78)
     assert report["checks"]["ndcg_at_10"]["required_min"] == pytest.approx(0.855)
     assert report["checks"]["new_capability_absolute"]["status"] == "NOT_RUN"
-    assert "new_capability_absolute:PENDING_WP_C" in report["reasons"]
+    assert "new_capability_absolute:PENDING_SESSION_FIXTURES" in report["reasons"]
 
 
 @pytest.mark.parametrize(
@@ -372,22 +372,22 @@ def test_dual_run_14_days_or_200_queries() -> None:
     assert status["queries_executed"] == 140
     assert status["days_satisfied"] is True
     assert status["queries_satisfied"] is False
-    assert status["wp_d_dual_run_ready"] is True
-    assert status["retirement_shadow_days_satisfied"] is True
+    assert status["dual_run_ready"] is True
+    assert status["shadow_days_satisfied"] is True
 
     intensive = [_ledger_record(start, 200)]
     status = dual_run_status(intensive)
     assert status["days_satisfied"] is False
     assert status["queries_satisfied"] is True
-    assert status["wp_d_dual_run_ready"] is True
-    assert status["retirement_shadow_days_satisfied"] is False
+    assert status["dual_run_ready"] is True
+    assert status["shadow_days_satisfied"] is False
 
     short = [
         _ledger_record(start, 50),
         _ledger_record(start + timedelta(days=1), 50),
     ]
     status = dual_run_status(short)
-    assert status["wp_d_dual_run_ready"] is False
+    assert status["dual_run_ready"] is False
 
     # A sparse 14-day span between two runs is not 14 shadow days.
     sparse = [
@@ -398,8 +398,8 @@ def test_dual_run_14_days_or_200_queries() -> None:
     assert status["distinct_days"] == 2
     assert status["span_days"] == 14
     assert status["days_satisfied"] is False
-    assert status["wp_d_dual_run_ready"] is False
-    assert status["retirement_shadow_days_satisfied"] is False
+    assert status["dual_run_ready"] is False
+    assert status["shadow_days_satisfied"] is False
 
 
 def test_dual_run_excludes_synthetic_failed_and_unknown_scale_records() -> None:
@@ -435,7 +435,7 @@ def test_dual_run_excludes_synthetic_failed_and_unknown_scale_records() -> None:
     ]
     status = dual_run_status(unknown_scale)
     assert status["eligible_runs"] == 0
-    assert status["wp_d_dual_run_ready"] is False
+    assert status["dual_run_ready"] is False
     assert status["excluded_reasons"]["unknown_scale"] == 14
 
     mixed = [
@@ -466,13 +466,13 @@ def test_append_and_load_dual_run_record(tmp_path: Path) -> None:
     assert record["index"]["chunk_count"] == 65000
     loaded = load_dual_run_log(log)
     assert len(loaded) == 1
-    assert loaded[0]["golden_id"] == "homelab-golden-v1"
+    assert loaded[0]["golden_id"] == "example-golden-v1"
     assert dual_run_status(loaded)["queries_executed"] == 50
     assert load_dual_run_log(tmp_path / "absent.jsonl") == []
 
 
 def test_score_recorded_rankings_matches_expected(repo_root: Path) -> None:
-    golden = load_golden(repo_root / "examples" / "homelab" / "golden" / "homelab-golden-v1.json")
+    golden = load_golden(repo_root / "examples" / "validation" / "golden.example.json")
     rankings: dict[str, list[dict[str, str]]] = {}
     latencies: dict[str, float] = {}
     for query in golden.queries:
@@ -496,6 +496,10 @@ def test_score_recorded_rankings_matches_expected(repo_root: Path) -> None:
                     "uri": f"recorded-{query['id']}-kind",
                     "source_kind": value,
                 }
+            )
+        for value in expected.get("markers", []):
+            hits.append(
+                {"uri": f"marker-{query['id']}-{len(hits)}", "snippet": value}
             )
         rankings[query["id"]] = hits
     payload = {

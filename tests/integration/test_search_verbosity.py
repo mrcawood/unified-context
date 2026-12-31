@@ -1,4 +1,4 @@
-"""End-to-end MCP tool tests for strength-based verbosity (WP-1)."""
+"""End-to-end MCP tool tests for strength-based verbosity."""
 
 from __future__ import annotations
 

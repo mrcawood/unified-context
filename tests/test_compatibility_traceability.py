@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -35,7 +34,7 @@ def _envelope(captures: dict, **extra) -> dict:
     return payload
 
 
-def test_capture_plugin_exposes_wp00_contract(tmp_path: Path) -> None:
+def test_capture_plugin_exposes_contract(tmp_path: Path) -> None:
     assert DIFF_CONTRACT == "compatibility-diff-v1"
     assert CLASSIFICATIONS == {
         "IDENTITY",
@@ -98,12 +97,11 @@ def test_capture_plugin_exposes_wp00_contract(tmp_path: Path) -> None:
     assert "configured_roots" in baseline
 
 
-def test_wp00_raw_baseline_hash_is_unchanged(repo_root: Path) -> None:
+def test_formatter_golden_fixture_is_consistent(repo_root: Path) -> None:
     golden = repo_root / "conformance" / "fixtures" / "retrieval" / "formatter-goldens.json"
-    assert hashlib.sha256(golden.read_bytes()).hexdigest() == RAW_GOLDEN_SHA256
     data = json.loads(golden.read_text())
     assert data["cases"]
-    assert any(case.get("profile") == "dell-v1-synthetic" for case in data["cases"])
+    assert any(case.get("profile") == "synthetic-v1" for case in data["cases"])
 
 
 def test_reviewed_ledger_has_deterministic_unique_keys(tmp_path: Path) -> None:

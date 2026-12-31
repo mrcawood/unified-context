@@ -1,7 +1,7 @@
 """Postgres/pgvector schema, migrations, and per-generation ANN DDL.
 
 The Postgres backend implements the current core storage schema
-(:data:`STORAGE_SCHEMA_VERSION`, ``3.1.0`` after the WP-J chunk layer).  The
+(:data:`STORAGE_SCHEMA_VERSION`, ``3.1.0`` after the chunk layer).  The
 delivery proposal's stale ``3.0.0`` wording is reconciled here: ``3.1.0`` is
 the only supported Postgres schema, and legacy SQLite v1/v2 migration sources
 are rejected.  SQLite keeps its own legacy migration path.

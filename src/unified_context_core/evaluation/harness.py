@@ -539,7 +539,7 @@ def _new_capability_status(
     executed = [record for record in records if record.get("status") == "OK"]
     if executed:
         if not include_new_capability:
-            return "NOT_RUN_PENDING_WP_C"
+            return "NOT_RUN_PENDING_SESSION_FIXTURES"
         total = len(records)
         categories = {
             str(record.get("category")) for record in executed
@@ -553,12 +553,12 @@ def _new_capability_status(
             return "OK"
         return "NOT_RUN_PARTIAL"
     if not include_new_capability:
-        return "NOT_RUN_PENDING_WP_C"
+        return "NOT_RUN_PENDING_SESSION_FIXTURES"
     for record in records:
         status = record.get("status")
         if isinstance(status, str) and status.startswith("SKIPPED_"):
             return status
-    return "NOT_RUN_PENDING_WP_C"
+    return "NOT_RUN_PENDING_SESSION_FIXTURES"
 
 
 def _gate(
@@ -665,7 +665,7 @@ def _gate(
             "reason": (
                 "PARTIAL_NEW_CAPABILITY_EXECUTION"
                 if partial
-                else new_status if isinstance(new_status, str) else "PENDING_WP_C"
+                else new_status if isinstance(new_status, str) else "PENDING_SESSION_FIXTURES"
             ),
             "criteria": "absolute_no_incumbent_parity",
         }
@@ -760,7 +760,7 @@ def run_golden_harness(
                 "warnings": [],
             }
             if not include_new_capability:
-                record["status"] = "SKIPPED_PENDING_WP_C"
+                record["status"] = "SKIPPED_PENDING_SESSION_FIXTURES"
             elif bool(query.get("pending_binding")):
                 record["status"] = "SKIPPED_PENDING_BINDING"
             elif session_search is None:

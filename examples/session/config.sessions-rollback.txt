@@ -1,0 +1,13 @@
+TEXT ONLY — session enablement rollback fragment for the config.
+Use after sessions were enabled in a config file. Keep the existing index
+generation; no projection generation is rewritten by rollback.
+
+  "sessions": {
+    "enabled": false
+  }
+
+Rollback: write the validated rollback config with
+`ops session-enablement rollback --config "$UC_CONFIG" --output "$UC_NEXT_CONFIG"`
+(or restore the pre-enable config copy with `--previous-config`), install it,
+and restart the MCP service. Session tools must return typed
+`CAPABILITY_DISABLED` responses while `sessions.enabled=false`.

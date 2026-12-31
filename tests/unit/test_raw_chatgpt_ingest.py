@@ -1,4 +1,4 @@
-"""WP-F reduced raw ChatGPT export ingest tooling tests.
+"""reduced raw ChatGPT export ingest tooling tests.
 
 All tests use committed synthetic fixtures or temporary copies.  No test reads
 a real raw export, live endpoint, or private host path.
@@ -51,7 +51,7 @@ def _fixture_root(repo_root: Path) -> Path:
 
 
 def _policy(repo_root: Path) -> Path:
-    return repo_root / "examples" / "homelab" / "reduction" / "chatgpt-default-v1.json"
+    return repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
 
 
 def _copy_fixture(repo_root: Path, tmp_path: Path) -> Path:
@@ -359,7 +359,7 @@ def test_apply_with_signed_approval_writes_only_eligible_records(
     assert not (root / "reduced-inside-root").exists()
 
 
-def test_d7_citations_are_fielded_and_resolvable(
+def test_citation_citations_are_fielded_and_resolvable(
     repo_root: Path, tmp_path: Path
 ) -> None:
     root = _copy_fixture(repo_root, tmp_path)

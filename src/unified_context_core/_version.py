@@ -1,6 +1,6 @@
 """Single source of distribution and contract version truth."""
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 CORE_VERSION = __version__
 MCP_CONTRACT_VERSION = "1.0.0"

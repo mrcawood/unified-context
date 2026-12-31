@@ -16,7 +16,7 @@ from tests.integration.adapters.cursor_fixtures import (
     tool_block,
     write_session,
 )
-from tests.wp_h_support import write_config
+from tests.session_support import write_config
 from unified_context_core.cli import main as cli_main
 from unified_context_core.config import load_config
 from unified_context_core.errors import ConfigError

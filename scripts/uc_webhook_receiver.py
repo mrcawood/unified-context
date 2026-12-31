@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the WP-I unified-context webhook receiver from environment settings."""
+"""Run the unified-context webhook receiver from environment settings."""
 
 from __future__ import annotations
 

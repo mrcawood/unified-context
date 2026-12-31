@@ -1,0 +1,272 @@
+{
+  "authority_default_tier": "tier.reference",
+  "authority_rules": [
+    {
+      "match": {
+        "display_path_prefix": "decisions",
+        "source_kind": "kb"
+      },
+      "tier_id": "tier.normative"
+    },
+    {
+      "match": {
+        "display_path_prefix": "phase-reports",
+        "source_kind": "kb"
+      },
+      "tier_id": "tier.phase_report"
+    },
+    {
+      "match": {
+        "source_kind": "workstream"
+      },
+      "tier_id": "tier.workstream"
+    },
+    {
+      "match": {
+        "source_kind": "git"
+      },
+      "tier_id": "tier.supporting"
+    },
+    {
+      "match": {
+        "display_path_prefix": "archive",
+        "source_kind": "kb"
+      },
+      "tier_id": "tier.low"
+    },
+    {
+      "match": {
+        "source_kind": "session"
+      },
+      "tier_id": "tier.session"
+    }
+  ],
+  "authority_tiers": [
+    {
+      "epistemic_status": "status.normative",
+      "label": "Normative decision",
+      "presentation_label": "label.decision",
+      "ranking_weight": 1.4,
+      "session": false,
+      "tier": 1,
+      "tier_id": "tier.normative",
+      "warning_code": "warning.normative_decision"
+    },
+    {
+      "epistemic_status": "status.phase_report",
+      "label": "Phase report",
+      "presentation_label": "label.phase_report",
+      "ranking_weight": 1.25,
+      "session": false,
+      "tier": 2,
+      "tier_id": "tier.phase_report",
+      "warning_code": "warning.phase_report"
+    },
+    {
+      "epistemic_status": "status.working",
+      "label": "Workstream context",
+      "presentation_label": "label.workstream",
+      "ranking_weight": 1.15,
+      "session": false,
+      "tier": 3,
+      "tier_id": "tier.workstream",
+      "warning_code": "warning.workstream_context"
+    },
+    {
+      "epistemic_status": "status.reference",
+      "label": "Curated reference",
+      "presentation_label": "label.reference",
+      "ranking_weight": 1.05,
+      "session": false,
+      "tier": 4,
+      "tier_id": "tier.reference",
+      "warning_code": null
+    },
+    {
+      "epistemic_status": "status.supporting",
+      "label": "Supporting notes",
+      "presentation_label": "label.supporting",
+      "ranking_weight": 0.95,
+      "session": false,
+      "tier": 5,
+      "tier_id": "tier.supporting",
+      "warning_code": null
+    },
+    {
+      "epistemic_status": "status.low_authority",
+      "label": "Low-authority or working note",
+      "presentation_label": "label.low_authority",
+      "ranking_weight": 0.8,
+      "session": false,
+      "tier": 6,
+      "tier_id": "tier.low",
+      "warning_code": "warning.low_authority_tier"
+    },
+    {
+      "epistemic_status": "status.session",
+      "label": "Session history demoted",
+      "presentation_label": "label.session",
+      "ranking_weight": 0.5,
+      "session": true,
+      "tier": 7,
+      "tier_id": "tier.session",
+      "warning_code": "warning.session_demoted"
+    }
+  ],
+  "collection_keys": {
+    "git": [
+      "native_id"
+    ]
+  },
+  "connector_options": {
+    "git": {
+      "allow_dirty": false,
+      "max_commits": 50
+    },
+    "kb": {
+      "recursive": true
+    },
+    "workstream": {
+      "recursive": true
+    }
+  },
+  "description": "Example policy pack data: lexical profile, identifier patterns, redaction additions, authority tiers, and presentation.",
+  "identifier_patterns": [
+    {
+      "kind": "document_uri",
+      "pattern": "\\bucdoc:v1:[A-Za-z0-9:._~%-]+"
+    },
+    {
+      "kind": "session_uri",
+      "pattern": "\\bucsession:v1:[A-Za-z0-9:._~%-]+"
+    },
+    {
+      "kind": "turn_uri",
+      "pattern": "\\bucturn:v1:[A-Za-z0-9:._~%=%-]+"
+    },
+    {
+      "kind": "decision",
+      "pattern": "\\bD[0-9]{3}\\b"
+    },
+    {
+      "kind": "open_question",
+      "pattern": "\\bQ[0-9]{3}\\b"
+    },
+    {
+      "kind": "ticket",
+      "pattern": "\\bTICKET-[0-9]+\\b"
+    },
+    {
+      "kind": "jira",
+      "pattern": "\\b[A-Z][A-Z0-9]+-[0-9]+\\b"
+    },
+    {
+      "kind": "commit",
+      "normalize_lower": true,
+      "pattern": "\\b[0-9a-fA-F]{40}\\b"
+    },
+    {
+      "kind": "url",
+      "pattern": "https?://[^\\s,)]+"
+    }
+  ],
+  "kind": "policy-pack",
+  "lexical": {
+    "chunk_max_tokens": 400,
+    "chunk_min_tokens": 200,
+    "chunk_overlap_tokens": 60,
+    "chunker_version": "chunker-v1",
+    "phrase_limit": 3,
+    "scorer_id": "portable-bm25-v1",
+    "scorer_version": "1.0.0",
+    "stopwords": [
+      "a",
+      "an",
+      "and",
+      "are",
+      "as",
+      "at",
+      "be",
+      "by",
+      "for",
+      "from",
+      "in",
+      "is",
+      "it",
+      "of",
+      "on",
+      "or",
+      "that",
+      "the",
+      "to",
+      "was",
+      "were",
+      "with"
+    ],
+    "text_search_config": "english",
+    "tokenizer_id": "core-lexemes-v1"
+  },
+  "policy_id": "example-v1",
+  "presentation": {
+    "default_verbosity": 2,
+    "dossier_max_tokens": 1800,
+    "excerpt_chars": 280,
+    "moderate_excerpt_chars": 200,
+    "session_token_budget": 350,
+    "strong_excerpt_chars": 400,
+    "tier_token_budget": 1050,
+    "truncation_marker": "\n... [TRUNCATED_TO_TOKEN_BUDGET]"
+  },
+  "ranking": {
+    "active_pin_score": 999.0,
+    "active_workstream_pin": true,
+    "fused_pool_floor": 25,
+    "fused_pool_multiplier": 2,
+    "lexical_candidate_floor": 50,
+    "lexical_candidate_multiplier": 3,
+    "moderate_ratio": 0.5,
+    "overlap_base": 1.0,
+    "overlap_factor": 0.0,
+    "phrase_candidate_multiplier": 2,
+    "phrase_strong_ratio": 0.6,
+    "rrf_k": 60,
+    "status_multipliers": {
+      "active": 1.1,
+      "archived": 0.85,
+      "resolved": 1.0,
+      "working": 0.95
+    },
+    "strong_ratio": 0.85,
+    "temporal_multipliers": {
+      "head": 1.1,
+      "historical": 0.9,
+      "living": 1.05
+    }
+  },
+  "redaction": {
+    "mode": "extend_generic",
+    "rules": [
+      {
+        "pattern": "https?://[^ \"'<>]*[?&](?:token|key|sig)=[^ \"&<>]+",
+        "replacement": "[REDACTED_URL_TOKEN]",
+        "rule_id": "url_query_token"
+      },
+      {
+        "pattern": "(?i)(?:Cookie|Set-Cookie):.*",
+        "replacement": "[REDACTED_COOKIE]",
+        "rule_id": "cookie_header"
+      },
+      {
+        "pattern": "(?i)Bearer[ ]+[A-Za-z0-9._~+/=-]{16,}",
+        "replacement": "[REDACTED_AUTH_HEADER]",
+        "rule_id": "bearer_header"
+      }
+    ]
+  },
+  "retrieval_keys": [
+    "uri"
+  ],
+  "schema_version": "1.0.0",
+  "sensitivity": "EXAMPLE_CONFIG",
+  "version": "1.0.0"
+}

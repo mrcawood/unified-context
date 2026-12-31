@@ -1,6 +1,6 @@
 """Golden-set loader, split validation, and provenance checks.
 
-The golden set is data, not code.  WP-D ships a committed seed set with a
+The golden set is data, not code.  The repository ships a committed seed set with a
 strict 50 comparable plus 10 new-capability split; production grounding and
 operator approval happen outside this module and are recorded in provenance.
 """
@@ -291,10 +291,10 @@ def validate_golden(payload: object) -> list[str]:
                     "absolute_no_incumbent_parity"
                 )
             gate_after = new_criteria.get("gate_after")
-            if not isinstance(gate_after, list) or "WP-C" not in {
+            if not isinstance(gate_after, list) or "session-fixtures" not in {
                 str(item) for item in gate_after
             }:
-                errors.append("criteria.new_capability.gate_after must include WP-C")
+                errors.append("criteria.new_capability.gate_after must include session-fixtures")
             if new_criteria.get("prompt_injection_leaks") != 0:
                 errors.append(
                     "criteria.new_capability.prompt_injection_leaks must be 0"
@@ -401,10 +401,10 @@ def validate_golden(payload: object) -> list[str]:
                 errors.append(f"{label}: positive query requires expected criteria")
         else:
             gate_after = query.get("gate_after")
-            if not isinstance(gate_after, list) or "WP-C" not in {
+            if not isinstance(gate_after, list) or "session-fixtures" not in {
                 str(item) for item in gate_after
             }:
-                errors.append(f"{label}: gate_after must include WP-C")
+                errors.append(f"{label}: gate_after must include session-fixtures")
             if not _expected_criteria_present(query):
                 if not query.get("pending_binding"):
                     errors.append(

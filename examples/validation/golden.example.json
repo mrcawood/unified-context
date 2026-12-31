@@ -29,8 +29,8 @@
       "negative_false_positive_rate_max": 0.0,
       "prompt_injection_leaks": 0,
       "gate_after": [
-        "WP-C",
-        "WP-H"
+        "session-fixtures",
+        "archive-projection"
       ]
     }
   },
@@ -825,7 +825,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic session turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-session",
@@ -841,7 +841,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic session turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-session",
@@ -857,7 +857,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic session turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-session",
@@ -873,7 +873,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic session turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-session",
@@ -889,7 +889,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic session turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-session",
@@ -905,7 +905,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic archive turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-archive",
@@ -921,7 +921,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic archive turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-archive",
@@ -937,7 +937,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic archive turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-archive",
@@ -953,7 +953,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic archive turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-archive",
@@ -969,7 +969,7 @@
       "pending_binding": true,
       "intended_expectation": "synthetic archive turn marker (bind to deployment fixture)",
       "gate_after": [
-        "WP-C"
+        "session-fixtures"
       ],
       "provenance": {
         "source": "examples/validation/golden.example.json#pending-archive",

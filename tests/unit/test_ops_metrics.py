@@ -1,4 +1,4 @@
-"""WP-I metrics recorder and Prometheus exposition tests."""
+"""metrics recorder and Prometheus exposition tests."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from unified_context_core.ops.metrics import (
 
 
 def _store() -> MetricsStore:
-    store = MetricsStore(silo="homelab")
+    store = MetricsStore(silo="silo-a")
     store.set_index_state(
         "kb-main",
         lag_seconds=12.5,
@@ -63,18 +63,18 @@ def test_exposition_covers_every_required_metric_name() -> None:
         "uc_mcp_up",
         "uc_grep_fallback_total",
     }
-    assert 'uc_index_lag_seconds{silo="homelab",source="kb-main"} 12.5' in text
-    assert 'uc_source_generation{silo="homelab",source="kb-main"} 7' in text
-    assert 'uc_documents_total{silo="homelab",source="kb-main"} 12' in text
-    assert 'uc_chunks_total{silo="homelab",source="kb-main"} 34' in text
-    assert 'uc_search_latency_p95{silo="homelab"} 100' in text
-    assert 'uc_search_failures_total{silo="homelab"} 1' in text
-    assert 'uc_vector_degraded_total{silo="homelab"} 1' in text
-    assert 'uc_authority_tier_hits_total{silo="homelab",tier="1"} 4' in text
-    assert 'uc_authority_tier_hits_total{silo="homelab",tier="6"} 1' in text
-    assert 'uc_golden_recall{silo="homelab"} 0.9' in text
-    assert 'uc_mcp_up{silo="homelab"} 1' in text
-    assert 'uc_grep_fallback_total{silo="homelab"} 1' in text
+    assert 'uc_index_lag_seconds{silo="silo-a",source="kb-main"} 12.5' in text
+    assert 'uc_source_generation{silo="silo-a",source="kb-main"} 7' in text
+    assert 'uc_documents_total{silo="silo-a",source="kb-main"} 12' in text
+    assert 'uc_chunks_total{silo="silo-a",source="kb-main"} 34' in text
+    assert 'uc_search_latency_p95{silo="silo-a"} 100' in text
+    assert 'uc_search_failures_total{silo="silo-a"} 1' in text
+    assert 'uc_vector_degraded_total{silo="silo-a"} 1' in text
+    assert 'uc_authority_tier_hits_total{silo="silo-a",tier="1"} 4' in text
+    assert 'uc_authority_tier_hits_total{silo="silo-a",tier="6"} 1' in text
+    assert 'uc_golden_recall{silo="silo-a"} 0.9' in text
+    assert 'uc_mcp_up{silo="silo-a"} 1' in text
+    assert 'uc_grep_fallback_total{silo="silo-a"} 1' in text
 
 
 def test_empty_state_still_emits_all_metric_families() -> None:
@@ -230,7 +230,7 @@ def test_export_missing_state_defaults_to_typed_empty_exposition(
             "--output",
             str(output),
             "--silo",
-            "homelab",
+            "silo-a",
         ]
     )
     assert code == 0
@@ -238,8 +238,8 @@ def test_export_missing_state_defaults_to_typed_empty_exposition(
     assert payload["status"] == "PASS"
     assert payload["state_status"] == "MISSING_DEFAULTED_EMPTY"
     text = output.read_text()
-    assert 'uc_documents_total{silo="homelab",source="unknown"} 0' in text
-    assert 'uc_mcp_up{silo="homelab"} 0' in text
+    assert 'uc_documents_total{silo="silo-a",source="unknown"} 0' in text
+    assert 'uc_mcp_up{silo="silo-a"} 0' in text
 
 
 def test_metrics_producer_end_to_end_index_health_record_export(
@@ -451,7 +451,7 @@ def test_metrics_telemetry_records_chunks_pack_tier_and_grep_fallback(
         json.dumps(
             {
                 "config_version": "1.0.0",
-                "silo": "homelab",
+                "silo": "silo-a",
                 "index": {"path": str(tmp_path / "index" / "context_index.db")},
                 "sources": [{"id": "kb-main", "kind": "kb", "root": str(corpus)}],
                 "policy_scopes": {
@@ -460,9 +460,8 @@ def test_metrics_telemetry_records_chunks_pack_tier_and_grep_fallback(
                         "path": str(
                             repo_root
                             / "examples"
-                            / "homelab"
                             / "policy"
-                            / "homelab-v1.json"
+                            / "example-v1.json"
                         ),
                         "fail_closed": True,
                         "authority_enabled": True,
@@ -484,7 +483,7 @@ def test_metrics_telemetry_records_chunks_pack_tier_and_grep_fallback(
             "--config",
             str(config),
             "--silo",
-            "homelab",
+            "silo-a",
             "--probe-mcp",
             "--json",
         ]

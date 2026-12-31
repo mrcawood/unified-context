@@ -38,7 +38,7 @@ def release_artifacts_dir(repo_root: Path) -> Path:
     if not (path / "release-manifest.json").is_file():
         pytest.skip(
             "release artifacts are not embedded in the sdist; "
-            "run release tests from the repository or handover tree"
+            "run release tests from the repository or extracted release tree"
         )
     return path
 
@@ -54,8 +54,8 @@ def policy():
 
 
 @pytest.fixture(scope="session")
-def dell_policy():
-    return load_profile("dell-v1-synthetic").policy
+def synthetic_policy():
+    return load_profile("synthetic-v1").policy
 
 
 @pytest.fixture(scope="session")

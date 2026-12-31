@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0.0",
+  "kind": "reduction-dry-run-review",
+  "synthetic_only": true,
+  "live_dry_run": "NOT_RUN",
+  "operator_review": "PENDING_OPERATOR_REVIEW",
+  "note": "Synthetic fixture review only. Production dry-run review is operator-gated and not claimed in this repository.",
+  "packs": {
+    "gmail-default-v1": {
+      "policy_id": "gmail-default-v1",
+      "version": "1.0.0",
+      "sample_records": 4,
+      "eligible_records": 2,
+      "excluded_records": 2,
+      "expected_rule_ids": [
+        "gmail_authored",
+        "gmail_high_value_inbound",
+        "gmail_bulk_marketing",
+        "gmail_default"
+      ]
+    },
+    "chatgpt-default-v1": {
+      "policy_id": "chatgpt-default-v1",
+      "version": "1.0.0",
+      "sample_records": 4,
+      "eligible_records": 2,
+      "excluded_records": 2,
+      "expected_rule_ids": [
+        "chatgpt_code_conversation",
+        "chatgpt_authored_conversation",
+        "chatgpt_short_exchange",
+        "chatgpt_default"
+      ]
+    }
+  }
+}

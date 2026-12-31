@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Sanitized-source and handover scanner.
+"""Sanitized-source and release-tree scanner.
 
 The scanner is deliberately stdlib-only so it can run before an offline
 environment exists.  It never reads a secret store and never writes outside
-the requested JSON report.  Raw WP-00 baseline artifacts are *never*
-allowlisted: their paths, content hashes, and references are always findings.
-Private hostnames (bare ``*.internal``/``*.local``/``*.lan``/``*.home``/``*.corp``
+the requested JSON report.  Private hostnames (bare ``*.internal``/``*.local``/``*.lan``/``*.home``/``*.corp``
 names and ``host=`` assignments), private ``owner=``/``user=`` assignments, and
 home-relative paths are findings too.  Documented safe placeholders
 ``localhost``, ``example.test``, ``example.invalid``, ``synthetic``, and the
-home-relative ``project``, ``workspace``, ``handover``, and ``path/to`` forms
+home-relative ``project``, ``workspace``, ``export``, and ``path/to`` forms
 are allowlisted; real private identifiers are never allowlisted.
 """
 
@@ -38,24 +36,6 @@ MAX_ARCHIVE_DEPTH = 3
 MAX_ARCHIVE_MEMBERS = 4096
 MAX_ARCHIVE_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 64 * 1024 * 1024
-
-# WP-00 sensitive artifacts.  Names and hashes are split so this scanner does
-# not match its own source text; the values are joined at runtime.
-_RAW_BASELINE_NAME = "dell-" + "baseline.json"
-_RAW_MANIFEST_NAME = "raw-baseline-" + "manifest.json"
-_FIXTURE_MANIFEST_SUFFIX = "capture/fixtures/" + "manifest.json"
-_SENSITIVE_HASH_PARTS = (
-    ("54cef0e9c58af292cc2f7cb2", "d1e912e3effd5395c91a6391670b5668e431819b"),
-    ("7b4675bb091115fb65031f49d1", "4642f824591a6934547d34f01b32d352e836ad"),
-    ("5318c8c30087463917696af4eb2", "7cac387a4dc0859244169ac96ab34b44c3307"),
-)
-_SENSITIVE_TEXT_PATHS = (
-    _RAW_BASELINE_NAME,
-    _RAW_MANIFEST_NAME,
-    _FIXTURE_MANIFEST_SUFFIX,
-    "planning/evidence/" + "wp00",
-    "evidence/" + "wp00",
-)
 
 _REDUCTION_CLASS_KEYS = frozenset(
     {
@@ -187,7 +167,7 @@ _SAFE_OWNER_ASSIGNMENTS = frozenset(
     {"synthetic", "example", "operator", "local", "unknown", "none", "placeholder"}
 )
 _SAFE_HOME_RELATIVE_PATHS = frozenset(
-    {"~/project", "~/workspace", "~/handover", "~/path/to"}
+    {"~/project", "~/workspace", "~/export", "~/path/to"}
 )
 _EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]+)@"
@@ -255,64 +235,6 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _sensitive_hashes() -> set[str]:
-    hashes = {left + right for left, right in _SENSITIVE_HASH_PARTS}
-    candidates: list[Path] = []
-    for env_name in ("UCA_WP00_ROOT", "WP00_ROOT"):
-        value = os.environ.get(env_name)
-        if value:
-            candidates.append(Path(value))
-    evidence = os.environ.get("EVIDENCE")
-    if evidence:
-        candidates.append(Path(evidence) / "wp00")
-    candidates.append(Path.cwd() / "planning" / "evidence" / "wp00")
-    try:
-        candidates.append(
-            Path(__file__).resolve().parents[4]
-            / "planning"
-            / "evidence"
-            / "wp00"
-        )
-    except IndexError:
-        pass
-    for root in candidates:
-        try:
-            if not root.is_dir():
-                continue
-            for relative in (
-                _RAW_BASELINE_NAME,
-                _FIXTURE_MANIFEST_SUFFIX,
-                _RAW_MANIFEST_NAME,
-            ):
-                path = root / relative
-                if path.is_file() and not path.is_symlink():
-                    hashes.add(_sha256(path.read_bytes()))
-            manifest = root / _RAW_MANIFEST_NAME
-            if manifest.is_file() and not manifest.is_symlink():
-                payload = json.loads(manifest.read_text())
-                for item in payload.get("artifacts", []):
-                    if isinstance(item, dict):
-                        value = item.get("sha256")
-                        if isinstance(value, str) and re.fullmatch(
-                            r"[0-9a-f]{64}", value
-                        ):
-                            hashes.add(value)
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            continue
-    return hashes
-
-
-def _is_sensitive_relative(path: str) -> bool:
-    normalized = path.replace("\\", "/")
-    parts = normalized.split("/")
-    name = parts[-1] if parts else normalized
-    if name in {_RAW_BASELINE_NAME, _RAW_MANIFEST_NAME}:
-        return True
-    if normalized.endswith(_FIXTURE_MANIFEST_SUFFIX):
-        return True
-    return False
-
-
 def _allowed_email(domain: str) -> bool:
     lowered = domain.lower()
     if lowered in _ALLOWED_EMAIL_DOMAINS:
@@ -355,19 +277,6 @@ def _scan_text(
     check_private_identifiers: bool = True,
 ) -> list[dict[str, str]]:
     findings: list[dict[str, str]] = []
-    lowered = text.lower()
-    for sensitive_path in _SENSITIVE_TEXT_PATHS:
-        if sensitive_path.lower() in lowered:
-            findings.append(
-                _finding(relative, "raw_baseline_reference", "WP-00 raw baseline path")
-            )
-            break
-    for digest in sensitive_hashes:
-        if digest in lowered:
-            findings.append(
-                _finding(relative, "raw_baseline_hash", "WP-00 content hash")
-            )
-            break
     if not check_private_identifiers:
         return findings
     if _PRIVATE_KEY_RE.search(text):
@@ -655,22 +564,6 @@ def _scan_archive_bytes(
             )
             return
         qualified = f"{relative}!{member_name}"
-        if _is_sensitive_relative(member_name):
-            findings.append(
-                _finding(
-                    qualified,
-                    "raw_baseline_path",
-                    "WP-00 raw baseline archive member",
-                )
-            )
-        if _sha256(member_data) in sensitive_hashes:
-            findings.append(
-                _finding(
-                    qualified,
-                    "raw_baseline_hash",
-                    "WP-00 content hash in archive member",
-                )
-            )
         nested_kind = _archive_kind(member_data)
         if nested_kind is not None:
             if len(member_data) > MAX_ARCHIVE_TOTAL_BYTES:
@@ -837,9 +730,8 @@ def _scan_archive_bytes(
 
 def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
     root = root.resolve()
-    sensitive_hashes = _sensitive_hashes()
+    sensitive_hashes: set[str] = set()
     findings: list[dict[str, str]] = []
-    raw_present: list[str] = []
     files_scanned = 0
     archives_scanned = 0
     reduction_valid = True
@@ -863,8 +755,6 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
                             "symbolic links are not allowed",
                         )
                     )
-                    if _is_sensitive_relative(relative_dir):
-                        raw_present.append(relative_dir)
                     continue
                 if not directory.is_dir():
                     findings.append(
@@ -886,8 +776,6 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
                     findings.append(
                         _finding(relative, "symlink", "symbolic links are not allowed")
                     )
-                    if _is_sensitive_relative(relative):
-                        raw_present.append(relative)
                     continue
                 if not path.is_file():
                     findings.append(
@@ -899,15 +787,6 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
                     )
                     continue
                 files_scanned += 1
-                if _is_sensitive_relative(relative):
-                    raw_present.append(relative)
-                    findings.append(
-                        _finding(
-                            relative,
-                            "raw_baseline_path",
-                            "WP-00 raw baseline artifact",
-                        )
-                    )
                 try:
                     data = path.read_bytes()
                 except OSError:
@@ -915,15 +794,6 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
                         _finding(relative, "unreadable", "file could not be read")
                     )
                     continue
-                if _sha256(data) in sensitive_hashes:
-                    raw_present.append(relative)
-                    findings.append(
-                        _finding(
-                            relative,
-                            "raw_baseline_hash",
-                            "WP-00 raw baseline content hash",
-                        )
-                    )
                 suffix = path.suffix.lower()
                 if _archive_kind(data) is not None:
                     archive_findings, _members, archive_count = _scan_archive_bytes(
@@ -974,24 +844,6 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
     for item in findings:
         unique[(item["path"], item["kind"], item["detail"])] = item
     ordered = [unique[key] for key in sorted(unique)]
-    raw_present = sorted(
-        set(raw_present)
-        | {
-            item["path"]
-            for item in ordered
-            if item["kind"] in {"raw_baseline_path", "raw_baseline_hash"}
-        }
-    )
-    exclusion_blockers = {
-        "raw_baseline_path",
-        "raw_baseline_hash",
-        "raw_baseline_reference",
-        "symlink",
-        "non_regular",
-        "archive_unreadable",
-        "archive_limit",
-        "unreadable",
-    }
     return {
         "schema_version": "1.0.0",
         "mode": mode,
@@ -999,11 +851,6 @@ def scan_tree(root: Path, *, mode: str) -> dict[str, object]:
         "files_scanned": files_scanned,
         "archives_scanned": archives_scanned,
         "findings": ordered,
-        "raw_baseline_files_present": raw_present,
-        "dell_raw_baseline_excluded": not raw_present
-        and not any(
-            item["kind"] in exclusion_blockers for item in ordered
-        ),
         "reduction_metadata_values_valid": reduction_valid
         and not any(
             item["kind"].startswith("reduction_") for item in ordered
@@ -1016,13 +863,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--source-tree", help="source tree to scan")
-    group.add_argument("--handover", help="handover tree to scan")
+    group.add_argument("--release", help="release tree to scan")
     parser.add_argument("--json-report", help="write the JSON report here")
     args = parser.parse_args(argv)
     if args.source_tree:
         report = scan_tree(Path(args.source_tree), mode="source-tree")
     else:
-        report = scan_tree(Path(args.handover), mode="handover")
+        report = scan_tree(Path(args.release), mode="release")
     payload = json.dumps(report, sort_keys=True, indent=2) + "\n"
     if args.json_report:
         target = Path(args.json_report)

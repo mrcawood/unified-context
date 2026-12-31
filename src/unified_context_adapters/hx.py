@@ -1,6 +1,6 @@
 """hx shell-history export adapter (``firstparty.hx``).
 
-Reads the read-only JSONL export produced by the homelab hx command
+Reads the read-only JSONL export produced by the hx command
 ``hx export --format jsonl --all``.  The configured source root contains
 top-level regular non-dot ``*.jsonl`` files (normally ``hx-export.jsonl``);
 each non-empty line is one full session object with schema version

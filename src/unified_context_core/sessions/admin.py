@@ -235,7 +235,7 @@ class SessionAdmin:
             directories.append(Path(snapshots_dir))
         # The durable tombstone store is the reimport barrier and must never
         # be treated as cache/watermark state, even when it lives in
-        # snapshots_dir (the Dell default).  Protect the configured path as
+        # snapshots_dir.  Protect the configured path as
         # well as the store actually in use.
         protected_paths: set[Path] = set()
         for raw in (

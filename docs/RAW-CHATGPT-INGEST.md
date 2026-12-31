@@ -1,13 +1,13 @@
-# Raw ChatGPT reduced ingest (WP-F)
+# Raw ChatGPT reduced ingest
 
-Status: repository tooling and synthetic gates implemented; live raw export
-ingest is operator-blocked until a signed PII review artifact exists.
+Status: repository tooling and synthetic gates are implemented; live raw export
+ingest is gated on a signed PII review artifact.
 
 ## Scope
 
-WP-F adds reduced raw ChatGPT export ingest under the reviewed ChatGPT
-reduction policy (`examples/homelab/reduction/chatgpt-default-v1.json`). It
-runs after WP-H and only over an operator-approved raw export root.
+The reduced raw ChatGPT export ingest path applies the reviewed ChatGPT
+reduction policy (`examples/reduction/chatgpt-default-v1.json`) over an
+operator-approved raw export root. It never indexes a raw export directory.
 
 Excluded paths stay local and unindexed:
 
@@ -40,11 +40,11 @@ entries fail closed.
    plan from the current export and rejects any policy, input commitment,
    count, exclusion, or plan-digest mismatch before writing. It enforces the
    reduction policy and writes a reduced `conversation-archive-v1` archive
-   atomically (owner-only private modes). Only `index_eligible` records are
+   atomically with owner-only private modes. Only `index_eligible` records are
    written; raw zips and excluded categories never enter the archive.
    There is no CLI clock override; expiry is always evaluated against the
    real clock (the Python API keeps explicit `now` injection for tests only).
-5. **Citation verification** checks every D7 citation
+5. **Citation verification** checks every archive citation
    (`manifest.json#sha256=<manifest_sha256>;canonical/<shard>.jsonl#sha256=<shard_sha256>;record=<source_id>;turn=<turn_id>`)
    resolves to a manifest-listed shard, matching shard sha256, record ID, and
    turn ID.
@@ -56,15 +56,15 @@ The artifact kind is `raw-chatgpt-pii-review`. Required controls:
 - `status`: `APPROVED` (pending records are rejected at ingest);
 - signed `signature: hmac-sha256:<hex>` over canonical JSON of all fields;
 - operator-owned key file mode exactly `0600` or `0400` (owner-execute modes
-  such as `0700`/`0500` are rejected), at least 16 bytes, never in git;
+  such as `0700` and `0500` are rejected), at least 16 bytes, never in git;
 - `policy_id`, `policy_version`, and `policy_fingerprint` match the loaded
   `chatgpt-default-v1` pack;
 - `excluded_categories` equals the four excluded categories,
   `excluded_counts` matches the preflight exclusion counts, and
   `excluded_never_opened` is true;
 - `raw_zip_indexed` is false and `content_safe` is true;
-- `reviewed_at`/`expires_at` are bounded RFC3339 times; expired, future, or
-  missing times fail closed;
+- `reviewed_at` and `expires_at` are bounded RFC3339 times; expired, future,
+  or missing times fail closed;
 - `synthetic_only` must be false and `live_dry_run` must not be `NOT_RUN` for
   apply (a synthetic-only approval cannot authorize ingest);
 - `input_sha256` binds the canonical input commitment: sorted conversation
@@ -72,24 +72,24 @@ The artifact kind is `raw-chatgpt-pii-review`. Required controls:
   canonical content digests (including titles and text);
 - `counts` and `plan_sha256` bind the deterministic dry-run plan (policy
   fingerprint, exclusion counts, input commitment, and reduction
-  counts/classes/reasons). Apply recomputes all of these from the current
-  export and fails closed on mismatch (`PII_REVIEW_INPUT_MISMATCH`,
+  counts, classes, and reasons). Apply recomputes all of these from the
+  current export and fails closed on mismatch (`PII_REVIEW_INPUT_MISMATCH`,
   `PII_REVIEW_COUNTS_MISMATCH`, `PII_REVIEW_EXCLUSIONS_MISMATCH`,
   `PII_REVIEW_PLAN_MISMATCH`, `PII_REVIEW_POLICY_MISMATCH`);
 - archive magic detection probes 512 bytes so tar `ustar` headers at offset
   257 fail as `RAW_ARCHIVE_REFUSED`; a `.zip` root path is rejected whether
   it is a file or a directory.
 
-The committed `examples/homelab/raw_chatgpt/pii-review.example.json` is an
-unsigned template only. It is rejected by verification.
+The committed `examples/raw_chatgpt/pii-review.example.json` is an unsigned
+template only. It is rejected by verification.
 
-## Operator runbook (live execution remains operator-blocked)
+## Operator runbook
 
 Placeholders only; set private paths in the operator shell. Never put the key
 or raw exports in git.
 
 ```bash
-export UC_RAW_POLICY="examples/homelab/reduction/chatgpt-default-v1.json"
+export UC_RAW_POLICY="examples/reduction/chatgpt-default-v1.json"
 export UC_RAW_EXPORT_ROOT="/path/to/approved-raw-export"
 export UC_REDUCED_ARCHIVE="/path/to/reduced-raw-chatgpt-archive"
 export UC_RAW_PLAN="/path/to/raw-chatgpt-plan.json"
@@ -114,7 +114,7 @@ unified-context-core ops raw-chatgpt plan \
   --synthetic-only --json
 ```
 
-Operator-approved live dry run (only after WP-H gates and PII review; this
+Approved live dry run (only after the PII review gate is satisfied; this
 repository does not run it):
 
 ```bash
@@ -160,36 +160,51 @@ unified-context-core ops raw-chatgpt ingest \
   --key-file "$UC_PII_KEY_FILE" --apply --json
 ```
 
-6. Verify every D7 archive citation:
+6. Verify every archive citation:
 
 ```bash
 unified-context-core ops raw-chatgpt verify-citations \
   --archive "$UC_REDUCED_ARCHIVE" --json
 ```
 
-7. Enablement (config text only, WP-H gates first): see
-   `examples/homelab/raw_chatgpt/config.raw-chatgpt-enable.txt`. The reduced
-   archive is a `conversation-archive` source; do not point a source at any
-   raw export directory. Sessions remain governed by WP-H.
+7. Enablement config text only: see
+   `examples/raw_chatgpt/config.raw-chatgpt-enable.txt`. The reduced archive
+   is a `conversation-archive` source; never point a source at any raw export
+   directory. Sessions remain disabled unless explicitly enabled in the core
+   config.
+
+## Rollback
+
+- The raw export root is read-only input and is never modified by ingest.
+- To roll back a reduced archive, remove the `conversation-archive` source
+  entry or restore the prior core config, then delete the generated reduced
+  archive after confirming no build references it.
+- Keep the PII review artifact, key file, and dry-run plan for audit unless
+  rotation or removal is directed; never copy them into git.
+- Confirm no index source points at a raw export root, and do not use any raw
+  zip as an ingest input.
 
 ## Acceptance and pending gates
 
-Passed in repository scope (synthetic fixtures only):
+Verified in repository scope with synthetic fixtures only:
 
-- excluded paths never opened or indexed;
-- raw zip bytes refused or excluded; `raw_zip_indexed` remains false;
-- PII review signature and `APPROVED` status required fail closed;
-- ChatGPT reduction policy applied and only eligible records emitted;
-- D7 citations fielded and resolvable, including through the
+- excluded paths are never opened or indexed;
+- raw zip bytes are refused or excluded; `raw_zip_indexed` remains false;
+- PII review signature and `APPROVED` status are required fail closed;
+- the ChatGPT reduction policy is applied and only eligible records are
+  emitted;
+- archive citations are fielded and resolvable, including through the
   `conversation-archive` connector;
-- dry-run and review outputs content-safe with no fixture content/path leak;
-- committed synthetic tests and sanitizer pass.
+- dry-run and review outputs are content-safe with no fixture content or path
+  leak;
+- synthetic tests and the sanitizer pass.
 
-Operator-blocked/unrun:
+Pending and not claimed:
 
-- no real raw ChatGPT export has been read; no live host/config/index changed;
-- signed PII review over a real approved sample and operator approval of the
-  production dry run are pending the operator;
-- live WP-F raw ingest and WP-H production archive/session enablement remain
-  blocked until WP-H gates pass and the operator supplies the private key,
-  review artifact, and approved raw export root.
+- no real raw ChatGPT export has been read; no live host, config, or index was
+  changed;
+- a signed PII review over a real approved sample and approval of a
+  deployment dry run remain pending;
+- live reduced ingest and production archive or session enablement remain
+  gated until the signed approved PII review artifact, the private key, an
+  approved raw export root, and the session or archive configuration exist.

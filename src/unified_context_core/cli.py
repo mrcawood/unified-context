@@ -1,8 +1,9 @@
 """Command-line surface.
 
-WP-01 owns ``validate-config``.  WP-02 adds the initial ``conformance run``
-and content-safe ``index plan`` commands.  Later work packages add their
-owned commands without changing the explicit-registry contract.
+The CLI provides ``validate-config``, ``conformance run``, content-safe
+``index plan`` commands, and the retrieval, adapter, golden, operations,
+telemetry, and session subcommands without changing the explicit-registry
+contract.
 """
 
 from __future__ import annotations
@@ -75,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     diff = compatibility_sub.add_parser(
         "diff", help="classify baseline/candidate capture differences"
     )
-    diff.add_argument("--baseline", required=True, help="WP-00 raw capture JSON")
+    diff.add_argument("--baseline", required=True, help="raw capture JSON")
     diff.add_argument("--candidate", required=True, help="candidate capture JSON")
     diff.add_argument("--profile", required=True, help="compatibility profile ID")
     diff.add_argument(
@@ -291,14 +292,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     golden_dual.add_argument("--log", required=True)
     golden_dual.add_argument("--json", action="store_true")
-
-    golden_parity = golden_sub.add_parser(
-        "tool-parity", help="evaluate incumbent/core MCP tool dispositions"
-    )
-    golden_parity.add_argument("--disposition", required=True)
-    golden_parity.add_argument("--incumbent-tools")
-    golden_parity.add_argument("--core-tools")
-    golden_parity.add_argument("--json", action="store_true")
 
     from .ops.commands import add_ops_parser
 
@@ -2480,36 +2473,6 @@ def _golden_dual_run_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def _golden_tool_parity_command(args: argparse.Namespace) -> int:
-    from .evaluation.tool_parity import (
-        ToolParityError,
-        evaluate_tool_parity,
-        load_disposition,
-        load_inventory,
-    )
-
-    try:
-        disposition = load_disposition(args.disposition)
-        incumbent = (
-            load_inventory(args.incumbent_tools) if args.incumbent_tools else None
-        )
-        core = load_inventory(args.core_tools) if args.core_tools else None
-        report = evaluate_tool_parity(
-            disposition, incumbent_tools=incumbent, core_tools=core
-        )
-    except ToolParityError as exc:
-        _emit(
-            _golden_error_payload(
-                ErrorCode.INVALID_ARGUMENT,
-                str(exc),
-                "TOOL_PARITY_INVALID",
-            )
-        )
-        return 2
-    _emit(report)
-    return 0 if report.get("status") == "PASS" else 1
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -2586,7 +2549,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {
                     "error": {
                         "code": "POLICY_VIOLATION",
-                        "message": "backend conformance is owned by WP-03",
+                        "message": "backend conformance requires the registered backend",
                         "retryable": False,
                         "details": {"reason": "BACKEND_NOT_REGISTERED"},
                     }
@@ -2687,7 +2650,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             "score": _golden_score_command,
             "compare": _golden_compare_command,
             "dual-run-status": _golden_dual_run_command,
-            "tool-parity": _golden_tool_parity_command,
         }
         handler = golden_handlers.get(args.golden_command)
         if handler is None:  # pragma: no cover - argparse enforces subcommands

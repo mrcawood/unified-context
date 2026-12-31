@@ -1,0 +1,184 @@
+{
+  "content_class_rules": {
+    "billing": {
+      "index_eligible": true,
+      "keywords": [
+        "billing",
+        "statement",
+        "account",
+        "subscription"
+      ],
+      "tier": "T4_FULL_CLEAN"
+    },
+    "marketing": {
+      "index_eligible": false,
+      "tier": "T1_METADATA_STUB"
+    },
+    "newsletter": {
+      "index_eligible": false,
+      "tier": "T1_METADATA_STUB"
+    },
+    "receipt": {
+      "index_eligible": true,
+      "keywords": [
+        "receipt",
+        "invoice",
+        "order",
+        "payment",
+        "transaction",
+        "bill"
+      ],
+      "tier": "T4_FULL_CLEAN"
+    },
+    "system": {
+      "index_eligible": false,
+      "tier": "T2_BODY_STUB"
+    },
+    "travel": {
+      "index_eligible": true,
+      "keywords": [
+        "itinerary",
+        "booking",
+        "reservation",
+        "flight",
+        "hotel",
+        "confirmation"
+      ],
+      "tier": "T4_FULL_CLEAN"
+    }
+  },
+  "default_artifact_class": "artifact.email",
+  "default_content_class": "content.stub",
+  "default_eligible": false,
+  "default_reasons": [
+    "reason.standard_fallback"
+  ],
+  "default_risk_class": "risk.medium",
+  "description": "Gmail default reduction rule pack ported from the incumbent YAML policy as data. Core-owned by unified-context; personal email stays outside the v1 retrieval core.",
+  "indexing_rules": {
+    "embed_tiers": [
+      "T3_MY_TEXT",
+      "T4_FULL_CLEAN"
+    ],
+    "exclude_quarantined": true,
+    "exclude_restricted_default": true
+  },
+  "kind": "reduction-rules",
+  "policy_id": "gmail-default-v1",
+  "rules": [
+    {
+      "artifact_class": "artifact.email",
+      "conditions": [
+        {
+          "field": "authored_chars",
+          "op": "gte",
+          "value": 100
+        }
+      ],
+      "content_class": "content.authored",
+      "id": "gmail_authored",
+      "index_eligible": true,
+      "reasons": [
+        "reason.authored_content"
+      ],
+      "risk_class": "risk.low"
+    },
+    {
+      "artifact_class": "artifact.email",
+      "conditions": [
+        {
+          "field": "content_class",
+          "op": "in",
+          "value": [
+            "receipt",
+            "travel",
+            "billing"
+          ]
+        }
+      ],
+      "content_class": "content.transactional",
+      "id": "gmail_high_value_inbound",
+      "index_eligible": true,
+      "reasons": [
+        "reason.high_value_inbound"
+      ],
+      "risk_class": "risk.low"
+    },
+    {
+      "artifact_class": "artifact.email",
+      "conditions": [
+        {
+          "field": "content_class",
+          "op": "in",
+          "value": [
+            "newsletter",
+            "marketing"
+          ]
+        },
+        {
+          "field": "authored_chars",
+          "op": "lt",
+          "value": 50
+        }
+      ],
+      "content_class": "content.bulk",
+      "id": "gmail_bulk_marketing",
+      "index_eligible": false,
+      "reasons": [
+        "reason.bulk_marketing"
+      ],
+      "risk_class": "risk.medium"
+    },
+    {
+      "artifact_class": "artifact.email",
+      "conditions": [
+        {
+          "field": "source_kind",
+          "op": "always",
+          "value": true
+        }
+      ],
+      "content_class": "content.stub",
+      "id": "gmail_default",
+      "index_eligible": false,
+      "reasons": [
+        "reason.standard_fallback"
+      ],
+      "risk_class": "risk.medium"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "sender_domain_allowlist": [],
+  "sender_domain_denylist": [],
+  "sensitivity": "EXAMPLE_CONFIG",
+  "source": "gmail",
+  "thresholds": {
+    "body_stub_max_chars": 500,
+    "max_attachment_total_bytes": 52428800,
+    "max_message_bytes": 10485760,
+    "my_text_min_chars": 100
+  },
+  "tier_mapping_rules": [
+    {
+      "index_eligible": true,
+      "reason": "authored_content",
+      "tier": "T3_MY_TEXT"
+    },
+    {
+      "index_eligible": true,
+      "reason": "high_value_inbound",
+      "tier": "T4_FULL_CLEAN"
+    },
+    {
+      "index_eligible": false,
+      "reason": "bulk_marketing",
+      "tier": "T1_METADATA_STUB"
+    },
+    {
+      "index_eligible": false,
+      "reason": "standard_fallback",
+      "tier": "T2_BODY_STUB"
+    }
+  ],
+  "version": "1.0.0"
+}

@@ -1,4 +1,4 @@
-"""CLI subcommand wiring for WP-I operations.
+"""CLI subcommand wiring for operations.
 
 Registered from ``unified_context_core.cli.build_parser`` as the ``ops``
 group and dispatched via ``run_ops_command``.
@@ -15,7 +15,7 @@ from typing import Mapping
 
 
 def add_ops_parser(subparsers) -> None:
-    ops = subparsers.add_parser("ops", help="operations and policy tooling (WP-I)")
+    ops = subparsers.add_parser("ops", help="operations and policy tooling")
     ops_sub = ops.add_subparsers(dest="ops_command", required=True)
 
     cycle = ops_sub.add_parser("index-cycle", help="build and safely activate one generation")
@@ -187,24 +187,6 @@ def add_ops_parser(subparsers) -> None:
     webhook.add_argument("--port", type=int)
     webhook.add_argument("--indexer-unit")
 
-    retire = ops_sub.add_parser(
-        "retirement-readiness",
-        help="validate incumbent retirement readiness evidence (read-only)",
-    )
-    retire.add_argument("--evidence", required=True)
-    retire.add_argument("--disposition", required=True)
-    retire.add_argument("--dual-run-log")
-    retire.add_argument(
-        "--telemetry-db",
-        help="telemetry SQLite database for evaluation-event shadow evidence",
-    )
-    retire.add_argument(
-        "--epoch",
-        help="telemetry epoch id (closed historical epochs allowed) with --telemetry-db",
-    )
-    retire.add_argument("--output")
-    retire.add_argument("--json", action="store_true")
-
     raw = ops_sub.add_parser(
         "raw-chatgpt", help="reduced raw ChatGPT export preflight/plan/review/ingest"
     )
@@ -270,7 +252,7 @@ def add_ops_parser(subparsers) -> None:
     raw_ingest.add_argument("--json", action="store_true")
 
     raw_verify = raw_sub.add_parser(
-        "verify-citations", help="verify D7 archive citations on a reduced archive"
+        "verify-citations", help="verify archive citations on a reduced archive"
     )
     raw_verify.add_argument("--archive", required=True)
     raw_verify.add_argument("--json", action="store_true")
@@ -291,7 +273,7 @@ def add_ops_parser(subparsers) -> None:
             sub.add_argument("--config", required=True)
             sub.add_argument("--archive-root", required=True)
             sub.add_argument("--reduction-policy", required=True)
-            sub.add_argument("--d7-record", required=True)
+            sub.add_argument("--citation-record", required=True)
             sub.add_argument("--source-id", default="archive-main")
             sub.add_argument("--synthetic-only", action="store_true")
         if name == "preflight":
@@ -331,7 +313,7 @@ def add_ops_parser(subparsers) -> None:
         "gates", help="evaluate session enablement gates from evidence reports"
     )
     gates.add_argument("--config", required=True)
-    gates.add_argument("--d7-record", required=True)
+    gates.add_argument("--citation-record", required=True)
     gates.add_argument("--preflight-report", required=True)
     gates.add_argument("--projection-report", required=True)
     gates.add_argument("--rollback-report", required=True)
@@ -688,85 +670,6 @@ def _dispatch(args: argparse.Namespace) -> int:
         _emit({"status": "LISTENING", "bind": config.bind_host, "port": config.bind_port})
         serve(config)
         return 0
-    if command == "retirement-readiness":
-        from ..evaluation.parity import load_dual_run_log
-        from ..evaluation.tool_parity import load_disposition
-        from .retirement import RetirementEvidenceError, evaluate_retirement_readiness
-
-        if args.dual_run_log and args.telemetry_db:
-            raise RetirementEvidenceError("MIXED_SHADOW_EVIDENCE_INPUTS")
-        if args.epoch and not args.telemetry_db:
-            raise RetirementEvidenceError("EPOCH_REQUIRES_TELEMETRY_DB")
-        if args.telemetry_db and not args.epoch:
-            raise RetirementEvidenceError("TELEMETRY_EPOCH_REQUIRED")
-        try:
-            evidence_payload = json.loads(
-                Path(args.evidence).read_text(encoding="utf-8")
-            )
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RetirementEvidenceError("EVIDENCE_UNREADABLE") from exc
-        try:
-            disposition = load_disposition(args.disposition)
-        except Exception as exc:
-            raise RetirementEvidenceError("DISPOSITION_UNREADABLE") from exc
-        dual_records = None
-        if args.dual_run_log:
-            log_path = Path(args.dual_run_log)
-            if not log_path.is_file():
-                raise RetirementEvidenceError("DUAL_RUN_LOG_NOT_FOUND")
-            try:
-                dual_records = load_dual_run_log(log_path)
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise RetirementEvidenceError("DUAL_RUN_LOG_UNREADABLE") from exc
-        telemetry_records = None
-        telemetry_epoch = None
-        telemetry_source = None
-        if args.telemetry_db:
-            db_path = Path(args.telemetry_db)
-            if not db_path.is_file():
-                raise RetirementEvidenceError("TELEMETRY_DB_NOT_FOUND")
-            from ..telemetry.errors import TelemetryError
-            from ..telemetry.store import TelemetryStore
-
-            try:
-                store = TelemetryStore(db_path, initialize=False)
-                telemetry_epoch = store.get_epoch(args.epoch)
-                telemetry_records = store.fetch_events(
-                    event_type="evaluation",
-                    epoch_id=telemetry_epoch["epoch_id"],
-                )
-            except TelemetryError as exc:
-                raise RetirementEvidenceError("TELEMETRY_DB_UNREADABLE") from exc
-            except Exception as exc:  # noqa: BLE001 - bounded CLI error surface
-                raise RetirementEvidenceError("TELEMETRY_DB_UNREADABLE") from exc
-            telemetry_source = {
-                "used": True,
-                "path": str(db_path),
-                "epoch_id": telemetry_epoch["epoch_id"],
-                "epoch_state": telemetry_epoch["state"],
-                "epoch_label": telemetry_epoch["label"],
-                "build_id": telemetry_epoch["steady_state_build_id"],
-                "golden_id": telemetry_epoch["golden_id"],
-                "soak_credit": bool(telemetry_epoch.get("soak_credit", True)),
-                "records_source": "evaluation_event_rows",
-            }
-        report = evaluate_retirement_readiness(
-            evidence_payload,
-            disposition=disposition,
-            dual_run_records=dual_records,
-            telemetry_records=telemetry_records,
-            telemetry_epoch=telemetry_epoch,
-            telemetry_source=telemetry_source,
-        )
-        if args.output:
-            target = Path(args.output)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(
-                json.dumps(report, sort_keys=True, indent=2) + "\n",
-                encoding="utf-8",
-            )
-        _emit(report)
-        return 0 if report.get("status") == "READY" else 1
     if command == "raw-chatgpt":
         return _dispatch_raw_chatgpt(args)
     return _dispatch_archive_ops(args)
@@ -854,7 +757,7 @@ def _dispatch_archive_ops(args: argparse.Namespace) -> int:
                 args.config,
                 archive_root=args.archive_root,
                 reduction_policy_path=args.reduction_policy,
-                d7_record_path=args.d7_record,
+                citation_record_path=args.citation_record,
                 source_id=args.source_id,
                 expected_conversations=args.expected_conversations,
                 expected_turns=args.expected_turns,
@@ -868,7 +771,7 @@ def _dispatch_archive_ops(args: argparse.Namespace) -> int:
                 args.config,
                 archive_root=args.archive_root,
                 reduction_policy_path=args.reduction_policy,
-                d7_record_path=args.d7_record,
+                citation_record_path=args.citation_record,
                 work_dir=args.work_dir,
                 build_id=args.build_id,
                 authorize_reduction=bool(args.authorize_reduction),
@@ -887,7 +790,7 @@ def _dispatch_archive_ops(args: argparse.Namespace) -> int:
                 args.config,
                 archive_root=args.archive_root,
                 reduction_policy_path=args.reduction_policy,
-                d7_record_path=args.d7_record,
+                citation_record_path=args.citation_record,
                 work_dir=args.work_dir,
                 authorize_reduction=bool(args.authorize_reduction),
                 canary_session_id=args.canary_session_id,
@@ -932,7 +835,7 @@ def _dispatch_archive_ops(args: argparse.Namespace) -> int:
         if action == "gates":
             report = evaluate_session_enablement_gates(
                 args.config,
-                d7_record_path=args.d7_record,
+                citation_record_path=args.citation_record,
                 preflight_report_path=args.preflight_report,
                 projection_report_path=args.projection_report,
                 rollback_report_path=args.rollback_report,

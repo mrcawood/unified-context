@@ -1,0 +1,34 @@
+TEXT ONLY — reduced raw ChatGPT archive source enablement fragment.
+Do not apply until a signed PII review artifact exists, the reduced archive
+passed `ops raw-chatgpt verify-citations`, and the production
+archive/session gates have passed. ships this text only; it is not an
+active config and changes no live host.
+
+Add a `conversation-archive` source whose root is the operator-owned reduced
+archive output from `ops raw-chatgpt ingest --apply` (never a raw export root):
+
+  "sources": [
+    {
+      "connector": "builtin",
+      "enabled": true,
+      "id": "raw-chatgpt-reduced",
+      "kind": "session",
+      "options": {},
+      "required": false,
+      "root": "../raw-chatgpt-reduced-archive"
+    }
+  ]
+
+Then run the normal operator-gated index cycle (after gates):
+
+  unified-context-core ops index-cycle \
+    --config /path/to/config.json --work-dir /path/to/work \
+    --trigger raw-chatgpt-reduced --json
+
+Sessions remain governed by (`sessions.enabled=false` until those gates
+pass). Do not point any source at raw exports, raw zips, User Online Activity,
+Financial, or User Profile paths.
+
+Rollback: remove the source block and restore the previous config; drop the
+reduced archive generation/output. The incumbent and existing index
+generations remain untouched.

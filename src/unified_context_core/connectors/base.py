@@ -196,7 +196,7 @@ class ConnectorBatch:
 class BuildPlan:
     """Complete per-source build-mode map and transition counts.
 
-    WP-03 turns this into a storage generation.  WP-02 uses it to prove
+    Storage turns this into a generation.  Connector conformance uses it to prove
     independent FULL_SNAPSHOT/DELTA semantics without a database.
     """
 
@@ -1061,7 +1061,7 @@ def network_guard(declared: bool) -> _NetworkGuard:
     """Guard network access for a connector declaring ``network_access``.
 
     A false declaration is rejected even when the connector would catch the
-    resulting exception.  Generic/handover conformance never enables a
+    resulting exception.  Generic conformance never enables a
     network-using connector.
     """
 

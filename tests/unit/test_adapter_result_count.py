@@ -32,7 +32,7 @@ def test_legacy_search_result_count_reaches_audit_and_telemetry() -> None:
         "## Tier 1: Exact Matches\n"
     )
 
-    result = runner.invoke("search_homelab_kb", lambda: dossier, legacy=True)
+    result = runner.invoke("search_context", lambda: dossier, legacy=True)
 
     assert result == dossier
     record = json.loads(stream.getvalue().splitlines()[0])
@@ -51,12 +51,12 @@ def test_structured_search_and_document_counts() -> None:
         "context_get_document_v1",
         {"ok": True, "data": {"document": {"uri": "a"}}},
     ) == 1
-    assert _extract_result_count("search_homelab_kb", "Error: Document not found") == 0
-    assert _extract_result_count("get_homelab_doc", "document text") == 1
+    assert _extract_result_count("search_context", "Error: Document not found") == 0
+    assert _extract_result_count("kb_get_page", "document text") == 1
 
 
 def test_audit_result_count_validation() -> None:
-    record = build_audit_record(tool="search_homelab_kb", result_count=4)
+    record = build_audit_record(tool="search_context", result_count=4)
     assert record["result_count"] == 4
     assert_content_free_audit(record)
     with pytest.raises(ValueError):

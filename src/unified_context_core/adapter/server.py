@@ -2,7 +2,7 @@
 
 The adapter owns adapter-local concerns only: loopback bearer verification,
 backend-resolved reader injection, request timeout and bounded errors,
-content-free audit, tool disposition aliases, and loopback-only serving.
+content-free audit, and loopback-only serving.
 Ranking, retrieval, contracts, and error sanitization stay in the core.
 """
 
@@ -17,27 +17,22 @@ from typing import Callable, Sequence
 
 from ..errors import CoreError, ErrorCode
 from ..mcp import tools as tool_impl
-from ..mcp.schemas import error_envelope
+from ..mcp.schemas import (
+    LEGACY_TOOL_NAMES,
+    STRUCTURED_TOOL_NAMES,
+    error_envelope,
+)
 from ..telemetry.sink import NullTelemetrySink, build_telemetry_sink
 from ..telemetry.writers import config_fingerprint, policy_fingerprint
 from .asgi import BearerAuthMiddleware
 from .audit import StructuredAuditLog
 from .auth import FileTokenAuthenticator
-from .compat import (
-    compatibility_index_stats,
-    compatibility_session_inventory,
-)
 from .config import (
     AdapterConfig,
     load_adapter_config,
     validate_loopback_transport,
 )
 from .dispatch import AdapterToolRunner
-from .disposition import (
-    adapter_surface,
-    alias_map,
-    served_tool_names,
-)
 from .service import AdapterService, create_adapter_service
 
 try:
@@ -46,6 +41,7 @@ except ImportError:  # pragma: no cover - exercised only without runtime extra
     FastMCP = None  # type: ignore[assignment]
 
 ADAPTER_NAME = "unified-context-adapter"
+CORE_TOOL_NAMES = tuple(LEGACY_TOOL_NAMES) + tuple(STRUCTURED_TOOL_NAMES)
 ADAPTER_INSTRUCTIONS = (
     "Bounded local context retrieval over the configured core corpus. "
     "Core tools expose normalized results, provenance, freshness, and typed "
@@ -114,28 +110,14 @@ class AdapterRuntime:
         )
 
     def enabled_tool_names(self) -> tuple[str, ...]:
-        if not self.config.tools.aliases:
-            from .disposition import CORE_TOOL_NAMES
-
-            return tuple(CORE_TOOL_NAMES)
-        return served_tool_names(
-            enable_session_inventory=(
-                self.config.tools.enable_session_inventory_alias
-            )
-        )
+        return CORE_TOOL_NAMES
 
     def public_status(self) -> dict[str, object]:
-        surface = adapter_surface(
-            enable_session_inventory=(
-                self.config.tools.aliases
-                and self.config.tools.enable_session_inventory_alias
-            )
-        )
-        if not self.config.tools.aliases:
-            surface["aliases"] = {}
-            from .disposition import CORE_TOOL_NAMES
-
-            surface["served_tools"] = list(CORE_TOOL_NAMES)
+        surface = {
+            "core_tools": list(CORE_TOOL_NAMES),
+            "served_tools": list(CORE_TOOL_NAMES),
+            "aliases": {},
+        }
         return {
             "ok": True,
             "adapter": ADAPTER_NAME,
@@ -170,7 +152,7 @@ def _sessions_enabled(service: object) -> bool:
 
 
 def build_adapter_server(runtime: AdapterRuntime) -> object:
-    """Create a FastMCP server with 9 core tools plus disposition aliases."""
+    """Create a FastMCP server with the nine core tools."""
 
     if FastMCP is None:
         raise RuntimeError("mcp is not installed")
@@ -316,96 +298,6 @@ def build_adapter_server(runtime: AdapterRuntime) -> object:
         context_get_session_v1,
         tool_impl.GET_SESSION_V1_DOC,
     )
-
-    # --- Compatibility aliases per disposition table ---------------------
-    if runtime.config.tools.aliases:
-        aliases = alias_map(
-            enable_session_inventory=(
-                runtime.config.tools.enable_session_inventory_alias
-            )
-        )
-
-        if "search_homelab_kb" in aliases:
-            def search_homelab_kb(
-                query: str,
-                project: str | None = None,
-                status: str | None = None,
-                limit: int = 8,
-                verbosity: int = 2,
-            ) -> str:
-                del project, status
-                return runner.invoke(
-                    "search_homelab_kb",
-                    lambda: tool_impl.legacy_search_context(
-                        service, query, limit, verbosity
-                    ),
-                    legacy=True,
-                )  # type: ignore[return-value]
-
-            register(
-                "search_homelab_kb",
-                search_homelab_kb,
-                "Compatibility alias for search_context returning the string "
-                "dossier. Legacy project/status filters are accepted for "
-                "signature compatibility and are not applied by the core.",
-            )
-
-        if "get_homelab_doc" in aliases:
-            def get_homelab_doc(
-                source_path: str, source_repo: str = "REDACTED"
-            ) -> str:
-                del source_repo
-                return runner.invoke(
-                    "get_homelab_doc",
-                    lambda: tool_impl.legacy_kb_get_page(service, source_path),
-                    legacy=True,
-                )  # type: ignore[return-value]
-
-            register(
-                "get_homelab_doc",
-                get_homelab_doc,
-                "Compatibility alias for kb_get_page. Fetches by stable URI or "
-                "unique legacy alias; ambiguous aliases fail closed. The legacy "
-                "source_repo argument is accepted for signature compatibility.",
-            )
-
-        if "kb_index_stats" in aliases:
-            def kb_index_stats() -> str:
-                return runner.invoke(
-                    "kb_index_stats",
-                    lambda: compatibility_index_stats(service),
-                    legacy=True,
-                )  # type: ignore[return-value]
-
-            register(
-                "kb_index_stats",
-                kb_index_stats,
-                "Compatibility wrapper over context_health_v1 returning JSON "
-                "with document/chunk/session counts, build id, last success, "
-                "and git lag versus HEAD. Content-free; no paths or bodies.",
-            )
-
-        if "session_inventory" in aliases:
-            def session_inventory(
-                host: str | None = None,
-                kind: str | None = None,
-                year: int | None = None,
-            ) -> str:
-                return runner.invoke(
-                    "session_inventory",
-                    lambda: compatibility_session_inventory(
-                        service, host=host, kind=kind, year=year
-                    ),
-                    legacy=True,
-                )  # type: ignore[return-value]
-
-            register(
-                "session_inventory",
-                session_inventory,
-                "Post-WP-H compatibility alias for session discovery. Returns "
-                "aggregate content-free session counts only when sessions are "
-                "enabled; otherwise returns a typed CAPABILITY_DISABLED error.",
-            )
 
     return mcp
 

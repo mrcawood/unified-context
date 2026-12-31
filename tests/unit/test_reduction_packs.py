@@ -1,4 +1,4 @@
-"""WP-I reduction rule-pack port and dry-run review tests."""
+"""reduction rule-pack port and dry-run review tests."""
 
 from __future__ import annotations
 
@@ -26,11 +26,11 @@ from unified_context_core.screening import (
 
 
 def _gmail(repo_root: Path) -> Path:
-    return repo_root / "examples" / "homelab" / "reduction" / "gmail-default-v1.json"
+    return repo_root / "examples" / "reduction" / "gmail-default-v1.json"
 
 
 def _chatgpt(repo_root: Path) -> Path:
-    return repo_root / "examples" / "homelab" / "reduction" / "chatgpt-default-v1.json"
+    return repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
 
 
 def test_gmail_rule_pack_ported_as_data_and_classifies_records(repo_root: Path) -> None:
@@ -136,7 +136,6 @@ def test_committed_synthetic_review_is_not_a_live_review(repo_root: Path) -> Non
         (
             repo_root
             / "examples"
-            / "homelab"
             / "reduction"
             / "dry-run-review.synthetic.json"
         ).read_text()
@@ -145,13 +144,13 @@ def test_committed_synthetic_review_is_not_a_live_review(repo_root: Path) -> Non
     assert reviewed["live_dry_run"] == "NOT_RUN"
     assert reviewed["operator_review"] == PENDING_OPERATOR_REVIEW
     enable_text = (
-        repo_root / "examples" / "homelab" / "config.reduction-enable.txt"
+        repo_root / "examples" / "reduction" / "config.reduction-enable.txt"
     ).read_text()
     assert "TEXT ONLY" in enable_text
     assert '"enabled": true' in enable_text
     assert '"dry_run": false' in enable_text
     sample_config = json.loads(
-        (repo_root / "examples" / "homelab" / "config.example.json").read_text()
+        (repo_root / "examples" / "config.example.json").read_text()
     )
     assert sample_config["reduction"]["enabled"] is False
     assert sample_config["reduction"]["dry_run"] is True

@@ -171,7 +171,7 @@ searching?" They are separate phases and separate statistics:
 
 - Screening runs at connector normalization/turn redaction and before the
   archive reduction filter (and before raw reduced-ingest reduction).
-- The ChatGPT reduction pack (`examples/homelab/reduction/chatgpt-default-v1.json`)
+- The ChatGPT reduction pack (`examples/reduction/chatgpt-default-v1.json`)
   retains code, authored, short-exchange, and stub relevance rules only. Its
   former `risk_patterns`/`chatgpt_restricted` rule was removed.
 - Raw ChatGPT reduced ingest applies `strict` shared screening before relevance

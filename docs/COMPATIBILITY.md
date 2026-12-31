@@ -3,9 +3,8 @@
 ## Distribution versions
 
 | Component | Version |
-|---|---|
-| `unified-context-core` | `1.1.0` |
-| `unified-context-mcp` (Dell adapter) | `0.3.0` |
+| --- | --- |
+| `unified-context-core` | `1.2.0` |
 | MCP contract | `1.0.0` |
 | Config/policy schema | `1.0.0` |
 | Normalized document/turn schema | `1.0.0` |
@@ -15,11 +14,10 @@
 | Backend contract | `storage-retrieval-v1` |
 | Identity map | `1.0.0` |
 
-The adapter's published runtime dependency is the exact pin
-`unified-context-core==1.1.0`. The uv workspace source mapping is
-development metadata only; it is not a substitute for the published pin.
-`packages/unified-context-mcp/uv.lock` is retired, and the root `uv.lock`
-is the only workspace lock.
+`unified-context-core` is the single installable runtime distribution in the
+repository. First-party adapters live in `src/unified_context_adapters` in the
+same repository and distribution. The repository uses one layout with no
+`packages/` directory and no workspace lock file.
 
 ## Runtime matrix
 
@@ -32,15 +30,11 @@ is the only workspace lock.
 - Additional runtimes require separate evidence and a specification
   revision.
 
-## Initial-release compatibility
+## Compatibility policy
 
-Core N/N-1 compatibility is the rollback-only previous generation `1.0.0`
-for core 1.1.0. Adapter compatibility for legacy adapter `0.2.2` against
-core `1.1.0` / adapter `0.3.0` is `NOT_RUN` until an adapter compatibility
-test is installed; the report records `core_contract.status=PASS` and
-`adapter_compatibility.status=NOT_RUN`. The explicit remote contract
-negotiation matrix is covered by core tests. N/N-1 is mandatory from this
-minor onwards.
+Core N/N-1 compatibility is the rollback-only previous generation `1.1.0`
+for core `1.2.0`. The explicit remote contract negotiation matrix is covered
+by core tests. N/N-1 is mandatory from this minor onwards.
 
 Within a major contract version:
 
@@ -58,10 +52,14 @@ Within a major contract version:
 
 ## Artifact compatibility
 
-`release-manifest.json` maps the contract/config/document/turn/storage/
-snapshot versions to the exact wheel and sdist hashes. `provenance.json`
-binds those artifacts to the clean committed source tree (source commit,
-tree, and source diff hash). A checksum provides integrity only; release
-trust additionally requires an operator-configured signer/trust anchor
-before any publication. No production signing identity or artifact-store
-endpoint is embedded in these artifacts.
+Release artifacts are built from a clean committed source tree and are not
+part of the public source tree. `scripts/build_release_metadata.py` produces
+`release-manifest.json`, `provenance.json`, and `SHA256SUMS` and maps the
+contract/config/document/turn/storage/snapshot versions to the exact wheel
+and sdist hashes. `provenance.json` binds those artifacts to the clean source
+tree (source commit, tree, and source diff hash), and
+`scripts/verify_release.py` verifies the metadata and hashes.
+
+A checksum provides integrity only; release trust additionally requires an
+operator-configured signer/trust anchor before any publication. No production
+signing identity or artifact-store endpoint is embedded in these artifacts.

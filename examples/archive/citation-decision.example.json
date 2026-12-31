@@ -1,0 +1,17 @@
+{
+  "citation_format": "manifest_path#sha256=<manifest_sha256>;shard_path#sha256=<shard_sha256>;record=<record_id>;turn=<turn_id>",
+  "decision_id": "archive-citation",
+  "kind": "archive-citation-decision",
+  "recorded_at": "2026-12-25T00:00:00+00:00",
+  "recorded_by": "operator",
+  "schema_version": "1.0.0",
+  "scheme": [
+    "manifest_path",
+    "shard_sha256",
+    "record_id",
+    "shard_path"
+  ],
+  "scope": "archive projection acceptance and canonical archive projection",
+  "source": "unified-context operator decision",
+  "status": "ACCEPTED"
+}

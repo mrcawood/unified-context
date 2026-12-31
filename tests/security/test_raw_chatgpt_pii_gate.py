@@ -1,4 +1,4 @@
-"""WP-F raw ChatGPT ingest security gates and containment tests."""
+"""raw ChatGPT ingest security gates and containment tests."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _repo_fixture(repo_root: Path) -> Path:
 
 
 def _policy_path(repo_root: Path) -> Path:
-    return repo_root / "examples" / "homelab" / "reduction" / "chatgpt-default-v1.json"
+    return repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
 
 
 def _copy_fixture(repo_root: Path, tmp_path: Path) -> Path:
@@ -189,7 +189,7 @@ def test_pii_review_signature_and_approval_fail_closed(
 
     # Policy mismatch (artifact signed for the ChatGPT pack).
     gmail_policy = load_reduction_rule_pack(
-        repo_root / "examples" / "homelab" / "reduction" / "gmail-default-v1.json"
+        repo_root / "examples" / "reduction" / "gmail-default-v1.json"
     )
     _expect_reason(artifact_path, key, "PII_REVIEW_POLICY_MISMATCH", policy=gmail_policy)
 
@@ -447,7 +447,6 @@ def test_committed_pii_review_template_is_not_accepted(
     template = (
         repo_root
         / "examples"
-        / "homelab"
         / "raw_chatgpt"
         / "pii-review.example.json"
     )
@@ -464,7 +463,6 @@ def test_committed_pii_review_template_is_not_accepted(
     enable_text = (
         repo_root
         / "examples"
-        / "homelab"
         / "raw_chatgpt"
         / "config.raw-chatgpt-enable.txt"
     ).read_text(encoding="utf-8")

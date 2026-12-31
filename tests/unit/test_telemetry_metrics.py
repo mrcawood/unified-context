@@ -1,4 +1,4 @@
-"""WP-T4 telemetry Prometheus export and historical reporting tests."""
+"""telemetry Prometheus export and historical reporting tests."""
 
 from __future__ import annotations
 

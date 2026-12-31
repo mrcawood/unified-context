@@ -1,0 +1,11 @@
+{
+  "notes": "Synthetic policy descriptor; core profiles own semantics.",
+  "policy_id": "generic-v1",
+  "reduction_enabled": false,
+  "scorer_id": "portable-bm25-v1",
+  "sessions_enabled": false,
+  "tokenizer_id": "core-lexemes-v1",
+  "text_search_config": "english",
+  "transport": "stdio",
+  "version": "1.0.0"
+}

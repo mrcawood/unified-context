@@ -65,13 +65,11 @@ from .receipts import compute_receipt_signature, evaluate_prune_gate
 from .sqlite import (
     DB_FILENAME,
     MANIFEST_FILENAME,
-    file_sha256,
 )
 from ..conformance.runner import (
     FIXED_OBSERVED_AT,
     _binding,
     _fake_vector_stack,
-    _legacy_adapter_contextdb,
     _make_batch,
     _reference_statistics,
     _reference_tokens,
@@ -1262,33 +1260,11 @@ def run_backend_suite(
                 (activation_root / "current.json").read_text()
             )
             assert current["metadata_only"] is True
-            old_binary_write_rejected = False
-            old_binary_hash_unchanged = False
-            legacy_adapter_binary_check = "NOT_RUN"
-            adapter_status = "NOT_INSTALLED"
-            if sqlite_specific:
-                ContextDB = _legacy_adapter_contextdb()
-                if ContextDB is not None:
-                    adapter_status = "INSTALLED"
-                    legacy_adapter_binary_check = "PASS"
-                    v3_hash = file_sha256(first_index)
-                    try:
-                        ContextDB(first_index, readonly=False)
-                    except Exception:
-                        old_binary_write_rejected = True
-                    else:
-                        raise AssertionError("old binary opened v3 for writing")
-                    old_binary_hash_unchanged = file_sha256(first_index) == v3_hash
-                    assert old_binary_hash_unchanged
             return {
                 "symlink": True,
                 "activation": first.status,
                 "rollback": rolled.status,
                 "failed_validation_pointer_unchanged": True,
-                "legacy_adapter_binary_check": legacy_adapter_binary_check,
-                "adapter_status": adapter_status,
-                "old_binary_write_rejected": old_binary_write_rejected,
-                "old_binary_hash_unchanged": old_binary_hash_unchanged,
             }
 
         def chunk_layer() -> Mapping[str, object]:
@@ -1360,16 +1336,6 @@ def run_backend_suite(
         reader.close()
 
     failures = [case for case in cases if case["status"] != "PASS"]
-    activation_case = next(
-        (case for case in cases if case.get("id") == "activation_rollback"),
-        {},
-    )
-    activation_details = activation_case.get("details", {})
-    adapter_status = (
-        activation_details.get("adapter_status")
-        if isinstance(activation_details, Mapping)
-        else None
-    )
     report = {
         "suite": "backend",
         "contract": "storage-retrieval-v1",
@@ -1381,10 +1347,6 @@ def run_backend_suite(
         "cases": cases,
         "failures": [case["id"] for case in failures],
     }
-    if adapter_status == "NOT_INSTALLED":
-        report["adapter_optional_checks"] = {
-            "activation_rollback": "NOT_INSTALLED",
-        }
     return report
 
 

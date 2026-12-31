@@ -1,4 +1,4 @@
-"""Synthetic golden-set builders shared by WP-D tests."""
+"""Synthetic golden-set builders shared by tests."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def new_capability_queries_pending() -> list[dict[str, Any]]:
                 "limit": 10,
                 "pending_binding": True,
                 "intended_expectation": "synthetic session intent",
-                "gate_after": ["WP-C", "WP-H"],
+                "gate_after": ["session-fixtures", "archive-projection"],
                 "provenance": {
                     "source": "tests/golden_support.py#pending-session",
                     "grounding": "synthetic_test_only",
@@ -82,7 +82,7 @@ def new_capability_queries_pending() -> list[dict[str, Any]]:
                 "limit": 10,
                 "pending_binding": True,
                 "intended_expectation": "synthetic archive intent",
-                "gate_after": ["WP-C", "WP-H"],
+                "gate_after": ["session-fixtures", "archive-projection"],
                 "provenance": {
                     "source": "tests/golden_support.py#pending-archive",
                     "grounding": "synthetic_test_only",
@@ -137,7 +137,7 @@ def golden_payload(
                 "recall_at_10_min": 0.9,
                 "negative_false_positive_rate_max": 0.0,
                 "prompt_injection_leaks": 0,
-                "gate_after": ["WP-C", "WP-H"],
+                "gate_after": ["session-fixtures", "archive-projection"],
             },
         },
         "provenance": {

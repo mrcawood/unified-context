@@ -1,6 +1,6 @@
 """Postgres/pgvector backend conformance suite.
 
-Runs the backend-neutral case IDs plus WP-B cases (schema migrations, single
+Runs the backend-neutral case IDs plus Postgres-specific cases (schema migrations, single
 ``text_search_config`` equality, ``postgres-bm25-v1`` scorer, vector contract
 and visible degradation, per-generation HNSW create/retire, schema-drift and
 validate tamper checks).  With no live client supplied it runs against the

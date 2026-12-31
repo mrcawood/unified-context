@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-from tests.wp_h_support import (
+from tests.session_support import (
     synthetic_conversations,
     write_archive,
     write_config,
@@ -368,7 +368,7 @@ def test_archive_screening_runs_before_reduction_with_separate_stats(
     token = _token()
     archive, _secret = _make_archive(tmp_path, token)
     reduction = str(
-        repo_root / "examples" / "homelab" / "reduction" / "chatgpt-default-v1.json"
+        repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
     )
     strict_batch = _collect(
         "session",
@@ -559,7 +559,7 @@ def test_archive_projection_permissive_build_and_screening_report_fields(
     d7 = write_d7(tmp_path / "d7.json")
     key = write_signing_key(tmp_path / "keys")
     reduction = str(
-        repo_root / "examples" / "homelab" / "reduction" / "chatgpt-default-v1.json"
+        repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
     )
     expected_screening = {
         "preset": "permissive",
@@ -570,7 +570,7 @@ def test_archive_projection_permissive_build_and_screening_report_fields(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        d7_record_path=d7,
+        citation_record_path=d7,
         source_id="archive-main",
         synthetic_only=True,
         key_file=key,
@@ -584,7 +584,7 @@ def test_archive_projection_permissive_build_and_screening_report_fields(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        d7_record_path=d7,
+        citation_record_path=d7,
         work_dir=work,
         build_id="projection-permissive",
         authorize_reduction=True,
@@ -635,7 +635,7 @@ def test_archive_projection_strict_excludes_and_reports_screening(
     d7 = write_d7(tmp_path / "d7.json")
     key = write_signing_key(tmp_path / "keys")
     reduction = str(
-        repo_root / "examples" / "homelab" / "reduction" / "chatgpt-default-v1.json"
+        repo_root / "examples" / "reduction" / "chatgpt-default-v1.json"
     )
     expected_screening = {
         "preset": "strict",
@@ -646,7 +646,7 @@ def test_archive_projection_strict_excludes_and_reports_screening(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        d7_record_path=d7,
+        citation_record_path=d7,
         source_id="archive-main",
         synthetic_only=True,
         key_file=key,
@@ -661,7 +661,7 @@ def test_archive_projection_strict_excludes_and_reports_screening(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        d7_record_path=d7,
+        citation_record_path=d7,
         work_dir=work,
         build_id="projection-strict",
         authorize_reduction=True,

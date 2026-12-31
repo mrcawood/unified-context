@@ -89,7 +89,7 @@ def test_golden_validate_cli_accepts_committed_seed(repo_root: Path) -> None:
         "golden",
         "validate",
         "--golden",
-        "examples/homelab/golden/homelab-golden-v1.json",
+        "examples/validation/golden.example.json",
         "--json",
     )
     assert completed.returncode == 0, completed.stderr
@@ -102,7 +102,7 @@ def test_golden_validate_cli_accepts_committed_seed(repo_root: Path) -> None:
             str(repo_root / "scripts" / "run_golden_harness.py"),
             "validate",
             "--golden",
-            "examples/homelab/golden/homelab-golden-v1.json",
+            "examples/validation/golden.example.json",
             "--json",
         ],
         cwd=repo_root,
@@ -166,7 +166,7 @@ def test_golden_run_cli_lexical_baseline_on_synthetic_index(
     assert comparable["latency_p95_ms"] is not None
     assert comparable["negative_false_positive_rate"] == 0.0
     assert comparable["fusion_tax_queries"] >= 0
-    assert report["summary"]["new_capability"]["status"] == "NOT_RUN_PENDING_WP_C"
+    assert report["summary"]["new_capability"]["status"] == "NOT_RUN_PENDING_SESSION_FIXTURES"
     assert report["summary"]["prompt_injection"]["leaks"] == 0
     assert report["summary"]["prompt_injection"]["probe_count"] == 2
     assert report["summary"]["prompt_injection"]["passed"] is True
@@ -249,9 +249,9 @@ def test_route_classification_lexical_first() -> None:
         assert decision.route == "lexical", (text, decision)
     for text in (
         "why does the backup timer fail",
-        "how should portal staging work",
+        "how should staging deploys work",
         "explain the retrieval architecture",
-        "agentctl development handover",
+        "development handover notes",
     ):
         decision = classify_query_route(text, mode="hybrid")
         assert decision.route == "hybrid", (text, decision)
@@ -277,7 +277,7 @@ def test_new_capability_absolute_gate_with_fixture_turns(
                 "limit": 10,
                 "pending_binding": False,
                 "expected": {"session_ids": [session_id]},
-                "gate_after": ["WP-C", "WP-H"],
+                "gate_after": ["session-fixtures", "archive-projection"],
                 "provenance": {
                     "source": "tests/integration/test_golden_harness.py#turns",
                     "grounding": "synthetic_test_only",
@@ -297,7 +297,7 @@ def test_new_capability_absolute_gate_with_fixture_turns(
                 "limit": 10,
                 "pending_binding": False,
                 "expected": {"session_ids": [session_id]},
-                "gate_after": ["WP-C", "WP-H"],
+                "gate_after": ["session-fixtures", "archive-projection"],
                 "provenance": {
                     "source": "tests/integration/test_golden_harness.py#turns",
                     "grounding": "synthetic_test_only",
@@ -359,7 +359,7 @@ def test_new_capability_partial_binding_does_not_pass_absolute_gate(
             "limit": 10,
             "pending_binding": False,
             "expected": {"session_ids": [session_id]},
-            "gate_after": ["WP-C", "WP-H"],
+            "gate_after": ["session-fixtures", "archive-projection"],
             "provenance": {
                 "source": "tests/integration/test_golden_harness.py#partial",
                 "grounding": "synthetic_test_only",
@@ -378,7 +378,7 @@ def test_new_capability_partial_binding_does_not_pass_absolute_gate(
                 "limit": 10,
                 "pending_binding": True,
                 "intended_expectation": f"pending {category} intent",
-                "gate_after": ["WP-C", "WP-H"],
+                "gate_after": ["session-fixtures", "archive-projection"],
                 "provenance": {
                     "source": "tests/integration/test_golden_harness.py#partial-pending",
                     "grounding": "synthetic_test_only",
@@ -458,7 +458,7 @@ def test_new_capability_pending_binding_is_skipped_not_failed(
 def test_golden_score_and_compare_cli(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    golden_path = repo_root / "examples" / "homelab" / "golden" / "homelab-golden-v1.json"
+    golden_path = repo_root / "examples" / "validation" / "golden.example.json"
     golden = load_golden(golden_path)
     rankings: dict[str, list[dict[str, str]]] = {}
     latencies: dict[str, float] = {}
@@ -479,6 +479,10 @@ def test_golden_score_and_compare_cli(
             hits.append({"uri": f"cap-{query['id']}-path", "display_path": value})
         for value in expected.get("source_kinds", []):
             hits.append({"uri": f"cap-{query['id']}-kind", "source_kind": value})
+        for value in expected.get("markers", []):
+            hits.append(
+                {"uri": f"marker-{query['id']}-{len(hits)}", "snippet": value}
+            )
         rankings[query["id"]] = hits
     rankings_path = tmp_path / "rankings.json"
     rankings_path.write_text(
@@ -520,7 +524,7 @@ def test_golden_score_and_compare_cli(
     baseline_path.write_text(json.dumps(baseline))
     candidate = json.loads(json.dumps(baseline))
     candidate["summary"]["prompt_injection"] = {"leaks": 0}
-    candidate["summary"]["new_capability"]["status"] = "NOT_RUN_PENDING_WP_C"
+    candidate["summary"]["new_capability"]["status"] = "NOT_RUN_PENDING_SESSION_FIXTURES"
     candidate["gate"] = {
         "status": "PASS",
         "checks": {"hybrid_vector_leg": {"status": "PASS"}},
@@ -664,7 +668,7 @@ def test_golden_score_metrics_state_roundtrip_with_real_summary_shape(
     repo_root: Path, tmp_path: Path
 ) -> None:
     golden_path = (
-        repo_root / "examples" / "homelab" / "golden" / "homelab-golden-v1.json"
+        repo_root / "examples" / "validation" / "golden.example.json"
     )
     golden = load_golden(golden_path)
     rankings: dict[str, list[dict[str, str]]] = {}
@@ -689,6 +693,10 @@ def test_golden_score_metrics_state_roundtrip_with_real_summary_shape(
         for value in expected.get("source_kinds", []):
             hits.append(
                 {"uri": f"recorded-{query['id']}-kind", "source_kind": value}
+            )
+        for value in expected.get("markers", []):
+            hits.append(
+                {"uri": f"marker-{query['id']}-{len(hits)}", "snippet": value}
             )
         rankings[query["id"]] = hits
     rankings_path = tmp_path / "golden-rankings.json"

@@ -710,7 +710,7 @@ def _legacy_ledger_row(day: str, **overrides):
     record = {
         "schema_version": "1.0.0",
         "timestamp": f"{day}T04:00:00+00:00",
-        "golden_id": "homelab-golden-v1",
+        "golden_id": "example-golden-v1",
         "golden_status": "PROVISIONAL",
         "mode": "hybrid",
         "route_policy": "lexical_first_hybrid_conceptual",

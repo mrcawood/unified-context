@@ -1,4 +1,4 @@
-"""End-to-end tests for the upstream MCP adapter (WP-E)."""
+"""End-to-end tests for the upstream MCP adapter."""
 
 from __future__ import annotations
 
@@ -15,13 +15,11 @@ import pytest
 
 from tests.integration.test_golden_harness import _build_index, _write_config
 from unified_context_core.adapter import config as adapter_config_module
-from unified_context_core.adapter.disposition import (
-    CORE_TOOL_NAMES,
-    DISPOSITION_ROWS,
-    INCUMBENT_TOOL_NAMES,
-    adapter_surface,
-    served_tool_names,
+from unified_context_core.mcp.schemas import (
+    LEGACY_TOOL_NAMES,
+    STRUCTURED_TOOL_NAMES,
 )
+
 from unified_context_core.adapter.server import (
     AdapterRuntime,
     build_adapter_server,
@@ -35,6 +33,8 @@ from unified_context_core.storage.postgres import (
 )
 from unified_context_core.storage.sqlite import SQLiteIndexReader, _schema_version
 from unified_context_core.errors import ConfigError
+
+CORE_TOOL_NAMES = tuple(LEGACY_TOOL_NAMES) + tuple(STRUCTURED_TOOL_NAMES)
 
 FIXED_NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
 VALID_TOKEN = "synthetic-hermes-token-0123456789"
@@ -83,10 +83,6 @@ def _write_adapter_config(
         "audit": {
             "path": str(tmp_path / "audit" / "uc-mcp-audit.jsonl"),
             "content": False,
-        },
-        "tools": {
-            "aliases": True,
-            "enable_session_inventory_alias": False,
         },
     }
     payload.update(overrides)
@@ -173,72 +169,13 @@ def test_adapter_config_rejects_non_loopback_and_missing_auth(
     assert excinfo.value.reason == "AUDIT_CONTENT_FORBIDDEN"
 
     repo_root = Path(__file__).resolve().parents[2]
-    example = repo_root / "examples" / "homelab" / "mcp_adapter" / "adapter-config.example.json"
+    example = repo_root / "examples" / "mcp_adapter" / "adapter-config.example.json"
     loaded = adapter_config_module.load_adapter_config(example)
     assert loaded.transport.mode == "loopback"
     assert loaded.transport.bind_address == "127.0.0.1"
     assert loaded.audit.content is False
     text = example.read_text(encoding="utf-8")
     assert "0.0.0.0" not in text
-
-
-def test_adapter_surface_and_disposition_match_committed_table(
-    repo_root: Path,
-) -> None:
-    disposition = json.loads(
-        (
-            repo_root
-            / "examples"
-            / "homelab"
-            / "golden"
-            / "tool-disposition-v1.json"
-        ).read_text(encoding="utf-8")
-    )
-    rows = {row["tool"]: row for row in disposition["rows"]}
-    adapter_rows = {row["tool"]: row for row in DISPOSITION_ROWS}
-    assert set(adapter_rows) == set(rows)
-    assert len(adapter_rows) == 16
-    assert set(INCUMBENT_TOOL_NAMES) == {
-        "search_homelab_kb",
-        "get_homelab_doc",
-        "kb_index_stats",
-        "session_inventory",
-        "search_personal_corpus",
-        "get_openrouter_balance",
-        "get_openrouter_usage",
-    }
-    assert set(CORE_TOOL_NAMES) == set(disposition["core"]["tools"])
-    assert len(CORE_TOOL_NAMES) == 9
-    for name, golden_row in rows.items():
-        adapter_row = adapter_rows[name]
-        for key in ("surface", "disposition", "target", "owner", "operator_accepted"):
-            assert adapter_row[key] == golden_row[key], (name, key)
-        assert adapter_row["operator_accepted"] is False
-
-    served = served_tool_names()
-    assert served == tuple(CORE_TOOL_NAMES) + (
-        "search_homelab_kb",
-        "get_homelab_doc",
-        "kb_index_stats",
-    )
-    for retired in (
-        "session_inventory",
-        "search_personal_corpus",
-        "get_openrouter_balance",
-        "get_openrouter_usage",
-    ):
-        assert retired not in served
-    surface = adapter_surface()
-    assert surface["aliases"] == {
-        "search_homelab_kb": "search_context",
-        "get_homelab_doc": "kb_get_page",
-        "kb_index_stats": "context_health_v1",
-    }
-    assert surface["moved_tools"] == {
-        "get_openrouter_balance": "WP-I",
-        "get_openrouter_usage": "WP-I",
-    }
-    assert all(row["operator_accepted"] is False for row in surface["rows"])
 
 
 def test_sqlite_and_postgres_backend_reader_injection(tmp_path: Path, profile) -> None:
@@ -319,16 +256,8 @@ def test_adapter_server_lists_all_core_tools_and_aliases_and_gates_sessions(
         server = build_adapter_server(runtime)
         listed = asyncio.run(server.list_tools())
         names = tuple(tool.name for tool in listed)
-        assert names == served_tool_names()
-        assert set(CORE_TOOL_NAMES) <= set(names)
-        assert {"search_homelab_kb", "get_homelab_doc", "kb_index_stats"} <= set(names)
-        for name in (
-            "session_inventory",
-            "search_personal_corpus",
-            "get_openrouter_balance",
-            "get_openrouter_usage",
-        ):
-            assert name not in names
+        assert set(names) == set(CORE_TOOL_NAMES)
+        assert len(names) == 9
         for tool in listed:
             assert tool.description
             assert len(tool.description) <= 1200
@@ -347,30 +276,10 @@ def test_adapter_server_lists_all_core_tools_and_aliases_and_gates_sessions(
         assert doc["ok"] is True
         assert doc["data"]["document"]["display_path"].endswith("notes/alpha.md")
 
-        compat_dossier = _tool(server, "search_homelab_kb")("retrieval", limit=3)
-        assert isinstance(compat_dossier, str)
-        assert not compat_dossier.startswith("Error:")
-        compat_doc = _tool(server, "get_homelab_doc")("notes/alpha.md")
-        assert "Synthetic Retrieval Guide" in compat_doc
-
-        stats = json.loads(_tool(server, "kb_index_stats")())
-        assert set(stats) >= {
-            "ok",
-            "build_id",
-            "counts",
-            "last_success",
-            "git_lag",
-            "freshness",
-            "warnings",
-            "error",
-        }
-        assert stats["build_id"] == "golden-build"
-        assert stats["counts"]["documents"] is not None
-        assert stats["counts"]["chunks"] is not None
-        assert "sources" in stats["counts"]
-        assert "status" in stats["git_lag"]
-        assert "max_lag_commits" in stats["git_lag"]
-        assert "sources" in stats["git_lag"]
+        stats = _tool(server, "context_health_v1")()
+        assert stats["ok"] is True
+        assert stats["data"]["index"]["build_id"] == "golden-build"
+        assert stats["data"]["index"]["document_count"] is not None
 
         assert _tool(server, "session_get")("session-1").startswith(
             "Error: CAPABILITY_DISABLED"
@@ -398,39 +307,12 @@ def test_adapter_server_lists_all_core_tools_and_aliases_and_gates_sessions(
         assert lines
         tool_names = {line["tool"] for line in lines}
         assert "search_context" in tool_names
-        assert "kb_index_stats" in tool_names
         assert "context_get_session_v1" in tool_names
         for line in lines:
             assert "query" not in line
             assert "body" not in line
             assert VALID_TOKEN not in json.dumps(line)
             assert "retrieval" not in json.dumps(line)
-    finally:
-        runtime.close()
-
-
-def test_session_inventory_alias_requires_explicit_post_wp_h_flag(
-    tmp_path: Path, profile
-) -> None:
-    runtime = _sqlite_runtime(
-        tmp_path,
-        profile,
-        adapter_overrides={
-            "tools": {
-                "aliases": True,
-                "enable_session_inventory_alias": True,
-            }
-        },
-    )
-    try:
-        server = build_adapter_server(runtime)
-        names = tuple(
-            tool.name for tool in asyncio.run(server.list_tools())
-        )
-        assert "session_inventory" in names
-        assert names == served_tool_names(enable_session_inventory=True)
-        result = _tool(server, "session_inventory")()
-        assert result.startswith("Error: CAPABILITY_DISABLED")
     finally:
         runtime.close()
 
@@ -463,12 +345,13 @@ def test_serve_adapter_binds_loopback_only_and_check_config(
     assert "0.0.0.0" not in json.dumps(output)
     assert VALID_TOKEN not in json.dumps(output)
     assert set(output["tools"]["core_tools"]) == set(CORE_TOOL_NAMES)
-    assert set(output["tools"]["served_tools"]) == set(served_tool_names())
+    assert set(output["tools"]["served_tools"]) == set(CORE_TOOL_NAMES)
+    assert output["tools"]["aliases"] == {}
     assert VALID_TOKEN not in json.dumps(output)
 
 
 def test_unit_and_client_config_proposal_templates(repo_root: Path) -> None:
-    base = repo_root / "examples" / "homelab" / "mcp_adapter"
+    base = repo_root / "examples" / "mcp_adapter"
     unit = (base / "uc-mcp.service").read_text(encoding="utf-8")
     assert "ExecStart=@UC_PYTHON@ -m unified_context_core.adapter --config @UC_ADAPTER_CONFIG@" in unit
     assert "WantedBy=default.target" in unit
@@ -478,11 +361,10 @@ def test_unit_and_client_config_proposal_templates(repo_root: Path) -> None:
 
     hermes = (base / "hermes-mcp.proposed.yaml").read_text(encoding="utf-8")
     assert "http://127.0.0.1:8787/mcp" in hermes
-    assert "REDACTED" in hermes
+    assert "Authorization: Bearer " + "REPLACE_" + "WITH_OPERATOR_TOKEN" in hermes
     for tool in (
-        "search_homelab_kb",
-        "get_homelab_doc",
-        "kb_index_stats",
+        "search_context",
+        "kb_get_page",
         "context_search_v1",
         "context_get_document_v1",
     ):
@@ -490,7 +372,7 @@ def test_unit_and_client_config_proposal_templates(repo_root: Path) -> None:
     cursor = json.loads(
         (base / "cursor-mcp.proposed.json").read_text(encoding="utf-8")
     )
-    server = cursor["mcpServers"]["homelab-kb"]
+    server = cursor["mcpServers"]["unified-context"]
     assert server["url"] == "http://127.0.0.1:8787/mcp"
     assert server["headers"]["Authorization"].startswith("Bearer REPLACE_")
     token_template = json.loads(
@@ -571,8 +453,8 @@ def test_sqlite_adapter_reader_refreshes_after_atomic_replacement(
     runtime = _sqlite_runtime(tmp_path, profile)
     try:
         server = build_adapter_server(runtime)
-        stats = _tool(server, "kb_index_stats")
-        assert json.loads(stats())["build_id"] == "golden-build"
+        health_tool = _tool(server, "context_health_v1")
+        assert health_tool()["data"]["index"]["build_id"] == "golden-build"
 
         cached = runtime.service.reader()
         assert cached.metadata().index_build_id == "golden-build"
@@ -597,8 +479,7 @@ def test_sqlite_adapter_reader_refreshes_after_atomic_replacement(
 
         # Existing reader detects the new inode and clears generation caches.
         assert cached.metadata().index_build_id == "rebuilt-build-2"
-        assert json.loads(stats())["build_id"] == "rebuilt-build-2"
-        health = _tool(server, "context_health_v1")()
+        health = health_tool()
         assert health["data"]["index"]["build_id"] == "rebuilt-build-2"
         dossier = _tool(server, "search_context")("retrieval", 5)
         assert isinstance(dossier, str) and not dossier.startswith("Error:")
@@ -638,17 +519,15 @@ def test_adapter_search_surfaces_accept_verbosity_and_omit_bodies(
     runtime = _sqlite_runtime(tmp_path, profile)
     try:
         server = build_adapter_server(runtime)
-        compat_default = _tool(server, "search_homelab_kb")("synthetic")
-        assert isinstance(compat_default, str)
-        assert not compat_default.startswith("Error:")
-        assert "Hits:" in compat_default
-        assert "URI: ucdoc:" in compat_default
-        assert "Presentation:" not in compat_default  # 4 of 4 fits default
-        compat_minimal = _tool(server, "search_homelab_kb")(
-            "synthetic", verbosity=0
-        )
-        assert "Hits: 1" in compat_minimal
-        assert "verbosity 0" in compat_minimal
+        default_dossier = _tool(server, "search_context")("synthetic")
+        assert isinstance(default_dossier, str)
+        assert not default_dossier.startswith("Error:")
+        assert "Hits:" in default_dossier
+        assert "URI: ucdoc:" in default_dossier
+        assert "Presentation:" not in default_dossier  # 4 of 4 fits default
+        minimal = _tool(server, "search_context")("synthetic", verbosity=0)
+        assert "Hits: 1" in minimal
+        assert "verbosity 0" in minimal
 
         legacy = _tool(server, "search_context")("synthetic", 10, 1)
         assert "Hits:" in legacy and "verbosity 1" in legacy
@@ -663,7 +542,7 @@ def test_adapter_search_surfaces_accept_verbosity_and_omit_bodies(
         assert all("body" not in hit for hit in data["hits"])
         assert all(hit["excerpt"] and len(hit["excerpt"]) <= 400 for hit in data["hits"])
 
-        invalid = _tool(server, "search_homelab_kb")(
+        invalid = _tool(server, "search_context")(
             "synthetic", verbosity=9
         )
         assert invalid.startswith("Error: verbosity must be an integer")
@@ -682,7 +561,6 @@ def test_check_config_example_fails_closed_until_operator_token_exists(
     example = (
         repo_root
         / "examples"
-        / "homelab"
         / "mcp_adapter"
         / "adapter-config.example.json"
     )
@@ -695,4 +573,4 @@ def test_check_config_example_fails_closed_until_operator_token_exists(
     assert error["error"]["reason"] == "TOKEN_FILE_UNAVAILABLE"
     docs = (repo_root / "docs" / "MCP-ADAPTER.md").read_text(encoding="utf-8")
     assert "TOKEN_FILE_UNAVAILABLE" in docs
-    assert "--config examples/homelab/mcp_adapter/adapter-config.example.json" not in docs
+    assert "--config examples/mcp_adapter/adapter-config.example.json" not in docs

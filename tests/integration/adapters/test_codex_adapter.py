@@ -22,7 +22,7 @@ from tests.integration.adapters.codex_fixtures import (
     write_rollout,
     write_session,
 )
-from tests.wp_h_support import write_config
+from tests.session_support import write_config
 from unified_context_adapters import CodexRolloutAdapter
 from unified_context_core.cli import main as cli_main
 from unified_context_core.config import load_config

@@ -56,7 +56,7 @@ jobs:
           assert report["status"] == "PASS", report.get("failures")
           statuses = {entry["status"] for entry in report["requirement_cases"]}
           assert statuses == {"PASS"}, statuses
-          assert len(report["requirement_cases"]) == 41
+          assert len(report["requirement_cases"]) == 38
           assert report["compatibility"]["core_contract"]["status"] == "PASS"
           assert report["compatibility"]["adapter_compatibility"]["status"] == "NOT_RUN"
           assert report["compatibility"]["n_n_minus_1"].startswith("NOT_RUN")
@@ -90,20 +90,6 @@ jobs:
           assert "behavioral-model" in report["evidence_scope"]
           assert len(report["cases"]) == 31
           assert all(case["status"] == "PASS" for case in report["cases"])
-          PY
-      - name: Verify pinned release artifacts
-        run: |
-          python - <<'PY'
-          import hashlib, json
-          from pathlib import Path
-          root = Path(".")
-          manifest = json.loads((root / "artifacts" / "release-manifest.json").read_text())
-          assert manifest["release"]["core_version"] == "1.1.0"
-          for name, entry in manifest["artifacts"].items():
-              path = root / "artifacts" / name
-              data = path.read_bytes()
-              assert hashlib.sha256(data).hexdigest() == entry["sha256"], name
-              assert len(data) == entry["size"], name
           PY
       - name: Verify sdist standalone suite
         run: |

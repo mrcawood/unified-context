@@ -1,4 +1,4 @@
-"""WP-I webhook receiver tests: HMAC, branch filter, ff-only pull safety."""
+"""webhook receiver tests: HMAC, branch filter, ff-only pull safety."""
 
 from __future__ import annotations
 

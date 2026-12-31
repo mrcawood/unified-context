@@ -1,0 +1,72 @@
+{
+  "format": "synthetic-gold-v1",
+  "silo": "silo-a",
+  "metadata": {
+    "built_at": "2026-12-14T00:00:00+00:00",
+    "kb_commit": "27067c40c78a2bf10725be2d6476dafb83585494",
+    "kb_sync": "in-sync",
+    "session_silos": "silo-a",
+    "session_silo_silo-a_status": "OK",
+    "session_silo_silo-a_created_at": "2026-12-13T10:00:00+00:00"
+  },
+  "documents": [
+    {
+      "source": "kb",
+      "path": "kb/alpha.md",
+      "title": "Synthetic Retrieval Guide",
+      "body": "title: Synthetic Retrieval Guide\ndescription: Portable context retrieval guide\n\n# Synthetic Retrieval Guide\n\nThis page explains portable context retrieval for synthetic validation.",
+      "temporal": "living",
+      "status": "active",
+      "updated": "2026-12-01",
+      "identifiers": [],
+      "redactions": 0
+    },
+    {
+      "source": "kb",
+      "path": "kb/beta.md",
+      "title": "Synthetic Phrase Notes",
+      "body": "title: Synthetic Phrase Notes\nsummary: Phrase search example\n\n# Synthetic Phrase Notes\n\nThe exact phrase portable context appears here.",
+      "temporal": "head",
+      "status": "active",
+      "updated": "2026-12-02",
+      "identifiers": [],
+      "redactions": 0
+    }
+  ],
+  "session_turns": [
+    {
+      "id": "session://silo-a/sess-synthetic/0",
+      "silo": "silo-a",
+      "session_id": "sess-synthetic",
+      "turn_index": 0,
+      "timestamp": "2026-12-13T10:00:00+00:00",
+      "title": "[silo-a] sess-synthetic (Turn 0)",
+      "prompt": "portable context transfer handoff",
+      "agent_summary": "Synthetic handoff summary",
+      "files_written": ["alpha.md"],
+      "artifacts": [],
+      "low_value": false,
+      "interrupted": false,
+      "identifiers": []
+    }
+  ],
+  "queries": [
+    {
+      "query": "portable context",
+      "positive": true,
+      "type": "positive",
+      "expected_paths": ["kb/alpha.md"],
+      "is_identifier": false
+    },
+    {
+      "query": "portable zebra",
+      "positive": false,
+      "type": "plausible_negative"
+    },
+    {
+      "query": "unrelated zebra",
+      "positive": false,
+      "type": "strict_negative"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0.0",
+  "tokens": [
+    {
+      "client_id": "hermes",
+      "token": "REPLACE_WITH_OPERATOR_TOKEN",
+      "expires_at": "2027-01-01T00:00:00+00:00"
+    },
+    {
+      "client_id": "cursor",
+      "token": "REPLACE_WITH_SECOND_OPERATOR_TOKEN",
+      "expires_at": "2027-01-01T00:00:00+00:00"
+    }
+  ]
+}

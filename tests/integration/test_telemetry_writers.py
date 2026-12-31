@@ -1,4 +1,4 @@
-"""WP-T2 telemetry event writer integration tests."""
+"""telemetry event writer integration tests."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """Session identity, visibility, and collector precedence models.
 
-WP-06 owns this module.  It implements the composite ``(silo, session_id)``
+This module implements the composite ``(silo, session_id)``
 identity, scope-filtered legacy lookup, and per-session collector selection
 required by §11.2/§11.4.  Normalized turns and snapshot v2 are retrieval
 projections only; nothing here is a canonical conversation archive.

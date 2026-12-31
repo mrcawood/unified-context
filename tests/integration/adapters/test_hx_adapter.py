@@ -20,7 +20,7 @@ from tests.integration.adapters.hx_fixtures import (
     write_export,
     write_export_lines,
 )
-from tests.wp_h_support import write_config
+from tests.session_support import write_config
 from unified_context_adapters import HxTranscriptAdapter
 from unified_context_core.cli import main as cli_main
 from unified_context_core.config import load_config

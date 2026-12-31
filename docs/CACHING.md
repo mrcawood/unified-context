@@ -1,4 +1,4 @@
-# Retrieval caching (WP-2)
+# Retrieval caching
 
 Retrieval uses process-local, bounded in-memory caches owned by each
 `ContextService` instance. Nothing is persisted, shared between processes,
@@ -77,11 +77,11 @@ flush process-local cache deltas into the operator metrics state file, so
 counters are observable in-process rather than yet scraped from the timer
 exporter. No cache hits or entries are persisted.
 
-## Integration note for WP-1
+## Presentation integration
 
-`build_candidate_pool_key` already ignores `verbosity`; when WP-1 adds a
-presentation verbosity parameter to `_search_operation`, pass it through to
-the key builder (or leave it out) without adding it to `CandidatePoolKey`.
-WP-1 can also render from `CandidatePool.entries` snippets directly to avoid
-rehydration for bounded-snippet presentation; the existing full response path
-continues to hydrate documents from the active reader.
+`build_candidate_pool_key` ignores `verbosity`, so a presentation verbosity
+parameter can be passed through to `_search_operation` (or left out) without
+adding it to `CandidatePoolKey`. Presentation can also render from
+`CandidatePool.entries` snippets directly to avoid rehydration for
+bounded-snippet output; the existing full response path continues to hydrate
+documents from the active reader.

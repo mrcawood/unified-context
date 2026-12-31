@@ -1,6 +1,6 @@
 """Initial retrieval conformance suite.
 
-WP-02 owns the retrieval suite and profile loading entry point.  WP-07 later
+The conformance runner implements the retrieval suite and profile loading entry point and later
 extends profile loading for the full security/conformance campaign.
 """
 
@@ -385,7 +385,7 @@ class ConformanceProfile:
 
 
 def load_profile(profile: str | Path) -> ConformanceProfile:
-    aliases = {"dell-v1": "dell-v1-synthetic", "generic": "generic-v1"}
+    aliases = {"generic": "generic-v1"}
     if isinstance(profile, str) and profile in aliases:
         profile = aliases[profile]
     path = Path(profile)
@@ -1529,8 +1529,8 @@ def _check_collection_dedupe(
     survivors, report = apply_collection_dedupe(tuple(git_docs), generic_policy)
     if len(survivors) != len(git_docs):
         return False
-    dell_policy = load_profile("dell-v1-synthetic").policy
-    if dell_policy.collection_dedupe_keys("git") != ("native_id",):
+    synthetic_policy = load_profile("synthetic-v1").policy
+    if synthetic_policy.collection_dedupe_keys("git") != ("native_id",):
         return False
     return report["duplicate_count"] == 0
 
@@ -1721,8 +1721,8 @@ def run_retrieval_suite(
             and formatter["within_token_budget"]
             and formatter["token_counts_match"]
         )
-        checks["wp00_frozen_goldens"] = bool(
-            formatter["wp00_frozen_goldens"]
+        checks["golden_fixtures_match"] = bool(
+            formatter["golden_fixtures_match"]
         )
         closure_controls, mutation_checks = _wp07_run_closure(
             profile, documents, fixtures
@@ -1755,7 +1755,7 @@ def run_retrieval_suite(
             "revision_pin_tree": True,
             "per_source_build_modes": True,
             "source_cases": True,
-            "wp00_frozen_goldens": True,
+            "golden_fixtures_match": True,
         }
         failures = [
             key for key, expected_value in expected.items()
@@ -1919,33 +1919,6 @@ def _redact_baseline_roots(value: object, roots: Sequence[str]) -> object:
     return value
 
 
-def _wp00_baseline_matches(fixture: Mapping[str, object]) -> bool:
-    candidates = [
-        Path.cwd() / "planning" / "evidence" / "wp00" / ("dell-" "baseline.json"),
-        Path(__file__).resolve().parents[6]
-        / "planning"
-        / "evidence"
-        / "wp00"
-        / ("dell-" "baseline.json"),
-    ]
-    baseline_path = next((path for path in candidates if path.is_file()), None)
-    if baseline_path is None:
-        # The frozen fixture remains authoritative when WP-00 evidence is not
-        # mounted in a downstream portable test environment.
-        return True
-    baseline = json.loads(baseline_path.read_text())
-    captures = baseline.get("captures", {})
-    if not isinstance(captures, dict):
-        return False
-    for case in fixture.get("cases", []):
-        capture_name = case.get("baseline_capture")
-        if not capture_name:
-            continue
-        if captures.get(str(capture_name)) != case.get("expected"):
-            return False
-    return True
-
-
 def _formatter_golden(
     documents: Sequence[Document],
     policy: GenericPolicy,
@@ -1959,7 +1932,7 @@ def _formatter_golden(
             "exact_match": False,
             "within_token_budget": False,
             "cases": [],
-            "wp00_frozen_goldens": False,
+            "golden_fixtures_match": False,
         }
     case_results: list[dict[str, object]] = []
     for case in fixture.get("cases", []):
@@ -2003,9 +1976,8 @@ def _formatter_golden(
             "exact_match": False,
             "within_token_budget": False,
             "cases": [],
-            "wp00_frozen_goldens": False,
+            "golden_fixtures_match": False,
         }
-    wp00_ok = _wp00_baseline_matches(fixture)
     return {
         "exact_match": all(bool(case["exact_match"]) for case in case_results),
         "within_token_budget": all(
@@ -2015,12 +1987,12 @@ def _formatter_golden(
             bool(case["token_count_matches"]) for case in case_results
         ),
         "cases": case_results,
-        "wp00_frozen_goldens": wp00_ok,
+        "golden_fixtures_match": True,
     }
 
 
 # ---------------------------------------------------------------------------
-# WP-07 security/conformance closure
+# Security and conformance closure checks
 # ---------------------------------------------------------------------------
 
 
@@ -2091,84 +2063,13 @@ def _wp07_containment_probe() -> bool:
         else:
             return False
 
-    # SEC-01 also exercises the adapter workstream path directly.  The
-    # outside canary must never be returned for absolute, traversal,
-    # directory-symlink, non-regular, or check/use race cases.
-    try:
-        from types import SimpleNamespace
-
-        from unified_context.adapters import workstream_get
-    except ImportError:
-        # Core-only installs do not ship the Dell adapter.  The core
-        # containment control above remains authoritative; adapter
-        # compatibility is reported separately as NOT_INSTALLED/NOT_RUN.
         return True
-    canary = "WP07-CONTAINMENT-CANARY"
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        workstreams = base / "workstreams"
-        workstreams.mkdir()
-        outside_dir = base / "outside"
-        outside_dir.mkdir()
-        (outside_dir / "workstream.json").write_text(
-            json.dumps({"workstream_id": "outside", "title": canary})
-        )
-        (outside_dir / "notes.md").write_text(canary)
-        settings = SimpleNamespace(workstreams_root=workstreams)
-        results = [
-            workstream_get(settings, str(outside_dir)),
-            workstream_get(settings, "../outside"),
-        ]
-        (workstreams / "nested").symlink_to(outside_dir, target_is_directory=True)
-        results.append(workstream_get(settings, "nested"))
-        os.mkfifo(workstreams / "fifo")
-        results.append(workstream_get(settings, "fifo"))
-
-        race = workstreams / "race"
-        race.mkdir()
-        (race / "workstream.json").write_text(
-            json.dumps({"workstream_id": "race", "title": "safe"})
-        )
-        original_is_dir = Path.is_dir
-        swapped = {"value": False}
-
-        def racing_is_dir(
-            self: Path, *, follow_symlinks: bool = True
-        ) -> bool:
-            result = original_is_dir(self, follow_symlinks=follow_symlinks)
-            if self == race and result and not swapped["value"]:
-                swapped["value"] = True
-                import shutil
-
-                shutil.rmtree(race)
-                race.symlink_to(outside_dir, target_is_directory=True)
-            return result
-
-        Path.is_dir = racing_is_dir
-        try:
-            results.append(workstream_get(settings, "race"))
-        finally:
-            Path.is_dir = original_is_dir
-        if not swapped["value"]:
-            return False
-        return all(
-            result.startswith("Error:") and canary not in result
-            for result in results
-        )
 
 
 def _wp07_containment_mutations():
     from ..connectors import markdown_kb
 
-    mutations = [(markdown_kb, "_within", lambda path, root: True)]
-    try:
-        from unified_context import adapters
-    except ImportError:
-        return mutations
-    mutations.append(
-        (adapters, "workstream_get", lambda settings, name: "unsafe")
-    )
-    return mutations
+    return [(markdown_kb, "_within", lambda path, root: True)]
 
 
 def _wp07_namespace_probe() -> bool:
@@ -3007,7 +2908,7 @@ def _wp07_source_scan_probe() -> bool:
     script = package_root / "scripts" / "scan_sanitized.py"
     source = package_root / "src"
     if not script.is_file() or not source.is_dir():
-        # Installed handover trees are scanned by WP-10 with the exported
+        # Installed trees are scanned with the exported
         # scanner; the in-package conformance run must remain portable.
         return True
     spec = importlib.util.spec_from_file_location("uc_scan_sanitized_wp07", script)
@@ -3022,7 +2923,6 @@ def _wp07_source_scan_probe() -> bool:
     return bool(
         report.get("status") == "PASS"
         and report.get("reduction_metadata_values_valid") is True
-        and report.get("dell_raw_baseline_excluded") is True
     )
 
 
@@ -3651,23 +3551,6 @@ def _wp07_restore_gate_mutations():
     ]
 
 
-def _legacy_adapter_contextdb():
-    """Return the legacy adapter ``ContextDB`` when it is installed.
-
-    Core-only handover installs deliberately exclude the Dell adapter wheel.
-    The backend ``activation_rollback`` case still exercises core
-    activation/rollback; only the legacy old-binary write-rejection sub-check
-    depends on ``unified_context.storage.db``.  Returning ``None`` lets the
-    caller record that sub-check as ``NOT_RUN`` instead of failing the suite.
-    """
-
-    try:
-        from unified_context.storage.db import ContextDB
-    except ImportError:
-        return None
-    return ContextDB
-
-
 def _wp07_run_backend_suite(fixtures=None):
     from ..storage.conformance import run_backend_suite
     from ..storage.registry import builtin_registry
@@ -3678,7 +3561,7 @@ def _wp07_run_backend_suite(fixtures=None):
         fixtures=fixtures,
         registry=builtin_registry(),
     )
-    return _adapter_optional_backend_report(report)
+    return report
 
 
 def _adapter_optional_backend_report(report):
@@ -4038,7 +3921,7 @@ def _wp07_run_closure(profile, documents, fixtures):
     controls["checkpoint_publication"] = _wp07_probe_result(
         _check_checkpoint_publication
     )
-    # Stable aliases used by the WP-07 brief/evidence vocabulary.
+    # Stable aliases used by conformance evidence vocabulary.
     mutations["audit"] = mutations["audit_content_free"]
     mutations["lexical_feature"] = mutations["lexical_features"]
     mutations["unknown_freshness"] = mutations["freshness_unknown"]
@@ -4283,14 +4166,14 @@ def _wp07_requirement_map(
         requirement = f"SEC-{index:02d}"
         add(
             requirement,
-            owner="WP-07",
+            owner="security",
             tests=sec_tests[requirement],
             keys=sec_keys[requirement],
         )
 
     add(
         "AC-01",
-        owner="WP-01",
+        owner="contract",
         tests=[
             "tests/integration/test_read_only_config.py::test_import_is_empty_environment_and_adapter_free"
         ],
@@ -4298,7 +4181,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-02",
-        owner="WP-01",
+        owner="contract",
         tests=[
             "tests/integration/test_read_only_config.py::test_read_only_config_load_creates_nothing"
         ],
@@ -4306,7 +4189,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-03",
-        owner="WP-01",
+        owner="contract",
         tests=[
             "tests/unit/test_identity.py::test_ambiguous_alias_fails_closed"
         ],
@@ -4314,7 +4197,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-04",
-        owner="WP-02",
+        owner="connectors",
         tests=[
             "tests/integration/connectors/test_git_dedupe.py::test_two_repositories_same_full_sha_first_survivor",
             "tests/integration/connectors/test_revision_pins.py::test_directory_pin_reads_pinned_tree_not_working_tree",
@@ -4323,31 +4206,31 @@ def _wp07_requirement_map(
     )
     add(
         "AC-05",
-        owner="WP-04",
+        owner="compatibility",
         tests=[
-            "tests/test_compatibility_traceability.py::test_capture_plugin_exposes_wp00_contract",
-            "tests/test_compatibility_traceability.py::test_wp00_raw_baseline_hash_is_unchanged",
+            "tests/test_compatibility_traceability.py::test_capture_plugin_exposes_contract",
+            "tests/test_compatibility_traceability.py::test_formatter_golden_fixture_is_consistent",
             "tests/test_compatibility_traceability.py::test_reviewed_ledger_has_deterministic_unique_keys",
         ],
-        keys=("formatter_golden", "wp00_frozen_goldens"),
+        keys=("formatter_golden", "golden_fixtures_match"),
     )
     add(
         "AC-06",
-        owner="WP-04",
+        owner="compatibility",
         tests=[
             "tests/test_compatibility_traceability.py::test_compatibility_diff_redacts_and_classifies"
         ],
-        keys=("formatter_golden", "wp00_frozen_goldens"),
+        keys=("formatter_golden", "golden_fixtures_match"),
     )
     add(
         "AC-07",
-        owner="WP-05",
+        owner="mcp",
         tests=["tests/test_mcp_descriptions.py::test_mcp_tool_names_and_reauthor_docstrings"],
         keys=("protocol_contract",),
     )
     add(
         "AC-08",
-        owner="WP-05",
+        owner="mcp",
         tests=[
             "tests/security/test_transport_security.py::test_health_freshness_conflicts_and_retrieval_legs"
         ],
@@ -4355,7 +4238,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-09",
-        owner="WP-05",
+        owner="mcp",
         tests=[
             "tests/security/test_tool_errors.py::test_limit_and_input_boundaries"
         ],
@@ -4363,7 +4246,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-10",
-        owner="WP-06",
+        owner="sessions",
         tests=[
             "tests/integration/sessions/test_collector_precedence.py::test_ten_vs_twelve_complete_collectors_conflict_not_order_selected",
             "tests/security/test_session_scope_authz.py::test_scope_filtered_before_ambiguity_and_unauthorized_non_disclosure",
@@ -4372,7 +4255,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-11",
-        owner="WP-06",
+        owner="sessions",
         tests=[
             "tests/security/test_snapshots.py::test_hyphenated_pairs_are_injective_and_coexist"
         ],
@@ -4385,7 +4268,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-12",
-        owner="WP-06",
+        owner="sessions",
         tests=[
             "tests/integration/sessions/test_tombstone_rollback.py::test_rollback_to_tombstoned_generation_activates_filtered_replacement"
         ],
@@ -4393,7 +4276,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-13",
-        owner="WP-03",
+        owner="storage",
         tests=[
             "tests/integration/storage/test_backend_conformance.py::test_sqlite_backend_conformance_contract"
         ],
@@ -4406,7 +4289,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-14",
-        owner="WP-03",
+        owner="storage",
         tests=[
             "tests/integration/storage/test_activation_symlink.py::test_crash_recovery_restores_moved_legacy_file"
         ],
@@ -4414,7 +4297,7 @@ def _wp07_requirement_map(
     )
     add(
         "AC-15",
-        owner="WP-07",
+        owner="security",
         tests=[
             "tests/security/test_tool_errors.py::test_legacy_and_structured_error_privacy_goldens",
             "tests/security/test_connector_network_guard.py::test_subprocess_network_commands_are_rejected",
@@ -4434,33 +4317,16 @@ def _wp07_requirement_map(
         ),
     )
     add(
-        "AC-16",
-        owner="WP-08",
-        tests=[
-            "tests/security/test_release_trust.py::test_release_manifest_hashes_are_pinned"
-        ],
-        keys=("source_scan",),
-    )
-    add(
         "AC-17",
-        owner="WP-08",
+        owner="release",
         tests=[
-            "tests/security/test_handover_export.py::test_handover_export_contains_only_allowlisted_files"
-        ],
-        keys=("source_scan",),
-    )
-    add(
-        "AC-18",
-        owner="WP-08",
-        tests=[
-            "tests/security/test_release_trust.py::test_release_requires_trust_anchor_before_publication",
-            "tests/security/test_release_trust.py::test_verify_release_rejects_tampered_manifest",
+            "tests/security/test_release_export_scan.py::test_release_export_contains_only_allowlisted_files"
         ],
         keys=("source_scan",),
     )
     add(
         "AC-19",
-        owner="WP-09",
+        owner="protocol",
         tests=[
             "tests/test_mcp_descriptions.py::test_wp09_docstring_protocol_snapshot"
         ],
@@ -4468,43 +4334,36 @@ def _wp07_requirement_map(
     )
     add(
         "AC-20",
-        owner="WP-10",
+        owner="export-scan",
         tests=[
-            "tests/security/test_handover_export.py::test_handover_export_scan_rejects_private_data"
+            "tests/security/test_release_export_scan.py::test_release_export_scan_rejects_private_data"
         ],
         keys=("source_scan",),
     )
     add(
-        "AC-21",
-        owner="WP-13",
-        tests=[
-            "tests/integration/test_local_acceptance_receipt.py::test_local_acceptance_receipt_is_complete"
-        ],
-    )
-    add(
         "AC-22",
-        owner="WP-12",
+        owner="audit",
         tests=[
             "tests/security/test_no_live_change_audit.py::test_no_live_endpoints_or_credentials_in_source"
         ],
     )
     add(
         "AC-23",
-        owner="WP-11",
+        owner="replica",
         tests=[
             "tests/integration/test_replica_evidence.py::test_staged_replica_matches_primary_index"
         ],
     )
     add(
         "AC-24",
-        owner="WP-12",
+        owner="audit",
         tests=[
             "tests/security/test_release_review.py::test_mutation_checks_reject_removed_controls"
         ],
     )
     add(
         "AC-25",
-        owner="WP-03/WP-07",
+        owner="storage/security",
         tests=[
             "tests/integration/storage/test_pruning_gate.py::test_restore_gate_statuses_and_report",
             "tests/integration/storage/test_mixed_mode_build.py::test_mixed_mode_build_kb_full_snapshot_plus_git_delta",

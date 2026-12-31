@@ -1,4 +1,4 @@
-"""First-party Unified Context adapters (UC-R3).
+"""First-party Unified Context adapters.
 
 The package exposes an explicit, closed registration list.  Importing it has
 no side effects beyond defining the adapter classes and the reviewable

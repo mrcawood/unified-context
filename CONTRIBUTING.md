@@ -1,8 +1,8 @@
 # Contributing to Unified Context
 
-Thank you for considering a contribution. This repository contains the complete Unified Context project: the `unified-context-core` runtime distribution, first-party source adapters, shared screening policy, evaluation and validation tooling, deployment examples, and documentation.
+Thank you for considering a contribution. This repository contains the `unified-context-core` runtime distribution, first-party source adapters, shared screening policy, evaluation and validation tooling, examples, and documentation.
 
-Read `README.md`, `docs/ARCHITECTURE.md`, and the relevant guide in `docs/` before changing behavior. For adapter work, read `docs/ADAPTER-AUTHORING.md` and the adapter work packages in `docs/ROADMAP.md`.
+Read `README.md`, `docs/ARCHITECTURE.md`, and the relevant guide in `docs/` before changing behavior. For adapter work, read `docs/ADAPTER-AUTHORING.md`.
 
 ## Development setup
 
@@ -16,16 +16,16 @@ python -m pip install -e ".[test,quality]"
 pre-commit install
 ```
 
-`python scripts/setup_fixtures.py` prepares synthetic Git fixtures when running the full suite.
+`python scripts/setup_fixtures.py` extracts the synthetic Git fixtures needed by the full suite. Install the optional Postgres driver with `python -m pip install -e ".[postgres]"` when working on the Postgres backend.
 
 ## Workflow
 
-- Create a focused feature branch in a git worktree. Do not do feature work on the shared `main` clone.
-- Keep changes within the agreed scope. Do not include generated build output, caches, bytecode, personal data, secrets, or unrelated edits.
+- Create a focused feature branch for your change.
+- Keep changes within the agreed scope. Do not include generated build output, caches, bytecode, personal data, secrets, private paths, or unrelated edits.
 - Write commits with concrete, lowercase summaries. Describe destructive or irreversible operations with rollback notes.
 - Open a pull request and complete the pull request template. Do not force-push or bypass checks.
-- Update relevant docs when behavior, configuration, contracts, or workflows change. Add an entry under `## [Unreleased]` in `CHANGELOG.md` for notable changes.
-- Update `docs/ROADMAP.md` status notes when a work package lands or when an open decision changes.
+- Update relevant documentation when behavior, configuration, contracts, or workflows change. Add an entry under `## [Unreleased]` or the next version heading in `CHANGELOG.md` for notable changes.
+- Update `docs/ROADMAP.md` status notes when an item lands or when an open decision changes.
 
 ## Validation
 
@@ -35,13 +35,14 @@ Run the checks proportionate to the change before opening a pull request. The fu
 ruff check .
 python -m compileall -q src scripts
 python scripts/scan_sanitized.py --source-tree .
+python scripts/setup_fixtures.py
 python -m pytest -q
 python -m unified_context_core.cli golden validate \
   --golden examples/validation/golden.example.json --json
 git diff --check
 ```
 
-CI runs the committed test suite, adapter contract tests, retrieval and backend conformance, the fresh-sdist standalone suite, ruff, compileall, and the sanitized-source scanner. `pre-commit` runs ruff on changed Python files, compileall on changed Python files, and the sanitized-source scan.
+CI runs the committed test suite, adapter contract tests, retrieval and backend conformance, the fresh source distribution standalone suite, ruff, compileall, and the sanitized-source scanner. Pre-commit runs ruff on changed Python files, compileall on changed Python files, and the sanitized-source scan.
 
 ## Adapter contributions
 
@@ -53,15 +54,15 @@ Adapters are explicit, closed-registry components under `src/unified_context_ada
 - synthetic fixtures and contract, security, containment, malformed-input, screening, tombstone, and CLI/config build tests;
 - documentation of supported layout, options, version support, exclusions, and unsupported inputs.
 
-Use synthetic fixtures only. Never copy a real transcript, export, personal identifier, secret, private hostname, or absolute host path into tests, fixtures, docs, issues, or pull requests. Planned harness adapters (Hermes, omp, Codex, Claude, dsh) are open work in `docs/ROADMAP.md`; do not add speculative parsers or registrations before the source-artifact and schema decision is recorded.
+Implement adapters through the documented contract and register them explicitly in the closed registry table. Do not add speculative parsers or registrations before the source artifact shape and version support are decided and documented.
 
 ## Data and security
 
-Keep source data and credentials out of the repository and out of reports. Test with synthetic data, do not print environment secrets or file contents in diagnostics, and run `scripts/scan_sanitized.py --source-tree .` before committing. See `SECURITY.md` and `docs/SECURITY.md` for reporting and security design details.
+Use synthetic fixtures only. Never copy a real transcript, export, personal identifier, secret, hostname, private registry reference, or absolute host path into tests, fixtures, docs, issues, or pull requests. Keep source data and credentials out of the repository and out of reports. Test with synthetic data, do not print environment secrets or file contents in diagnostics, and run `python scripts/scan_sanitized.py --source-tree .` before committing. See `SECURITY.md` and `docs/SECURITY.md` for reporting and security design details.
 
 ## License
 
-A repository license decision is tracked in `docs/ROADMAP.md` (UC-R0 and the open decisions list). Until that decision is recorded, do not assume a license or copy third-party text into the repository.
+Unified Context is released under the MIT License. Contributions are accepted under the same license unless stated otherwise. See `LICENSE` for the full text.
 
 ## Review expectations
 

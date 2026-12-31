@@ -1,4 +1,4 @@
-"""WP-I index cycle and CLI ops surface tests."""
+"""index cycle and CLI ops surface tests."""
 
 from __future__ import annotations
 
@@ -82,14 +82,14 @@ def test_cli_parser_registers_ops_group_and_restore_receipt_subcommands() -> Non
             "--snapshot-id",
             "abcdef123456",
             "--add",
-            "uc-postgres-REDACTED",
+            "uc-postgres-example",
             "--remove",
-            "rag-postgres-REDACTED",
+            "rag-postgres-example",
         ]
     )
     assert args.ops_command == "tag-snapshot"
-    assert args.add == ["uc-postgres-REDACTED"]
-    assert args.remove == ["rag-postgres-REDACTED"]
+    assert args.add == ["uc-postgres-example"]
+    assert args.remove == ["rag-postgres-example"]
 
 
 def test_index_cycle_reports_typed_restore_receipt_selection_reason(

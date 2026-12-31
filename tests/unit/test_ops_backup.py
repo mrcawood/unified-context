@@ -1,4 +1,4 @@
-"""WP-I dedicated dump, verification, REDACTED staging and tag tests."""
+"""Dedicated dump, verification, staging, and tag tests."""
 
 from __future__ import annotations
 
@@ -53,10 +53,10 @@ class _Runner:
 
 def test_dedicated_database_and_restic_tag_validation() -> None:
     assert validate_database_name("unified_context") == "unified_context"
-    homelab_reserved = ("rag", "rag_homelab", "rag_personal", "postgres")
-    for legacy in homelab_reserved:
+    reserved_legacy = ("rag", "rag_shared", "rag_personal", "postgres")
+    for legacy in reserved_legacy:
         with pytest.raises(BackupError) as excinfo:
-            validate_database_name(legacy, reserved_databases=homelab_reserved)
+            validate_database_name(legacy, reserved_databases=reserved_legacy)
         assert excinfo.value.reason == "DATABASE_NOT_DEDICATED"
     # Core default reserves only generic PostgreSQL system databases; a
     # deployment must configure its legacy names explicitly.
@@ -67,7 +67,7 @@ def test_dedicated_database_and_restic_tag_validation() -> None:
         validate_database_name("bad name;drop")
     assert DEFAULT_DATABASE == "unified_context"
     assert DEFAULT_RESTIC_TAG == "unified-context"
-    assert validate_restic_tag("uc-postgres-REDACTED") == "uc-postgres-REDACTED"
+    assert validate_restic_tag("uc-postgres-example") == "uc-postgres-example"
     with pytest.raises(BackupError):
         validate_restic_tag("bad tag")
 
@@ -136,7 +136,7 @@ def test_d022_staging_copies_dump_manifest_and_restic_tag(tmp_path: Path) -> Non
     result = stage_for_restic(
         dump,
         staging_dir=staging,
-        tags=("uc-postgres-REDACTED",),
+        tags=("uc-postgres-example",),
         runner=runner,
     )
     staged = Path(result.staged_dump)
@@ -145,42 +145,16 @@ def test_d022_staging_copies_dump_manifest_and_restic_tag(tmp_path: Path) -> Non
     manifest = json.loads(Path(result.manifest_path).read_text())
     assert manifest["artifact_sha256"] == sha256_file(dump)
     assert manifest["database"] == "unified_context"
-    assert result.tag == "uc-postgres-REDACTED"
+    assert result.tag == "uc-postgres-example"
     assert result.snapshot_id == "abcdef123456"
     backup_commands = [cmd for cmd in runner.commands if cmd[0] == "restic"]
     assert backup_commands
     argv = backup_commands[0]
     assert "backup" in argv
     assert "--tag" in argv
-    assert argv[argv.index("--tag") + 1] == "uc-postgres-REDACTED"
+    assert argv[argv.index("--tag") + 1] == "uc-postgres-example"
     assert "--json" in argv
 
-
-def test_d022_homelab_wrapper_and_config_record_expected_tag(repo_root: Path) -> None:
-    config = json.loads(
-        (repo_root / "examples" / "homelab" / "ops" / "ops-config.json").read_text()
-    )
-    assert config["database"] == "unified_context"
-    assert config["restic_tag"] == "uc-postgres-REDACTED"
-    script = (
-        repo_root / "examples" / "homelab" / "scripts" / "uc-stage-dump.sh"
-    ).read_text()
-    assert "uc-postgres-REDACTED" in script
-    dump_script = (
-        repo_root / "examples" / "homelab" / "scripts" / "uc-dump.sh"
-    ).read_text()
-    assert "unified_context" in dump_script
-    assert "--reserved-database" in dump_script
-    tag_script = (
-        repo_root / "examples" / "homelab" / "scripts" / "uc-tag-snapshot.sh"
-    ).read_text()
-    assert "ops tag-snapshot" in tag_script
-    assert config["reserved_database_names"] == [
-        "rag",
-        "rag_homelab",
-        "rag_personal",
-        "postgres",
-    ]
 
 
 def test_stage_only_and_existing_staging_dir_mode_preserved(tmp_path: Path) -> None:
@@ -194,7 +168,7 @@ def test_stage_only_and_existing_staging_dir_mode_preserved(tmp_path: Path) -> N
     result = stage_for_restic(
         dump,
         staging_dir=staging,
-        tags=("uc-postgres-REDACTED",),
+        tags=("uc-postgres-example",),
         runner=runner,
         run_backup=False,
     )
@@ -210,13 +184,13 @@ def test_restic_commands_and_tag_update(tmp_path: Path) -> None:
     argv = build_restic_backup_command(tmp_path / "x", repository="repo:test")
     assert argv[:3] == ["restic", "-r", "repo:test"]
     tag_argv = build_restic_tag_command(
-        "abcdef123456", add=("uc-postgres-REDACTED",), remove=("rag-postgres-REDACTED",)
+        "abcdef123456", add=("uc-postgres-example",), remove=("rag-postgres-example",)
     )
     assert tag_argv[0] == "restic" and tag_argv[1] == "tag"
     assert "--add" in tag_argv and "--remove" in tag_argv
     runner = _Runner()
     report = tag_snapshot(
-        "abcdef123456", add=("uc-postgres-REDACTED",), runner=runner
+        "abcdef123456", add=("uc-postgres-example",), runner=runner
     )
     assert report["status"] == "TAGGED"
     assert runner.commands[-1][:2] == ["restic", "tag"]

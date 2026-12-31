@@ -1,6 +1,6 @@
 """Golden-set evaluation, wall-clock harness, and tool parity helpers.
 
-WP-D keeps the harness portable: queries, thresholds, and indexes are
+The harness is portable: queries, thresholds, and indexes are
 configuration or caller inputs.  No silo host, path, or secret is embedded in
 this package.
 """
@@ -44,12 +44,6 @@ from .parity import (
     dual_run_status,
     evaluate_parity,
 )
-from .tool_parity import (
-    ToolParityError,
-    evaluate_tool_parity,
-    load_disposition,
-    load_inventory,
-)
 
 __all__ = [
     "COMPARABLE_COUNT",
@@ -65,17 +59,13 @@ __all__ = [
     "P95_LEXICAL_MS",
     "PROJECTED_PRODUCTION_LOWER_BOUND_CHUNKS",
     "RECALL_TOLERANCE",
-    "ToolParityError",
     "append_dual_run_record",
     "classify_query_route",
     "dual_run_status",
     "evaluate_parity",
-    "evaluate_tool_parity",
     "fusion_tax",
     "latency_percentile",
-    "load_disposition",
     "load_golden",
-    "load_inventory",
     "ndcg_at_k",
     "negative_false_positive_rate",
     "prompt_injection_leak_check",

@@ -3,7 +3,7 @@
     {
       "expected": "# Context Dossier\n> Freshness: Index Built 2026-12-14T00:00:00+00:00 | KB Commit: 27067c4 (in-sync) | Corpus: 7 docs | Hits: 4\n> Sessions: silo-a 14h old, silo-b STALE (Checksum mismatch)\n\n## Tier 1: Exact Matches\n- **[Exact: SYN-001] Demo Workstream** (workstream) `Path: fixtures/synthetic/workstreams/SYN-001-demo`: workstream_id: SYN-001-demo jira_key: SYN-001 title: Demo Workstream status: active git_branches: ['feature/demo'] # Demo Workstream Notes Implementation notes for portable context retrieval.\n- **[Exact: SYN-001] Beta Phrase Notes** (kb) `Path: fixtures/synthetic/kb/beta.md`: title: Beta Phrase Notes summary: Phrase search example temporal: head status: active updated: 2026-12-02 # Beta Phrase Notes The exact phrase portable context appears here. SYN-001 is referenced.\n- **[Exact: SYN-001] Alpha Retrieval Guide** (kb) `Path: fixtures/synthetic/kb/alpha.md`: title: Alpha Retrieval Guide description: Portable context retrieval guide summary: Alpha summary for baseline capture temporal: living status: active updated: 2026-12-01 # Alpha Retrieval Guide This page explains portable context retrieval. Identifier SYN-001. ## Details Use th\n- **[Exact: SYN-001] SYN-001 Add portable context baseline fixture** (git) `Path: demo-repo@27067c40c7`: SYN-001 Add portable context baseline fixture\n\n## Prior Sessions (Unverified History)\n- **Session `sess-alpha` [silo-b] (2026-12-13 11:00:00Z, Turn 0)**:\n  Prompt: \"portable context from silo b\"\n  Summary: Agent summary (unverified): Silo B summary\n- **Session `sess-alpha` [silo-a] (2026-12-13 10:00:00Z, Turn 0)**:\n  Prompt: \"fix portable context retrieval\"\n  Summary: Agent summary (unverified): Fixed retrieval in alpha.md\n  Files: `alpha.md`\n  Artifacts: `https://example.test/pr/1`",
       "expected_token_count": 470,
-      "id": "synthetic-search-exact-identifier-dell",
+      "id": "synthetic-search-exact-identifier-v1",
       "max_tokens": 1400,
       "meta": {
         "built_at": "2026-12-14T00:00:00+00:00",
@@ -38,7 +38,7 @@
         "session_silo_silo-b_status": "STALE",
         "session_silos": "silo-a,silo-b"
       },
-      "profile": "dell-v1-synthetic",
+      "profile": "synthetic-v1",
       "results": [
         {
           "body": "workstream_id: SYN-001-demo jira_key: SYN-001 title: Demo Workstream status: active git_branches: ['feature/demo'] # Demo Workstream Notes Implementation notes for portable context retrieval.",
@@ -180,14 +180,14 @@
     {
       "expected": "# Context Dossier\n> Freshness: Index Built 2026-01-02T00:00:00+00:00 | KB Commit: unknown (unknown) | Corpus: 6 docs | Hits: 1\n\n## Tier 1: Exact Matches\n- **[Exact: SYN-001] Synthetic Active Workstream** (workstream) `Path: ws-001`: workstream_id: ws-001 jira_key: SYN-001 title: Synthetic Active Workstream status: active git_branches: ['synthetic-branch'] manifest_version: 1.0.0 # Synthetic Active Workstream Active workstream pin and exact identifier SYN-001 are synthetic.",
       "expected_token_count": 121,
-      "id": "synthetic-dell-v1-synthetic",
+      "id": "synthetic-v1",
       "limit": 5,
       "max_tokens": 1400,
       "meta": {
         "built_at": "2026-01-02T00:00:00+00:00",
         "document_count": 6
       },
-      "profile": "dell-v1-synthetic",
+      "profile": "synthetic-v1",
       "query": "SYN-001"
     }
   ],

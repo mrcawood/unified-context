@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.wp_h_support import write_config
+from tests.session_support import write_config
 from unified_context_adapters import (
     FIRST_PARTY_ADAPTERS,
     BashHistoryAdapter,

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Operator wrapper for the WP-D golden harness CLI.
+"""Operator wrapper for the golden harness CLI.
 
 Usage mirrors the core CLI ``golden`` subcommands, for example::
 
-    python scripts/run_golden_harness.py validate --golden examples/homelab/golden/homelab-golden-v1.json
-    python scripts/run_golden_harness.py run --golden examples/homelab/golden/homelab-golden-v1.json \
+    python scripts/run_golden_harness.py validate --golden examples/validation/golden.example.json
+    python scripts/run_golden_harness.py run --golden examples/validation/golden.example.json \
         --config <CONFIG> --mode lexical --scale derived
 """
 

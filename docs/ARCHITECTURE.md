@@ -24,18 +24,18 @@ the installable runtime distribution; first-party adapters live in
 | Chunking | `src/unified_context_core/chunking.py` | Deterministic `chunker-v1` chunk generation with metadata prefixes and bounded token windows. |
 | Storage | `src/unified_context_core/storage/` | Storage/retrieval SPI for SQLite (`builtin:sqlite`) and Postgres/pgvector (`builtin:postgres`), generations, activation, pruning, migrations, build planning, conformance suites, and the offline Postgres test double. |
 | Retrieval | `src/unified_context_core/retrieval/` | Lexical scorers, optional vector leg (`OllamaEmbedder`, `PgVectorProvider`), temporal status, reciprocal rank fusion, bounded query caches, presentation. |
-| MCP surface | `src/unified_context_core/mcp/`, `adapter/` | Core MCP tool layer and transport validation; authenticated loopback adapter (`unified_context_core.adapter`) with compatibility aliases and content-free audit. |
+| MCP surface | `src/unified_context_core/mcp/`, `adapter/` | Core MCP tool layer and transport validation; authenticated loopback adapter (`unified_context_core.adapter`) serving the nine core tools with content-free audit. |
 | Telemetry | `src/unified_context_core/telemetry/` | Content-free event log, HMAC query fingerprints, retention/rollups, Prometheus export, soak queries. |
-| Operations | `src/unified_context_core/ops/` | Index cycle, webhook receiver, metrics, backup/restore tooling, raw ChatGPT ingest, archive projection, session enablement gates, retirement readiness. |
-| Evaluation and scripts | `src/unified_context_core/evaluation/`, `scripts/` | Golden-set validation and scoring, wall-clock harness, tool parity, release metadata, sanitized-source scanner, operator wrappers. |
-| Assets | `conformance/`, `contracts/`, `examples/`, `docs/` | Synthetic fixtures and profiles, schema files, generic and deployment examples, runbooks. |
+| Operations | `src/unified_context_core/ops/` | Index cycle, webhook receiver, metrics, backup/restore tooling, raw ChatGPT ingest, archive projection, session enablement gates, reduction review. |
+| Evaluation and scripts | `src/unified_context_core/evaluation/`, `scripts/` | Golden-set validation and scoring, wall-clock harness, release metadata, sanitized-source scanner, search smoke and deployment benchmark wrappers, operator wrappers. |
+| Assets | `conformance/`, `contracts/`, `examples/`, `docs/` | Synthetic fixtures and conformance profiles (`generic-v1`, `synthetic-v1`), schema files, portable examples, validation golden and query examples, runbooks. |
 
 ## Data flow
 
 ```text
 read-only source material (KB, workstream files, Git repositories,
 conversation archive, Cursor transcripts, Hermes exports, Codex rollouts,
-omp sessions, hx exports)
+omp sessions, hx exports, shell-history snapshots)
   -> source adapter / builtin connector
      (read-only, contained, no network, fail closed)
   -> normalized documents and turns
@@ -85,7 +85,7 @@ adapter. Both emit the same normalized document/turn contracts.
 | `firstparty.hx` | `session` | Read-only hx shell-history projection from top-level `<root>/*.jsonl` (`schema_version` `1.0.0`); projects each event to a screened command prompt and content-safe exit/duration summary, and ignores hostnames, working directories, artifact blobs, and live hx stores. |
 | `firstparty.bash-history` | `session` | Opt-in read-only bash-history snapshot projection from top-level `<root>/*.bash_history`; one session per file, commands as screened prompts, optional `#<epoch>` UTC timestamps, no invented exit status/duration/cwd/host, and never reads live host history. |
 | `firstparty.zsh-history` | `session` | Opt-in read-only zsh-history snapshot projection from top-level `<root>/*.zsh_history`; parses extended `: <epoch>:<elapsed>;<command>` and plain records, zsh escaped-newline multiline entries, and metafied bytes before screening, and never reads live host history. |
-| Planning only: `firstparty.claude`, `firstparty.dsh` | `session` | Completeness work, not implemented or registered. Candidate harness inputs, decisions, and exclusions are listed in `docs/ROADMAP.md` and `docs/ADAPTER-AUTHORING.md`. |
+| Planning only: `firstparty.claude`, `firstparty.dsh` | `session` | Planned completeness work, not implemented or registered. Candidate harness inputs, format decisions, and exclusions are listed in `docs/ROADMAP.md` and `docs/ADAPTER-AUTHORING.md`. |
 
 First-party adapters are registered in one closed table in
 `src/unified_context_adapters/registry.py`; there is no entry-point or module
@@ -126,7 +126,7 @@ the policy fingerprint. Full categories, placeholders, and guardrails are in
 
 Relevance reduction is a separate phase and separate configuration.
 `reduction.enabled` defaults to `false` and source-specific rule packs (for
-example the committed ChatGPT rule pack under `examples/homelab/reduction/`)
+example the committed ChatGPT rule pack under `examples/reduction/`)
 carry relevance rules only; sensitive categories have moved into the shared
 screening engine. A source can use balanced screening with its own reduction
 policy or with no reduction at all.
@@ -188,21 +188,19 @@ typed disabled response by default.
   address only. It verifies `Authorization: Bearer <token>` against an
   operator-owned mode `0600` token file using constant-time digest
   comparison and expiry checks, injects the configured SQLite or Postgres
-  reader, exposes the nine core tools plus disposition-approved compatibility
-  aliases (`search_homelab_kb`, `get_homelab_doc`, `kb_index_stats`), bounds
-  request size/timeout, and writes content-free JSONL audit records.
-  `--check-config` validates the adapter config and token file without
-  opening a listener.
+  reader, exposes the nine core tools, bounds request size/timeout, and
+  writes content-free JSONL audit records. `--check-config` validates the
+  adapter config and token file without opening a listener.
 - **Client versus source configuration.** MCP client configuration only tells
   a client how to launch or connect to a server (`stdio` command or loopback
   URL plus bearer token). It does not import content. Content enters the
   index only through source connectors/adapters configured under
-  `sources[]` and an index build. Files under `examples/homelab/mcp_adapter/`
-  are client and unit configuration examples; they are not import adapters.
+  `sources[]` and an index build. Files under `examples/mcp_adapter/` are
+  client, token, adapter, and service unit examples; they are not import
+  adapters.
 
-Operator apply/rollback details and the tool disposition table are in
-`docs/MCP-ADAPTER.md`; transport, authorization, and audit contracts are in
-`docs/SECURITY.md`.
+Operator apply and rollback details are in `docs/MCP-ADAPTER.md`; transport,
+authorization, and audit contracts are in `docs/SECURITY.md`.
 
 ## Telemetry and operations
 
@@ -210,18 +208,17 @@ Operator apply/rollback details and the tool disposition table are in
   log (SQLite WAL sink with bounded async queue). Retrieval events fail open
   and are non-blocking; evaluation events are synchronous and fail closed.
   Query text is recorded only as an HMAC fingerprint from an operator key
-  ring. Retention, rollups, Prometheus export, soak eligibility, and
-  retirement-readiness inputs are documented in `docs/TELEMETRY.md`.
+  ring. Retention, rollups, Prometheus export, and soak eligibility are
+  documented in `docs/TELEMETRY.md`.
 - **Operations.** The `unified_context-core ops` CLI group covers scheduled
   and operator workflows: `index-cycle` (single-flight build-and-activate),
   `webhook` (HMAC receiver), `metrics-export`/`metrics-record`, `dump`,
   `stage-dump`, `tag-snapshot`, `restore-receipt`, `restore-drill`,
   `reduction-dry-run`/`reduction-review-record`, `raw-chatgpt`, `archive`,
-  `session-enablement`, `backup-adapter`, `erasure-waiver`, and
-  `retirement-readiness`. Unit templates live under `examples/homelab/systemd/`
-  and `examples/homelab/mcp_adapter/`. All live activation, backup, restore,
-  and cutover steps are operator-gated; the repository contains no live host
-  state.
+  `session-enablement`, `backup-adapter`, and `erasure-waiver`. The MCP
+  service unit template is `examples/mcp_adapter/uc-mcp.service`. All live
+  activation, backup, restore, and cutover steps are operator-gated; the
+  repository contains no live host state.
 
 ## Trust boundaries
 
@@ -253,7 +250,7 @@ Operator apply/rollback details and the tool disposition table are in
    (`UNIFIED_CONTEXT_POSTGRES_DSN`, `UNIFIED_CONTEXT_OLLAMA_ENDPOINT`), MCP
    client tokens from mode `0600` operator token files, and PII review
    approvals from operator-owned signing keys.
-7. **Release boundary.** `scripts/scan_sanitized.py` scans source and handover
+7. **Release boundary.** `scripts/scan_sanitized.py` scans source and release
    trees for private identifiers, credentials, and raw baseline material.
    Pinned release artifact hashes are verified separately from the fresh-sdist
    packaging check in CI.
@@ -266,18 +263,17 @@ Operator apply/rollback details and the tool disposition table are in
 | `docs/ARCHITECTURE.md` | This document: components, data flow, adapters, storage/retrieval/MCP, trust boundaries. |
 | `docs/DEPLOYMENT.md` | Clean checkout to running retrieval deployment steps. |
 | `docs/AGENT-BOOTSTRAP-PROMPT.md` | Copy-paste prompt for an agent new to the repository. |
-| `docs/ADAPTER-AUTHORING.md` | Adapter contract, lifecycle, `firstparty.kb`/`firstparty.cursor`, planned harness adapters, fixtures. |
+| `docs/ADAPTER-AUTHORING.md` | Adapter contract, lifecycle, shipped first-party adapters, planned harness adapters, fixtures. |
 | `docs/SCREENING.md` | Shared screening engine, presets, detector categories, guardrails. |
 | `docs/GOLDEN-HARNESS-RUNBOOK.md` | Golden-set schema, harness, parity scoring, thresholds, runbook. |
 | `docs/RETRIEVAL-EFFICIENCY-ACCEPTANCE.md` | Retrieval efficiency and result-shape acceptance checks. |
 | `docs/DEPLOYMENT-VALIDATION.md` | Consolidated deployment validation and performance runbook. |
 | `docs/OPERATIONS.md` | Release build, runtime operation, backups, restore drills, scheduled indexing, policy tooling. |
-| `docs/MCP-ADAPTER.md` | MCP adapter package, tool disposition, auth/audit, apply and rollback. |
+| `docs/MCP-ADAPTER.md` | MCP adapter package, tool surface, auth/audit, apply and rollback. |
 | `docs/SECURITY.md` | Transport, authentication/authorization, audit, snapshot/storage, scanning controls. |
 | `docs/COMPATIBILITY.md` | Distribution, runtime, schema, and contract compatibility matrix. |
 | `docs/TELEMETRY.md` | Telemetry event model, fingerprints, retention, Prometheus, soak status. |
 | `docs/CACHING.md` | Retrieval cache keys, bounds, invalidation, counters. |
 | `docs/RAW-CHATGPT-INGEST.md` | Raw ChatGPT reduced-ingest flow, PII review, operator runbook. |
-| `docs/INCUMBENT-RETIREMENT.md` | Retirement readiness gates and operator freeze/removal runbook. |
-| `docs/INSTALL_OFFLINE.md` | Offline wheelhouse installation and smoke checks. |
-| `docs/ROADMAP.md` | Work packages, status notes, open decisions. |
+| `docs/INSTALL_OFFLINE.md` | Offline wheelhouse and source installation and smoke checks. |
+| `docs/ROADMAP.md` | Current status, planned directions, open questions. |

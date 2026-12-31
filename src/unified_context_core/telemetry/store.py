@@ -984,7 +984,7 @@ class TelemetryStore:
         epoch_token = _token(epoch_id, "epoch_id", max_chars=96)
         label_token = _token(label, "label", max_chars=64)
         raw_records = list(records)
-        default_golden_id = "homelab-golden-v1"
+        default_golden_id = "example-golden-v1"
         default_build_id = "legacy-unknown-build"
         for record in raw_records:
             if not isinstance(record, Mapping):

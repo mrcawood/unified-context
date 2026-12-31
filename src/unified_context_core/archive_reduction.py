@@ -1,6 +1,6 @@
 """Shared reduced conversation-archive batch filtering.
 
-The conversation-archive connector and the WP-H archive projection must apply
+The conversation-archive connector and the archive projection must apply
 the same reduction decision inputs and emit exactly the same kept sessions.
 This module holds that shared logic; both callers pass a loaded
 ``JsonRuleReductionPolicy`` and receive a filtered ``ConnectorBatch`` with

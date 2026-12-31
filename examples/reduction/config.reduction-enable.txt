@@ -1,0 +1,32 @@
+TEXT ONLY — reduction enablement fragment for the config.
+Do not apply until an operator has reviewed the dry-run plan and recorded the
+policy fingerprint. This file ships as text only; it is not an active config.
+
+Add a dedicated reduction policy scope (do not overload the retrieval policy
+pack scope, which is a `policy-pack` document):
+
+  "policy_scopes": {
+    ...,
+    "gmail-reduction": {
+      "path": "reduction/gmail-default-v1.json",
+      "builtin": null,
+      "fail_closed": true
+    }
+  }
+
+Then set:
+
+  "reduction": {
+    "enabled": true,
+    "dry_run": false,
+    "policy_ref": "gmail-reduction",
+    "max_reason_samples": 16
+  }
+
+Use the ChatGPT rule-pack scope/file (`reduction/chatgpt-default-v1.json`) when
+that surface is the one being enabled. `apply_reduction` still refuses
+enforcement without explicit operator authorization (`operator_authorized=true`)
+in the calling code path.
+
+Rollback: restore `"enabled": false, "dry_run": true` and restart the
+indexer; no index generation is rewritten by a config-only rollback.

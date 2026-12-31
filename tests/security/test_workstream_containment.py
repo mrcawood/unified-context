@@ -11,7 +11,7 @@ from unified_context_core.connectors.registry import collect_source
 from unified_context_core.errors import CoreError
 from unified_context_core.models import LimitsConfig, SourceConfig
 
-CANARY = "WP-A-CONTAINMENT-CANARY-7b1f"
+CANARY = "CONTAINMENT-CANARY-7b1f"
 
 
 def _outside(base: Path) -> Path:

@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0.0",
+  "kind": "raw-chatgpt-pii-review",
+  "status": "PENDING_OPERATOR_REVIEW",
+  "operator": "operator",
+  "reviewed_at": "2026-01-01T00:00:00+00:00",
+  "expires_at": "2026-01-02T00:00:00+00:00",
+  "policy_id": "chatgpt-default-v1",
+  "policy_version": "1.0.0",
+  "policy_fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "scope": "reduced_raw_chatgpt_ingest",
+  "excluded_categories": [
+    "raw_zip",
+    "user_online_activity",
+    "financial",
+    "user_profile"
+  ],
+  "excluded_never_opened": true,
+  "raw_zip_indexed": false,
+  "content_safe": true,
+  "synthetic_only": true,
+  "live_dry_run": "NOT_RUN",
+  "input_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "plan_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "excluded_counts": {
+    "financial": 0,
+    "raw_zip": 0,
+    "unlisted": 0,
+    "user_online_activity": 0,
+    "user_profile": 0
+  },
+  "counts": {
+    "total_records": 0,
+    "eligible_records": 0,
+    "excluded_records": 0
+  },
+  "note": "Unsigned template only. Generate a signed artifact with ops raw-chatgpt review-record after operator PII review.",
+  "signature": null
+}

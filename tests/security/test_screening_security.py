@@ -198,7 +198,7 @@ def test_policy_pack_presets_apply_and_scan_residuals(
     repo_root: Path,
 ) -> None:
     pack = load_policy_pack(
-        repo_root / "examples" / "homelab" / "policy" / "homelab-v1.json"
+        repo_root / "examples" / "policy" / "example-v1.json"
     )
     token = _token()
     record = {"body": f"cookie header Cookie: synthetic\nvalue {token} " + _ssn()}
@@ -236,7 +236,7 @@ def test_excluded_results_are_never_safe_or_publishable(
     record = {"body": f"restricted {token} value"}
     policy = GenericPolicy()
     pack = load_policy_pack(
-        repo_root / "examples" / "homelab" / "policy" / "homelab-v1.json"
+        repo_root / "examples" / "policy" / "example-v1.json"
     )
     for policy_obj in (policy, pack):
         result = policy_obj.redact(record, _ctx("strict"))

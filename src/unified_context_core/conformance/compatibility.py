@@ -1,9 +1,9 @@
-"""Frozen compatibility capture diffing for WP-04.
+"""Frozen compatibility capture diffing.
 
-The WP-00 baseline is raw Dell-local evidence.  This module never rewrites
-either input.  It compares the captured behavior surface, requires every
-observed difference to be covered by the reviewed classification ledger,
-and redacts configured roots from every excerpt it emits.
+This module never rewrites either input.  It compares the captured behavior
+surface, requires every observed difference to be covered by the reviewed
+classification ledger, and redacts configured roots from every excerpt it
+emits.
 """
 
 from __future__ import annotations
@@ -163,9 +163,9 @@ def _normalize_entry(raw: Mapping[str, Any], *, index: int) -> dict[str, Any]:
                 reason="OPTIMIZATION_LEDGER_INCOMPLETE",
                 field_name=f"entries[{index}].expected_direction",
             )
-        if entry["metric_status"] != "PENDING_WP11":
+        if entry["metric_status"] != "PENDING_MEASUREMENT":
             _fail(
-                "OPTIMIZATION entry must be PENDING_WP11 at WP-04",
+                "OPTIMIZATION entry must be PENDING_MEASUREMENT at review",
                 reason="OPTIMIZATION_LEDGER_INCOMPLETE",
                 field_name=f"entries[{index}].metric_status",
             )
@@ -339,7 +339,7 @@ def build_compatibility_diff(
                     "optimization_id": entry["optimization_id"],
                     "target_metric": entry["target_metric"],
                     "expected_direction": entry["expected_direction"],
-                    "metric_status": "PENDING_WP11",
+                    "metric_status": "PENDING_MEASUREMENT",
                 }
             )
         diffs.append(diff)

@@ -52,7 +52,7 @@ def _record(
         "query_id": query_id,
         "category": category,
         "scope": "candidate",
-        "surface": "search_homelab_kb",
+        "surface": "search_context",
         "verbosity_requested": verbosity,
         "status": status,
         "chars": chars if status == "OK" else None,
@@ -243,8 +243,8 @@ def test_dossier_result_shape() -> None:
 > Freshness: Index Built 2026-01-01T00:00:00Z | KB Commit: abcdefg (live) | Corpus: 10 docs | Hits: 2
 
 ## Tier 2: Search Matches
-- **Title One** [Match: Strong (2/2 terms)] [static/current] (kb) `Path: homelab/foo.md`: first excerpt
-- **Title Two** [Match: Weak (1/3 terms)] [static/current] (kb) `Path: homelab/bar.md`: second excerpt
+- **Title One** [Match: Strong (2/2 terms)] [static/current] (kb) `Path: kb/foo.md`: first excerpt
+- **Title Two** [Match: Weak (1/3 terms)] [static/current] (kb) `Path: kb/bar.md`: second excerpt
 
 > Omitted: 3 results
 """
@@ -256,11 +256,11 @@ def test_dossier_result_shape() -> None:
     assert shape["weak_count"] == 1
     assert shape["moderate_count"] == 0
     assert shape["omitted_count"] == 3
-    assert shape["hits"][0]["display_path"] == "homelab/foo.md"
+    assert shape["hits"][0]["display_path"] == "kb/foo.md"
     assert shape["duplicate_payload"]["duplicate_detected"] is False
 
     no_strength = measure.parse_dossier(
-        "- **Title** (kb) `Path: homelab/foo.md`: excerpt\n"
+        "- **Title** (kb) `Path: kb/foo.md`: excerpt\n"
     )
     assert no_strength["weak_count"] is None
     assert no_strength["moderate_count"] is None
@@ -270,17 +270,17 @@ def test_dossier_result_shape() -> None:
 def test_structured_result_shape_and_measure() -> None:
     hits = [
         {
-            "uri": "ucdoc:v1:homelab:kb:homelab/foo.md",
-            "native_id": "homelab/foo.md",
-            "display_path": "homelab/foo.md",
+            "uri": "ucdoc:v1:silo-a:kb:kb/foo.md",
+            "native_id": "kb/foo.md",
+            "display_path": "kb/foo.md",
             "title": "Foo",
             "body": "x" * 100,
             "match_strength": "strong",
         },
         {
-            "uri": "ucdoc:v1:homelab:kb:homelab/bar.md",
-            "native_id": "homelab/bar.md",
-            "display_path": "homelab/bar.md",
+            "uri": "ucdoc:v1:silo-a:kb:kb/bar.md",
+            "native_id": "kb/bar.md",
+            "display_path": "kb/bar.md",
             "title": "Bar",
             "snippet": "y" * 20,
             "match_strength": "weak",
@@ -322,13 +322,13 @@ def test_golden_retention_matching() -> None:
     query = {
         "id": "q1",
         "category": "positive",
-        "expected": {"native_ids": ["homelab/foo.md"], "paths": ["homelab/bar.md"]},
+        "expected": {"native_ids": ["kb/foo.md"], "paths": ["kb/bar.md"]},
     }
     retention = measure.evaluate_golden_retention(
         query,
         [
-            {"display_path": "wiki/homelab/foo.md"},
-            {"path": "homelab/bar.md"},
+            {"display_path": "wiki/kb/foo.md"},
+            {"path": "kb/bar.md"},
         ],
     )
     assert retention["expected_criteria_total"] == 2
@@ -338,12 +338,12 @@ def test_golden_retention_matching() -> None:
     assert retention["missing_expected"] == []
 
     partial = measure.evaluate_golden_retention(
-        query, [{"display_path": "wiki/homelab/foo.md"}]
+        query, [{"display_path": "wiki/kb/foo.md"}]
     )
     assert partial["expected_criteria_matched"] == 1
     assert partial["expected_retention"] == 0.5
     assert partial["expected_retained"] is False
-    assert partial["missing_expected"] == ["paths:homelab/bar.md"]
+    assert partial["missing_expected"] == ["paths:kb/bar.md"]
 
     negative = measure.evaluate_golden_retention(
         {"id": "neg-01", "category": "negative"}, [{"uri": "x"}]
@@ -424,7 +424,7 @@ def test_result_shape_aggregation_and_default_retention() -> None:
         ),
     ]
     aggregates = measure.aggregate_records(records)
-    surface = aggregates["candidate"]["search_homelab_kb"]
+    surface = aggregates["candidate"]["search_context"]
     default = surface["2"]
     assert default["total_records"] == 3
     assert default["executed_count"] == 3
@@ -465,7 +465,7 @@ def test_result_shape_aggregation_and_default_retention() -> None:
 
     retained = measure.default_verbosity_retention(aggregates)
     assert retained["verbosity"] == 2
-    assert retained["scopes"]["candidate"]["search_homelab_kb"]["retention"][
+    assert retained["scopes"]["candidate"]["search_context"]["retention"][
         "retention_rate"
     ] == 0.666667
 
@@ -477,14 +477,14 @@ def test_comparison_ratios_and_url_sanitization() -> None:
             {
                 **_record("q1", chars=200, est_tokens=50, hits=4),
                 "scope": "incumbent",
-                "surface": "search_homelab_kb",
+                "surface": "search_context",
             },
         ]
     )
     comparisons = measure.build_comparisons(aggregates)
     assert len(comparisons) == 1
     comparison = comparisons[0]
-    assert comparison["candidate_surface"] == "search_homelab_kb"
+    assert comparison["candidate_surface"] == "search_context"
     assert comparison["mean_chars_ratio"] == 0.5
     assert comparison["mean_est_tokens_ratio"] == 0.5
     assert comparison["mean_returned_hits_ratio"] == 0.5
@@ -507,7 +507,7 @@ def test_comparison_ratios_and_url_sanitization() -> None:
 
 def test_repo_golden_has_fifty_comparable_queries() -> None:
     metadata, queries = measure._load_comparable_queries(
-        str(ROOT / "examples" / "homelab" / "golden" / "homelab-golden-v1.json")
+        str(ROOT / "examples" / "validation" / "golden.example.json")
     )
     assert metadata["comparable_queries"] == 50
     assert len(queries) == 50

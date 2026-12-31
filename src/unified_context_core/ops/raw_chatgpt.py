@@ -1,8 +1,8 @@
-"""Reduced raw ChatGPT export ingest tooling (WP-F).
+"""Reduced raw ChatGPT export ingest tooling.
 
-This module is the repository-side tooling for the WP-F reduced raw ChatGPT
+This module is the repository-side tooling for the reduced raw ChatGPT
 export ingest.  It is fail-closed and synthetic-fixture friendly: it never
-contains a homelab path, never reads a raw export unless the operator points
+contains a private path, never reads a raw export unless the operator points
 it at an approved root, and never opens excluded categories.
 
 Scope and controls:
@@ -17,7 +17,7 @@ Scope and controls:
   applied before anything can be emitted; dry-run plans are content-safe;
 * a signed, approved PII review artifact is required before any write;
 * emitted records are written as a reduced ``conversation-archive-v1``
-  archive whose D7 citations (manifest path plus shard sha256 plus record
+  archive whose archive citations (manifest path plus shard sha256 plus record
   identifier) are verified as resolvable before the command succeeds.
 
 All outputs are content-safe: counts, stable tokens, fingerprints, hashes,
@@ -1774,7 +1774,7 @@ def resolve_archive_citation(
     archive_root: str | Path,
     citation: str | Mapping[str, object] | ArchiveCitation,
 ) -> dict[str, object]:
-    """Resolve a D7 citation against a local ``conversation-archive-v1`` archive."""
+    """Resolve a archive citation against a local ``conversation-archive-v1`` archive."""
 
     parsed = parse_archive_citation(citation)
     if parsed.manifest_path != MANIFEST_NAME:
@@ -1840,7 +1840,7 @@ def resolve_archive_citation(
 
 
 def verify_archive_citations(archive_root: str | Path) -> dict[str, object]:
-    """Verify every D7 citation in a local reduced archive is resolvable."""
+    """Verify every archive citation in a local reduced archive is resolvable."""
 
     root, manifest_bytes, _payload, shards = _read_archive_manifest(archive_root)
     manifest_sha256 = _sha256_bytes(manifest_bytes)

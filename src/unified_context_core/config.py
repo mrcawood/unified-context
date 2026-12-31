@@ -220,7 +220,7 @@ class ConfigLoadResult:
 
 @dataclass(frozen=True)
 class RestoreReceiptFile:
-    """Validated receipt location; the receipt body is parsed by WP-03."""
+    """Validated receipt location; the receipt body is parsed by the storage layer."""
 
     path: Path
     size: int

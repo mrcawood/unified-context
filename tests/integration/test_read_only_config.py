@@ -33,7 +33,7 @@ def _tree(root: Path) -> list[str]:
 
 def test_import_is_empty_environment_and_adapter_free(tmp_path: Path) -> None:
     assert "unified_context" not in sys.modules
-    assert "homelab_context_adapter" not in sys.modules
+    assert "example_context_adapter" not in sys.modules
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps(_config_payload(tmp_path)))
     before = _tree(tmp_path)

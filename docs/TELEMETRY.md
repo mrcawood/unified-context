@@ -203,25 +203,9 @@ pruning.  Soak status reports counts for pass, fail, excluded, synthetic,
 golden-status, scale-mismatch, and build-mismatch runs, first and last run
 timestamps, recent golden metrics, live retrieval rollups, and telemetry health
 (write failures, drops, truncation, and epoch completeness).  The query reports
-thresholds as data and does not change retirement state.  A closed
+thresholds as data and does not change enablement state.  A closed
 pre-steady-state imported epoch reports its historical days and queries but
 carries `soak_credit: false` and `eligible_for_new_soak: false`.
-
-## Retirement readiness input
-
-`ops retirement-readiness` accepts `--telemetry-db <path> --epoch <id>` to
-derive the shadow gate from individual evaluation event rows for that epoch.
-It loads the stored epoch row and re-applies the shared eligibility function;
-it does not accept self-asserted soak totals.  The readiness report records the
-telemetry database path, epoch id and state, build id, event source hash,
-watermark, and eligibility counts.  The six readiness gates are unchanged.
-
-`--dual-run-log` and `--telemetry-db` are mutually exclusive; supplying both
-is rejected with `MIXED_SHADOW_EVIDENCE_INPUTS`.  `--epoch` requires
-`--telemetry-db`, and `--telemetry-db` requires `--epoch`.  A closed epoch can
-be supplied explicitly for historical review; a closed pre-steady-state epoch
-marked ineligible for soak credit does not satisfy the shadow gate.  Legacy
-`--dual-run-log` remains supported only for old evidence and rollback.
 
 ## Retention and rollups
 
@@ -381,7 +365,7 @@ Notes for dashboard and alert panels:
   rollup CLI or exported JSON reports when exact offline comparison is needed.
 - `uc_telemetry_soak_epoch_complete` is `1` only when write failures, drops, and
   detail truncation are all clear; pair it with the failure and drop counters
-  rather than treating `1` as a retirement decision.
+  rather than treating `1` as an enablement decision.
 - The global failure and drop counters are cumulative snapshots.  Use
   `uc_telemetry_soak_epoch_complete` or the store counters for gating, and use
   Grafana range views for trend display rather than depending on `rate()` at

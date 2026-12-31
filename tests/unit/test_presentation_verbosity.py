@@ -1,4 +1,4 @@
-"""Strength-based verbosity presentation tests (WP-1)."""
+"""Strength-based verbosity presentation tests."""
 
 from __future__ import annotations
 

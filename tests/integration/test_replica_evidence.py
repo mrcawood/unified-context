@@ -1,4 +1,4 @@
-"""Staging/replica equivalence evidence test (WP-11 shape)."""
+"""Staging/replica equivalence evidence test (shape)."""
 
 from __future__ import annotations
 

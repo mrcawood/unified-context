@@ -23,7 +23,6 @@ def test_scan_sanitized(repo_root: Path, tmp_path: Path) -> None:
     report = scanner.scan_tree(source, mode="source-tree")
     assert report["status"] == "PASS", report["findings"][:5]
     assert report["reduction_metadata_values_valid"] is True
-    assert report["dell_raw_baseline_excluded"] is True
     assert report["network_used"] is False
     # A private root or credential shape is detected.
     private = tmp_path / "src"
@@ -36,5 +35,5 @@ def test_scan_sanitized(repo_root: Path, tmp_path: Path) -> None:
 
 def test_scan_sanitized_repo_tree_passes(repo_root: Path) -> None:
     scanner = _load(repo_root)
-    report = scanner.scan_tree(repo_root, mode="handover")
+    report = scanner.scan_tree(repo_root, mode="release")
     assert report["status"] == "PASS", report["findings"][:5]

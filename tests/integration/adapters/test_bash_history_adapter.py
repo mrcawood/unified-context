@@ -19,7 +19,7 @@ from tests.integration.adapters.shell_history_fixtures import (
     write_bash_history,
     write_history,
 )
-from tests.wp_h_support import write_config
+from tests.session_support import write_config
 from unified_context_adapters import BashHistoryAdapter, HxTranscriptAdapter
 from unified_context_core.cli import main as cli_main
 from unified_context_core.config import load_config

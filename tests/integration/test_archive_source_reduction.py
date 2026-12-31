@@ -1,7 +1,7 @@
 """Opt-in reduced conversation-archive source tests.
 
 Covers the ``reduction_policy`` source option for ``kind: session`` archive
-sources: exact parity with WP-H archive projection filtering, unchanged
+sources: exact parity with archive projection filtering, unchanged
 default behavior when the option is absent, fail-closed policy loading, and
 normal ``ops index`` build output through a config-relative option path.
 All fixtures are synthetic and temporary.
@@ -23,7 +23,7 @@ from unified_context_core.ops.archive_projection import build_archive_projection
 from unified_context_core.ops.index_cycle import run_index_cycle
 from unified_context_core.storage.sqlite import SQLiteIndexReader
 
-from tests.wp_h_support import (
+from tests.session_support import (
     synthetic_conversations,
     write_archive,
     write_config,
@@ -31,7 +31,7 @@ from tests.wp_h_support import (
     write_signing_key,
 )
 
-REDUCTION = "examples/homelab/reduction/chatgpt-default-v1.json"
+REDUCTION = "examples/reduction/chatgpt-default-v1.json"
 ELIGIBLE = {"conv-eligible-001", "conv-eligible-002"}
 EXCLUDED = "conv-excluded-003"
 
@@ -105,7 +105,7 @@ def test_reduced_connector_matches_archive_projection_filtering(
         config,
         archive_root=archive,
         reduction_policy_path=reduction,
-        d7_record_path=d7,
+        citation_record_path=d7,
         work_dir=work,
         build_id="projection-one",
         authorize_reduction=True,

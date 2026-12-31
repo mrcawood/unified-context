@@ -32,9 +32,8 @@ workstream, Git, and conversation archive; first-party `firstparty.kb`,
 adapters `firstparty.bash-history` and `firstparty.zsh-history` (they run only
 when explicitly listed in `sources` with a matching connector; configured
 history sources are active by default unless `enabled: false`); and that first-party adapters for
-Claude and dsh are
-planned completeness work (UC-R3e and UC-R3f), not implemented or registered
-yet. Do not describe planned adapters as available. Make
+Claude Code transcript support is
+planned completeness work, not implemented or registered yet. Do not describe planned adapters as available. Make
 explicit the distinction between MCP client
 configuration (how an MCP client launches or connects to the server through
 stdio or an authenticated loopback adapter) and source import

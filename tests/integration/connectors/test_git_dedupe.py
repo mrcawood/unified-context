@@ -15,7 +15,7 @@ from unified_context_core.models import LimitsConfig, SourceConfig
 
 def test_two_repositories_same_full_sha_first_survivor(tmp_path: Path) -> None:
     info = create_duplicate_commit_repos(tmp_path / "git")
-    policy = load_profile("dell-v1-synthetic").policy
+    policy = load_profile("synthetic-v1").policy
     source = SourceConfig(id="git-main", kind="git", root=tmp_path / "git")
     batch = collect_source(
         source,

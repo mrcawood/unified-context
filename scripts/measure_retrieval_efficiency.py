@@ -5,12 +5,12 @@ The harness exercises the unified-context search surfaces over the 50
 comparable golden queries.  It supports:
 
 * candidate surfaces advertised by an MCP endpoint
-  (``search_homelab_kb``, ``search_context`` and ``context_search_v1``), or
+  (``search_context``, ``search_context`` and ``context_search_v1``), or
   direct invocation of the core ``search_context``/``context_search_v1`` tool
   implementations through a core config file;
 * an optional incumbent MCP endpoint for a baseline comparison;
 * the planned ``verbosity`` argument (default 2, range 0..5) when a surface
-  advertises it.  This branch does not implement WP-1 verbosity.  When the
+  advertises it.  Verbosity support is detected per surface.  When the
   argument is unavailable the script fails clearly unless
   ``--allow-unsupported-verbosity`` is supplied, in which case it writes an
   explicit ``verbosity_supported=false`` report and skips non-default levels.
@@ -24,7 +24,7 @@ golden file is supplied.  It never prints tokens, DSNs, or config contents.
 Usage (endpoint mode; read tokens from a file, never from the command line)::
 
     python scripts/measure_retrieval_efficiency.py \\
-        --golden examples/homelab/golden/homelab-golden-v1.json \\
+        --golden examples/validation/golden.example.json \\
         --candidate-url http://127.0.0.1:8795/mcp \\
         --candidate-token-file "$ADAPTER_TOKEN_FILE" \\
         --candidate-client-id hermes-gateway \\
@@ -36,14 +36,14 @@ Usage (direct core mode; config is passed as a path, DSN via environment or an
 environment file)::
 
     python scripts/measure_retrieval_efficiency.py \\
-        --golden examples/homelab/golden/homelab-golden-v1.json \\
+        --golden examples/validation/golden.example.json \\
         --candidate-config "$UC_CONFIG" \\
         --backend-registry builtin:postgres \\
         --candidate-env-file "$ENV_FILE" \\
         --verbosity 2,5 \\
         --output "$UC_EVIDENCE/efficiency-wp4.json"
 
-Evidence files must stay outside the repository, matching the WP-D runbook.
+Evidence files must stay outside the repository, matching the golden harness runbook.
 """
 
 from __future__ import annotations
@@ -76,9 +76,9 @@ DEFAULT_VERBOSITY = 2
 MIN_VERBOSITY = 0
 MAX_VERBOSITY = 5
 DEFAULT_VERBOSITY_LEVELS = (2, 5)
-DEFAULT_GOLDEN = "examples/homelab/golden/homelab-golden-v1.json"
-CANDIDATE_SURFACES = ("search_homelab_kb", "search_context", "context_search_v1")
-DEFAULT_INCUMBENT_TOOL = "search_homelab_kb"
+DEFAULT_GOLDEN = "examples/validation/golden.example.json"
+CANDIDATE_SURFACES = ("search_context", "context_search_v1")
+DEFAULT_INCUMBENT_TOOL = "search_context"
 COMPARABLE_COUNT = 50
 
 ERROR_PREFIX = "Error:"
@@ -1249,10 +1249,6 @@ class DirectCoreClient:
                 "callable": tool_impl.context_search_v1,
                 "tool_name": "context_search_v1",
             },
-            "search_homelab_kb": {
-                "available": False,
-                "reason": "DIRECT_MODE_USE_MCP_FOR_COMPATIBILITY_ALIAS",
-            },
         }
 
     @property
@@ -1762,9 +1758,9 @@ def run_measurement(args: argparse.Namespace) -> tuple[dict[str, object], int]:
         raise VerbosityUnsupportedError(
             "verbosity argument is not advertised by candidate surface(s): "
             f"{surfaces_text}; requested levels {list(levels)}. "
-            "WP-1 adds the verbosity argument to the core/MCP search surfaces. "
-            "Integrate WP-1 (and WP-2 caching) before running this harness, or "
-            "re-run with --allow-unsupported-verbosity for an explicit "
+            "Upgrade the candidate surfaces to export the verbosity argument "
+            "before running this harness, or re-run with "
+            "--allow-unsupported-verbosity for an explicit "
             "verbosity_supported=false fallback report."
         )
 
@@ -1969,11 +1965,9 @@ def run_measurement(args: argparse.Namespace) -> tuple[dict[str, object], int]:
                 args.allow_unsupported_verbosity and not verbosity_all_supported
             ),
             "integration_note": (
-                "WP-1 adds the planned verbosity parameter (default 2, range 0..5) "
-                "to core search and MCP tools. WP-2 adds caching below the candidate "
-                "pool key. This harness detects verbosity per surface from the MCP "
-                "inputSchema or the direct callable signature; it does not implement "
-                "either work package."
+                "The verbosity parameter (default 2, range 0..5) is optional per "
+                "surface. This harness detects verbosity per surface from the MCP "
+                "inputSchema or the direct callable signature."
                 if not verbosity_all_supported
                 else None
             ),
@@ -2074,7 +2068,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--incumbent-tool",
         default=DEFAULT_INCUMBENT_TOOL,
-        help="incumbent tool to call (default: search_homelab_kb)",
+        help="incumbent tool to call (default: search_context)",
     )
     parser.add_argument(
         "--incumbent-token-file",

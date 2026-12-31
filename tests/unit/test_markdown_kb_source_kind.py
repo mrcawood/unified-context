@@ -29,7 +29,7 @@ def test_markdown_kb_source_kind_option(tmp_path: Path) -> None:
     )
     batch = collect_source(
         source,
-        silo="homelab",
+        silo="silo-a",
         policy=_policy(),
         limits=LimitsConfig(),
     )
@@ -50,7 +50,7 @@ def test_markdown_kb_rejects_invalid_source_kind(tmp_path: Path) -> None:
     with pytest.raises(CoreError) as excinfo:
         collect_source(
             source,
-            silo="homelab",
+            silo="silo-a",
             policy=_policy(),
             limits=LimitsConfig(),
         )
@@ -85,7 +85,7 @@ def test_markdown_kb_normalizes_date_only_updated_metadata(tmp_path: Path) -> No
     source = SourceConfig(id="wiki-kb", kind="kb", root=root)
     batch = collect_source(
         source,
-        silo="homelab",
+        silo="silo-a",
         policy=_policy(),
         limits=LimitsConfig(),
     )

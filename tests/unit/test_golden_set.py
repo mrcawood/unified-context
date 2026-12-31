@@ -20,16 +20,16 @@ from unified_context_core.evaluation.golden import (
 
 def _committed(repo_root: Path) -> dict:
     return json.loads(
-        (repo_root / "examples" / "homelab" / "golden" / "homelab-golden-v1.json").read_text()
+        (repo_root / "examples" / "validation" / "golden.example.json").read_text()
     )
 
 
 def test_committed_golden_set_is_valid_50_plus_10(repo_root: Path) -> None:
     payload = _committed(repo_root)
     assert validate_golden(payload) == []
-    loaded = load_golden(repo_root / "examples" / "homelab" / "golden" / "homelab-golden-v1.json")
+    loaded = load_golden(repo_root / "examples" / "validation" / "golden.example.json")
     summary = loaded.summary()
-    assert summary["status"] == "PROVISIONAL"
+    assert summary["status"] == "SEED"
     assert summary["split"] == {
         "comparable": COMPARABLE_COUNT,
         "new_capability": NEW_CAPABILITY_COUNT,
@@ -42,14 +42,15 @@ def test_committed_golden_set_is_valid_50_plus_10(repo_root: Path) -> None:
         "session": 5,
     }
     assert summary["new_capability_pending_bindings"] == 10
-    assert summary["prompt_injection_queries"] == 5
+    assert summary["prompt_injection_queries"] == 4
     criteria = summary["criteria"]
     assert criteria["comparable"]["p95_ms"] == {"lexical": 300, "hybrid": 900}
     assert criteria["comparable"]["recall_at_10"] == "incumbent_minus_0.02"
     assert criteria["comparable"]["ndcg_at_10"] == "0.95x_incumbent"
     assert criteria["new_capability"]["reference"] == "absolute_no_incumbent_parity"
-    assert "WP-C" in criteria["new_capability"]["gate_after"]
+    assert "session-fixtures" in criteria["new_capability"]["gate_after"]
     assert summary["provenance"]["metrics_claim"]
+    assert summary["provenance"]["seed_origin"]
     ids = [query["id"] for query in payload["queries"]]
     assert len(ids) == 60
     assert len(set(ids)) == 60
@@ -63,7 +64,7 @@ def test_committed_golden_set_is_valid_50_plus_10(repo_root: Path) -> None:
     assert sum(1 for query in new_capability if query["category"] == "archive") == 5
     for query in new_capability:
         assert query["pending_binding"] is True
-        assert query["gate_after"] == ["WP-C", "WP-H"]
+        assert "session-fixtures" in query["gate_after"]
         assert query["intended_expectation"]
 
 
@@ -119,10 +120,10 @@ def test_golden_validator_requires_pending_binding_intent_and_gate() -> None:
         if query["split"] == "new_capability"
     )
     del query["intended_expectation"]
-    query["gate_after"] = ["WP-H"]
+    query["gate_after"] = ["archive-projection"]
     errors = validate_golden(payload)
     assert any("intended_expectation is required" in error for error in errors)
-    assert any("gate_after must include WP-C" in error for error in errors)
+    assert any("gate_after must include session-fixtures" in error for error in errors)
 
 
 def test_golden_validator_rejects_unbound_without_pending_flag() -> None:
@@ -210,8 +211,8 @@ def test_golden_validator_rejects_result_like_and_unknown_fields() -> None:
 def test_committed_golden_documents_seed_granularity_limits(repo_root: Path) -> None:
     payload = _committed(repo_root)
     provenance = payload["provenance"]
-    assert provenance["expectation_granularity"]
-    assert "docs/decisions.md" in provenance["seed_limitations"]
+    assert provenance["seed_origin"]
+    assert provenance["production_grounding_status"]
     assert provenance["metrics_claim"]
 
 
