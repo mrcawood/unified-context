@@ -39,7 +39,7 @@ documented UNSUPPORTED is not a passed gate.
 
 Do not edit the live config by hand. Use
 `ops session-enablement gates`, then `ops session-enablement approve` with
-`--wp-e-parity-verified`, then `ops session-enablement apply` to write a
+`--parity-verified`, then `ops session-enablement apply` to write a
 validated config file; each of these and every archive/waiver/probe command
 requires `--key-file` pointing at the operator-owned HMAC signing key file
 (mode 0600/0400, regular non-symlink, owner-only; never commit or print it).

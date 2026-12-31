@@ -1,13 +1,10 @@
 {
-  "adapter_optional_checks": {
-    "activation_rollback": "NOT_INSTALLED"
-  },
   "backend": "sqlite",
   "cases": [
     {
       "details": {
         "document_count": 5,
-        "schema_version": "3.0.0"
+        "schema_version": "3.1.0"
       },
       "id": "normalized_records",
       "status": "PASS"
@@ -49,12 +46,41 @@
     },
     {
       "details": {
+        "chunk_candidates": 5,
+        "chunk_count": 8,
+        "chunk_document_uris": 4,
+        "chunker_version": "chunker-v1",
+        "tokenizer_id": "core-lexemes-v1"
+      },
+      "id": "chunk_layer",
+      "status": "PASS"
+    },
+    {
+      "details": {
         "scorers": [
           "portable-bm25-v1",
           "sqlite-bm25-v1"
         ]
       },
       "id": "lexical_scorers",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "index_equals_query": true,
+        "policy_pinned": true,
+        "text_search_config": "english"
+      },
+      "id": "text_search_config_equality",
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "feature_schema_version": "1.0.0",
+        "queries_checked": 2,
+        "scorer": "postgres-bm25-v1"
+      },
+      "id": "lexical_scorer_postgres_bm25",
       "status": "PASS"
     },
     {
@@ -135,6 +161,24 @@
     },
     {
       "details": {
+        "binding_fields_checked": [
+          "id",
+          "version",
+          "fingerprint",
+          "dimensions",
+          "normalization"
+        ],
+        "lexical_only_warnings": [
+          "VECTOR_UNAVAILABLE",
+          "LEXICAL_ONLY"
+        ],
+        "lexical_results_preserved": true
+      },
+      "id": "vector_contract_degradation",
+      "status": "PASS"
+    },
+    {
+      "details": {
         "conflicts": 1,
         "winning_turns": 0
       },
@@ -169,11 +213,7 @@
     {
       "details": {
         "activation": "ACTIVATED",
-        "adapter_status": "NOT_INSTALLED",
         "failed_validation_pointer_unchanged": true,
-        "legacy_adapter_binary_check": "NOT_RUN",
-        "old_binary_hash_unchanged": false,
-        "old_binary_write_rejected": false,
         "rollback": "ROLLED_BACK",
         "symlink": true
       },
@@ -182,7 +222,7 @@
     }
   ],
   "contract": "storage-retrieval-v1",
-  "core_version": "1.0.0",
+  "core_version": "1.2.0",
   "failures": [],
   "profile": "generic-v1",
   "ranking_owner": "core",

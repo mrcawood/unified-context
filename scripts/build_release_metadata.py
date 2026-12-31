@@ -21,7 +21,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_ROLLBACK_VERSION = "1.0.0"
+DEFAULT_ROLLBACK_VERSION = "1.1.0"
 
 
 def _sha256_bytes(data: bytes) -> str:

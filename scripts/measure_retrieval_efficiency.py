@@ -30,7 +30,7 @@ Usage (endpoint mode; read tokens from a file, never from the command line)::
         --candidate-client-id hermes-gateway \\
         --incumbent-url http://127.0.0.1:8787/mcp \\
         --verbosity 2,5 \\
-        --output "$UC_EVIDENCE/efficiency-wp4.json"
+        --output "$UC_EVIDENCE/efficiency-report.json"
 
 Usage (direct core mode; config is passed as a path, DSN via environment or an
 environment file)::
@@ -41,7 +41,7 @@ environment file)::
         --backend-registry builtin:postgres \\
         --candidate-env-file "$ENV_FILE" \\
         --verbosity 2,5 \\
-        --output "$UC_EVIDENCE/efficiency-wp4.json"
+        --output "$UC_EVIDENCE/efficiency-report.json"
 
 Evidence files must stay outside the repository, matching the golden harness runbook.
 """

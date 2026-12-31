@@ -127,7 +127,7 @@ def test_run_dump_fails_closed_on_empty_or_bad_toc(tmp_path: Path) -> None:
     assert excinfo.value.reason == "DUMP_TABLES_MISSING"
 
 
-def test_d022_staging_copies_dump_manifest_and_restic_tag(tmp_path: Path) -> None:
+def test_staging_copies_dump_manifest_and_restic_tag(tmp_path: Path) -> None:
     dump = tmp_path / "source" / "uc.dump"
     dump.parent.mkdir()
     dump.write_bytes(DUMP_BYTES)

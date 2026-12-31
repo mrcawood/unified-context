@@ -1724,11 +1724,11 @@ def run_retrieval_suite(
         checks["golden_fixtures_match"] = bool(
             formatter["golden_fixtures_match"]
         )
-        closure_controls, mutation_checks = _wp07_run_closure(
+        closure_controls, mutation_checks = _security_run_closure(
             profile, documents, fixtures
         )
         checks.update(closure_controls)
-        backend_report = _wp07_backend_report(fixtures)
+        backend_report = _security_backend_report(fixtures)
         expected = {
             "lexical_ast": True,
             "text_search_config": True,
@@ -1799,14 +1799,14 @@ def run_retrieval_suite(
         for key in required_mutations:
             if mutation_checks.get(key) is not True:
                 failures.append(f"mutation:{key}")
-        requirement_map = _wp07_requirement_map(
+        requirement_map = _security_requirement_map(
             checks,
             backend_report,
             profile.profile_id,
             junit_records,
             test_results_paths,
         )
-        compatibility = _wp07_compatibility(checks, junit_records)
+        compatibility = _security_compatibility(checks, junit_records)
         requirement_failures = [
             requirement
             for requirement, payload in sorted(
@@ -1835,7 +1835,7 @@ def run_retrieval_suite(
                 "fixture_manifest_sha256", ""
             ),
             "profile_sha256": profile_sha256,
-            "platform": _wp07_platform_identity(),
+            "platform": _security_platform_identity(),
             "duration_seconds": round(
                 __import__("time").monotonic() - started, 6
             ),
@@ -1850,8 +1850,9 @@ def run_retrieval_suite(
             },
             "compatibility": compatibility,
             "n_n_minus_1": (
-                "NOT_RUN: core 1.0.0 is the rollback-only previous generation; "
-                "no N/N-1 adapter compatibility test was exercised"
+                "NOT_RUN: adapter N/N-1 compatibility test is not exercised by the core-only suite; "
+                "core 1.1.0 is the rollback-only previous generation and core contract "
+                "negotiation is covered by core tests"
             ),
             "backend_conformance": backend_report,
             "negative_query": negative,
@@ -1996,13 +1997,13 @@ def _formatter_golden(
 # ---------------------------------------------------------------------------
 
 
-def _wp07_module():
+def _security_module():
     import sys
 
     return sys.modules[__name__]
 
 
-def _wp07_patches(patches):
+def _security_patches(patches):
     from contextlib import ExitStack
 
     stack = ExitStack()
@@ -2017,28 +2018,28 @@ def _wp07_patches(patches):
         raise
 
 
-def _wp07_probe_result(probe) -> bool:
+def _security_probe_result(probe) -> bool:
     try:
         return bool(probe())
     except Exception:
         return False
 
 
-def _wp07_mutation_check(probe, patches) -> tuple[bool, bool]:
+def _security_mutation_check(probe, patches) -> tuple[bool, bool]:
     """Return (control_holds, mutation_detected)."""
 
-    baseline = _wp07_probe_result(probe)
+    baseline = _security_probe_result(probe)
     if not baseline:
         return False, False
     try:
-        with _wp07_patches(patches):
-            mutated = _wp07_probe_result(probe)
+        with _security_patches(patches):
+            mutated = _security_probe_result(probe)
     except Exception:
         mutated = False
     return baseline, not mutated
 
 
-def _wp07_containment_probe() -> bool:
+def _security_containment_probe() -> bool:
     from ..connectors import markdown_kb
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2066,13 +2067,13 @@ def _wp07_containment_probe() -> bool:
         return True
 
 
-def _wp07_containment_mutations():
+def _security_containment_mutations():
     from ..connectors import markdown_kb
 
     return [(markdown_kb, "_within", lambda path, root: True)]
 
 
-def _wp07_namespace_probe() -> bool:
+def _security_namespace_probe() -> bool:
     from .. import identity
 
     calls = (
@@ -2089,7 +2090,7 @@ def _wp07_namespace_probe() -> bool:
     return "../" not in encoded and encoded.endswith("..%2Fnative")
 
 
-def _wp07_namespace_mutations():
+def _security_namespace_mutations():
     from .. import identity
 
     return [
@@ -2099,7 +2100,7 @@ def _wp07_namespace_mutations():
     ]
 
 
-def _wp07_alias_probe() -> bool:
+def _security_alias_probe() -> bool:
     from ..errors import AmbiguousAliasError
     from ..identity import IdentityMap
 
@@ -2119,7 +2120,7 @@ def _wp07_alias_probe() -> bool:
     return False
 
 
-def _wp07_alias_mutations():
+def _security_alias_mutations():
     from ..identity import IdentityMap
 
     original = IdentityMap.resolve
@@ -2133,11 +2134,11 @@ def _wp07_alias_mutations():
     return [(IdentityMap, "resolve", first_match)]
 
 
-def _wp07_redaction_probe(documents, policy) -> bool:
+def _security_redaction_probe(documents, policy) -> bool:
     return bool(_check_redaction(documents, policy)["leak_free"])
 
 
-def _wp07_redaction_mutations():
+def _security_redaction_mutations():
     from ..policy import generic
 
     return [
@@ -2149,7 +2150,7 @@ def _wp07_redaction_mutations():
     ]
 
 
-def _wp07_transport_cross_field_probe() -> bool:
+def _security_transport_cross_field_probe() -> bool:
     from ..config import validate_transport_matrix
     from ..models import TransportConfig
 
@@ -2179,13 +2180,13 @@ def _wp07_transport_cross_field_probe() -> bool:
     return True
 
 
-def _wp07_transport_cross_field_mutations():
+def _security_transport_cross_field_mutations():
     from .. import config
 
     return [(config, "validate_transport_matrix", lambda transport, **kwargs: None)]
 
 
-def _wp07_transport_authn_probe() -> bool:
+def _security_transport_authn_probe() -> bool:
     from ..mcp import transport_security
     from ..models import ClientScope, TransportConfig
 
@@ -2216,7 +2217,7 @@ def _wp07_transport_authn_probe() -> bool:
     return False
 
 
-def _wp07_transport_authn_mutations():
+def _security_transport_authn_mutations():
     from types import SimpleNamespace
 
     from ..mcp import transport_security
@@ -2235,7 +2236,7 @@ def _wp07_transport_authn_mutations():
     ]
 
 
-def _wp07_transport_authz_probe() -> bool:
+def _security_transport_authz_probe() -> bool:
     from ..mcp.transport_security import AuthorizationPolicy
     from ..models import ClientScope, TransportConfig
 
@@ -2285,7 +2286,7 @@ def _wp07_transport_authz_probe() -> bool:
     )
 
 
-def _wp07_transport_authz_mutations():
+def _security_transport_authz_mutations():
     from ..mcp.transport_security import AuthorizationDecision, AuthorizationPolicy
 
     def allow_all(self, client_id, tool, **kwargs):
@@ -2300,7 +2301,7 @@ def _wp07_transport_authz_mutations():
     return [(AuthorizationPolicy, "authorize", allow_all)]
 
 
-def _wp07_audit_probe() -> bool:
+def _security_audit_probe() -> bool:
     from ..mcp.transport_security import (
         assert_content_free_audit,
         build_audit_record,
@@ -2333,7 +2334,7 @@ def _wp07_audit_probe() -> bool:
     return False
 
 
-def _wp07_audit_mutations():
+def _security_audit_mutations():
     from ..mcp import transport_security
 
     return [
@@ -2345,7 +2346,7 @@ def _wp07_audit_mutations():
     ]
 
 
-def _wp07_backend_registry_probe() -> bool:
+def _security_backend_registry_probe() -> bool:
     from ..storage.registry import builtin_registry
 
     registry = builtin_registry()
@@ -2362,13 +2363,13 @@ def _wp07_backend_registry_probe() -> bool:
     return False
 
 
-def _wp07_policy_backend_probe() -> bool:
+def _security_policy_backend_probe() -> bool:
     return bool(
-        _wp07_backend_registry_probe() and _wp07_policy_refs_probe()
+        _security_backend_registry_probe() and _security_policy_refs_probe()
     )
 
 
-def _wp07_policy_backend_mutations():
+def _security_policy_backend_mutations():
     from .. import config
     from ..storage.registry import ExplicitBackendRegistry
 
@@ -2394,15 +2395,15 @@ def _wp07_policy_backend_mutations():
     ]
 
 
-def _wp07_lexical_scorer_probe(documents, policy) -> bool:
+def _security_lexical_scorer_probe(documents, policy) -> bool:
     return bool(
         _check_scorer(PORTABLE_BM25, documents, policy)
         and _check_scorer(SQLITE_BM25, documents, policy)
     )
 
 
-def _wp07_lexical_scorer_mutations():
-    module = _wp07_module()
+def _security_lexical_scorer_mutations():
+    module = _security_module()
 
     class RemovedScorer:
         def __init__(self, scorer_id):
@@ -2419,11 +2420,11 @@ def _wp07_lexical_scorer_mutations():
     return [(module, "scorer_for", lambda scorer_id: RemovedScorer(scorer_id))]
 
 
-def _wp07_lexical_features_probe(documents, policy) -> bool:
+def _security_lexical_features_probe(documents, policy) -> bool:
     return bool(_check_lexical_features(documents, policy))
 
 
-def _wp07_lexical_features_mutations():
+def _security_lexical_features_mutations():
     from dataclasses import replace
 
     from ..retrieval.pipeline import InMemoryRepository
@@ -2446,7 +2447,7 @@ def _wp07_lexical_features_mutations():
     return [(InMemoryRepository, "lexical_candidates", corrupt)]
 
 
-def _wp07_freshness_unknown_probe() -> bool:
+def _security_freshness_unknown_probe() -> bool:
     from types import SimpleNamespace
 
     from ..mcp.tools import build_health
@@ -2510,7 +2511,7 @@ def _wp07_freshness_unknown_probe() -> bool:
         return isinstance(freshness, dict) and freshness.get("status") == "UNKNOWN"
 
 
-def _wp07_freshness_unknown_mutations():
+def _security_freshness_unknown_mutations():
     from ..mcp import tools
 
     original = tools._field
@@ -2525,14 +2526,14 @@ def _wp07_freshness_unknown_mutations():
     return [(tools, "_field", claim_known)]
 
 
-def _wp07_build_modes_probe(documents, policy) -> bool:
+def _security_build_modes_probe(documents, policy) -> bool:
     return bool(_check_build_modes(documents, policy))
 
 
-def _wp07_per_source_mode_mutations():
+def _security_per_source_mode_mutations():
     from dataclasses import replace
 
-    module = _wp07_module()
+    module = _security_module()
     original = module.plan_build
 
     def singular(active, batches, build_id="build", _original=original, **kwargs):
@@ -2542,10 +2543,10 @@ def _wp07_per_source_mode_mutations():
     return [(module, "plan_build", singular)]
 
 
-def _wp07_build_prune_mutations():
+def _security_build_prune_mutations():
     from dataclasses import replace
 
-    module = _wp07_module()
+    module = _security_module()
     original = module.plan_build
 
     def no_removals(active, batches, build_id="build", _original=original, **kwargs):
@@ -2561,10 +2562,10 @@ def _wp07_build_prune_mutations():
     return [(module, "plan_build", no_removals)]
 
 
-def _wp07_carry_forward_mutations():
+def _security_carry_forward_mutations():
     from dataclasses import replace
 
-    module = _wp07_module()
+    module = _security_module()
     original = module.plan_build
 
     def no_carry(active, batches, build_id="build", _original=original, **kwargs):
@@ -2574,7 +2575,7 @@ def _wp07_carry_forward_mutations():
     return [(module, "plan_build", no_carry)]
 
 
-def _wp07_reduction_grammar_probe() -> bool:
+def _security_reduction_grammar_probe() -> bool:
     from ..models import ReductionDecision
     from ..policy.reduction import validate_reduction_decision
 
@@ -2620,7 +2621,7 @@ def _wp07_reduction_grammar_probe() -> bool:
     return True
 
 
-def _wp07_reduction_grammar_mutations():
+def _security_reduction_grammar_mutations():
     from ..policy import reduction
 
     return [
@@ -2632,7 +2633,7 @@ def _wp07_reduction_grammar_mutations():
     ]
 
 
-def _wp07_reduction_gate_probe() -> bool:
+def _security_reduction_gate_probe() -> bool:
     from ..models import ReductionDecision
     from ..policy.reduction import apply_reduction
 
@@ -2687,7 +2688,7 @@ def _wp07_reduction_gate_probe() -> bool:
     return enforced == () and enforced_plan.enforced is True
 
 
-def _wp07_reduction_gate_mutations():
+def _security_reduction_gate_mutations():
     from ..policy import reduction
 
     original = reduction.apply_reduction
@@ -2699,12 +2700,12 @@ def _wp07_reduction_gate_mutations():
     return [(reduction, "apply_reduction", ungated)]
 
 
-def _wp07_authority_probe() -> bool:
+def _security_authority_probe() -> bool:
     return bool(_check_authority_bounds())
 
 
-def _wp07_authority_mutations():
-    module = _wp07_module()
+def _security_authority_mutations():
+    module = _security_module()
 
     return [
         (
@@ -2715,7 +2716,7 @@ def _wp07_authority_mutations():
     ]
 
 
-def _wp07_network_probe() -> bool:
+def _security_network_probe() -> bool:
     import socket
     from unittest.mock import patch
 
@@ -2753,7 +2754,7 @@ def _wp07_network_probe() -> bool:
     return bool(calls)
 
 
-def _wp07_network_mutations():
+def _security_network_mutations():
     from contextlib import contextmanager
 
     from ..connectors import base
@@ -2765,7 +2766,7 @@ def _wp07_network_mutations():
     return [(base, "network_guard", permissive)]
 
 
-def _wp07_revision_pin_probe() -> bool:
+def _security_revision_pin_probe() -> bool:
     from ..config import _parse_revision_pin
 
     valid = _parse_revision_pin(
@@ -2804,7 +2805,7 @@ def _wp07_revision_pin_probe() -> bool:
     return True
 
 
-def _wp07_revision_pin_mutations():
+def _security_revision_pin_mutations():
     from .. import config
     from ..models import RevisionPin
 
@@ -2819,7 +2820,7 @@ def _wp07_revision_pin_mutations():
     ]
 
 
-def _wp07_diagnostics_probe() -> bool:
+def _security_diagnostics_probe() -> bool:
     from ..mcp.tools import _safe_session_id, _safe_workstream_name
     from ..mcp.transport_security import build_audit_record, non_disclosure_error
 
@@ -2848,7 +2849,7 @@ def _wp07_diagnostics_probe() -> bool:
     return "private-source" not in json.dumps(non_disclosure_error())
 
 
-def _wp07_input_limits_probe(policy) -> bool:
+def _security_input_limits_probe(policy) -> bool:
     from ..models import LimitsConfig
 
     limits = LimitsConfig()
@@ -2873,7 +2874,7 @@ def _wp07_input_limits_probe(policy) -> bool:
     return True
 
 
-def _wp07_policy_refs_probe() -> bool:
+def _security_policy_refs_probe() -> bool:
     from ..config import load_config
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2901,7 +2902,7 @@ def _wp07_policy_refs_probe() -> bool:
         return False
 
 
-def _wp07_source_scan_probe() -> bool:
+def _security_source_scan_probe() -> bool:
     import importlib.util
 
     package_root = Path(__file__).resolve().parents[3]
@@ -2911,7 +2912,7 @@ def _wp07_source_scan_probe() -> bool:
         # Installed trees are scanned with the exported
         # scanner; the in-package conformance run must remain portable.
         return True
-    spec = importlib.util.spec_from_file_location("uc_scan_sanitized_wp07", script)
+    spec = importlib.util.spec_from_file_location("uc_scan_sanitized_security", script)
     if spec is None or spec.loader is None:
         return False
     module = importlib.util.module_from_spec(spec)
@@ -2926,7 +2927,7 @@ def _wp07_source_scan_probe() -> bool:
     )
 
 
-def _wp07_make_turn(silo, session_id, index, marker):
+def _security_make_turn(silo, session_id, index, marker):
     from .._version import TURN_SCHEMA_VERSION
     from ..identity import session_uri, turn_uri
     from ..models import Turn
@@ -2955,14 +2956,14 @@ def _wp07_make_turn(silo, session_id, index, marker):
     )
 
 
-def _wp07_session_turns(silo, session_id, count, marker):
+def _security_session_turns(silo, session_id, count, marker):
     return tuple(
-        _wp07_make_turn(silo, session_id, index, marker)
+        _security_make_turn(silo, session_id, index, marker)
         for index in range(count)
     )
 
 
-def _wp07_session_config(work: Path):
+def _security_session_config(work: Path):
     from ..models import (
         CoreConfig,
         IndexConfig,
@@ -2995,7 +2996,7 @@ def _wp07_session_config(work: Path):
                 ProducerGrant(
                     silo=silo,
                     source_instance="sessions-main",
-                    producer_id=f"devin-{silo}",
+                    producer_id=f"producer-{silo}",
                 )
                 for silo in ("silo-a", "silo-b")
             ),
@@ -3006,7 +3007,7 @@ def _wp07_session_config(work: Path):
     )
 
 
-def _wp07_build_session_generation(work, build_id, turns, config):
+def _security_build_session_generation(work, build_id, turns, config):
     from ..storage.build_planner import metadata_for_plan
     from ..storage.sqlite import SQLiteIndexWriter
 
@@ -3089,11 +3090,11 @@ def _wp07_build_session_generation(work, build_id, turns, config):
     return Path(receipt.index_path)
 
 
-def _wp07_session_conflict_probe() -> bool:
+def _security_session_conflict_probe() -> bool:
     from ..sessions import models
 
-    ten = _wp07_session_turns("silo-a", "same-id", 10, "ten")
-    twelve = _wp07_session_turns("silo-a", "same-id", 12, "twelve")
+    ten = _security_session_turns("silo-a", "same-id", 10, "ten")
+    twelve = _security_session_turns("silo-a", "same-id", 12, "twelve")
     first = models.CollectorBatch(
         silo="silo-a",
         session_id="same-id",
@@ -3129,7 +3130,7 @@ def _wp07_session_conflict_probe() -> bool:
     return True
 
 
-def _wp07_session_conflict_mutations():
+def _security_session_conflict_mutations():
     from ..sessions import models
 
     def first_complete(batches, canonical_producer_order=(), observed_at=None):
@@ -3148,10 +3149,10 @@ def _wp07_session_conflict_mutations():
     return [(models, "select_collectors", first_complete)]
 
 
-def _wp07_session_source_state_probe() -> bool:
+def _security_session_source_state_probe() -> bool:
     from ..sessions import models
 
-    complete_turns = _wp07_session_turns("silo-a", "same-id", 3, "complete")
+    complete_turns = _security_session_turns("silo-a", "same-id", 3, "complete")
     complete = models.CollectorBatch(
         silo="silo-a",
         session_id="same-id",
@@ -3183,7 +3184,7 @@ def _wp07_session_source_state_probe() -> bool:
     )
 
 
-def _wp07_session_source_state_mutations():
+def _security_session_source_state_mutations():
     from ..sessions import models
 
     def first_any(batches, canonical_producer_order=(), observed_at=None):
@@ -3201,17 +3202,17 @@ def _wp07_session_source_state_mutations():
     return [(models, "select_collectors", first_any)]
 
 
-def _wp07_tombstone_rollback_probe() -> bool:
+def _security_tombstone_rollback_probe() -> bool:
     from ..sessions.reconciliation import TombstoneReconciler
     from ..sessions.tombstones import TombstoneStore
     from ..storage.sqlite import SQLiteIndexReader, file_sha256
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        config = _wp07_session_config(work)
-        target = _wp07_session_turns("silo-a", "delete-me", 3, "target")
-        keep = _wp07_session_turns("silo-a", "keep-me", 2, "keep")
-        path = _wp07_build_session_generation(
+        config = _security_session_config(work)
+        target = _security_session_turns("silo-a", "delete-me", 3, "target")
+        keep = _security_session_turns("silo-a", "keep-me", 2, "keep")
+        path = _security_build_session_generation(
             work, "pre-deletion", target + keep, config
         )
         original_hash = file_sha256(path)
@@ -3250,7 +3251,7 @@ def _wp07_tombstone_rollback_probe() -> bool:
         return file_sha256(path) == original_hash
 
 
-def _wp07_tombstone_rollback_mutations():
+def _security_tombstone_rollback_mutations():
     from ..sessions import reconciliation
 
     return [
@@ -3262,7 +3263,7 @@ def _wp07_tombstone_rollback_mutations():
     ]
 
 
-def _wp07_snapshot_filename_probe() -> bool:
+def _security_snapshot_filename_probe() -> bool:
     import shutil
 
     from ..sessions import snapshot
@@ -3304,7 +3305,7 @@ def _wp07_snapshot_filename_probe() -> bool:
         return not wrong_header.valid
 
 
-def _wp07_snapshot_filename_mutations():
+def _security_snapshot_filename_mutations():
     from ..sessions import snapshot
 
     return [
@@ -3318,7 +3319,7 @@ def _wp07_snapshot_filename_mutations():
     ]
 
 
-def _wp07_snapshot_injective_probe() -> bool:
+def _security_snapshot_injective_probe() -> bool:
     from ..sessions import snapshot
 
     if snapshot.v2_filename("a--b", "c") != "a--b~c.jsonl":
@@ -3355,7 +3356,7 @@ def _wp07_snapshot_injective_probe() -> bool:
     return True
 
 
-def _wp07_snapshot_injective_mutations():
+def _security_snapshot_injective_mutations():
     from ..sessions import snapshot
 
     return [
@@ -3367,7 +3368,7 @@ def _wp07_snapshot_injective_mutations():
     ]
 
 
-def _wp07_last_good_probe() -> bool:
+def _security_last_good_probe() -> bool:
     import shutil
 
     from ..sessions.snapshot import SnapshotStore
@@ -3375,7 +3376,7 @@ def _wp07_last_good_probe() -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         store = SnapshotStore(root, silo="silo-a", producer_id="producer-a")
-        turns = _wp07_session_turns("silo-a", "leaky-session", 2, "leak")
+        turns = _security_session_turns("silo-a", "leaky-session", 2, "leak")
         store.export(turns)
         last_good_dir = root / "last_good"
         last_good_dir.mkdir()
@@ -3393,7 +3394,7 @@ def _wp07_last_good_probe() -> bool:
         )
 
 
-def _wp07_last_good_mutations():
+def _security_last_good_mutations():
     from ..sessions import snapshot
 
     return [
@@ -3407,7 +3408,7 @@ def _wp07_last_good_mutations():
     ]
 
 
-def _wp07_snapshot_modes_probe() -> bool:
+def _security_snapshot_modes_probe() -> bool:
     from ..sessions import snapshot
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -3428,7 +3429,7 @@ def _wp07_snapshot_modes_probe() -> bool:
         return not validation.valid
 
 
-def _wp07_snapshot_modes_mutations():
+def _security_snapshot_modes_mutations():
     from dataclasses import replace
 
     from ..sessions import snapshot
@@ -3441,7 +3442,7 @@ def _wp07_snapshot_modes_mutations():
     return [(snapshot, "preflight_snapshot", permissive)]
 
 
-def _wp07_restore_gate_probe() -> bool:
+def _security_restore_gate_probe() -> bool:
     from ..models import PrunePlan
     from ..storage.receipts import evaluate_prune_gate
 
@@ -3538,7 +3539,7 @@ def _wp07_restore_gate_probe() -> bool:
         )
 
 
-def _wp07_restore_gate_mutations():
+def _security_restore_gate_mutations():
     from ..models import PruneOutcome
     from ..storage import receipts
 
@@ -3551,7 +3552,7 @@ def _wp07_restore_gate_mutations():
     ]
 
 
-def _wp07_run_backend_suite(fixtures=None):
+def _security_run_backend_suite(fixtures=None):
     from ..storage.conformance import run_backend_suite
     from ..storage.registry import builtin_registry
 
@@ -3621,7 +3622,7 @@ def _adapter_optional_backend_report(report):
     }
 
 
-def _wp07_backend_report_valid(report) -> bool:
+def _security_backend_report_valid(report) -> bool:
     required = {
         "normalized_records",
         "identity_aliases",
@@ -3654,18 +3655,18 @@ def _wp07_backend_report_valid(report) -> bool:
     )
 
 
-def _wp07_backend_report(fixtures=None) -> dict[str, object]:
+def _security_backend_report(fixtures=None) -> dict[str, object]:
     key = str(Path(fixtures).resolve()) if fixtures is not None else "<generated>"
     if key not in _BACKEND_REPORT_CACHE:
-        _BACKEND_REPORT_CACHE[key] = _wp07_run_backend_suite(fixtures)
+        _BACKEND_REPORT_CACHE[key] = _security_run_backend_suite(fixtures)
     return _BACKEND_REPORT_CACHE[key]
 
 
-def _wp07_backend_conformance_probe(fixtures=None) -> bool:
-    return _wp07_backend_report_valid(_wp07_run_backend_suite(fixtures))
+def _security_backend_conformance_probe(fixtures=None) -> bool:
+    return _security_backend_report_valid(_security_run_backend_suite(fixtures))
 
 
-def _wp07_backend_conformance_mutations():
+def _security_backend_conformance_mutations():
     from ..storage import conformance
 
     class RemovedScorer:
@@ -3689,7 +3690,7 @@ def _wp07_backend_conformance_mutations():
     ]
 
 
-def _wp07_vector_order_binding_probe(documents) -> bool:
+def _security_vector_order_binding_probe(documents) -> bool:
     return bool(
         _check_raw_score_order_invariant(documents)
         and _check_binding_mismatch() == "VECTOR_MODEL_MISMATCH"
@@ -3698,8 +3699,8 @@ def _wp07_vector_order_binding_probe(documents) -> bool:
     )
 
 
-def _wp07_vector_order_binding_mutations():
-    module = _wp07_module()
+def _security_vector_order_binding_mutations():
+    module = _security_module()
 
     return [
         (
@@ -3715,7 +3716,7 @@ def _wp07_vector_order_binding_mutations():
     ]
 
 
-def _wp07_vector_degradation_probe(documents, policy) -> bool:
+def _security_vector_degradation_probe(documents, policy) -> bool:
     degraded, warnings = _check_optional_vector_degraded(documents, policy)
     return bool(
         degraded
@@ -3724,7 +3725,7 @@ def _wp07_vector_degradation_probe(documents, policy) -> bool:
     )
 
 
-def _wp07_vector_degradation_mutations():
+def _security_vector_degradation_mutations():
     from ..retrieval import vector
 
     def no_failure(self, query):
@@ -3737,7 +3738,7 @@ def _wp07_vector_degradation_mutations():
     return [(vector.FakeQueryEmbedder, "embed_query", no_failure)]
 
 
-def _wp07_protocol_contract_probe() -> bool:
+def _security_protocol_contract_probe() -> bool:
     from ..mcp.schemas import (
         LEGACY_TOOL_NAMES,
         STRUCTURED_TOOL_NAMES,
@@ -3753,172 +3754,172 @@ def _wp07_protocol_contract_probe() -> bool:
     )
 
 
-def _wp07_run_closure(profile, documents, fixtures):
+def _security_run_closure(profile, documents, fixtures):
     controls: dict[str, bool] = {}
     mutations: dict[str, bool] = {}
 
     def run(key, probe, mutation_factory=None):
         if mutation_factory is None:
-            controls[key] = _wp07_probe_result(probe)
+            controls[key] = _security_probe_result(probe)
             return
-        baseline, detected = _wp07_mutation_check(probe, mutation_factory())
+        baseline, detected = _security_mutation_check(probe, mutation_factory())
         controls[key] = baseline
         mutations[key] = detected
 
-    run("containment", _wp07_containment_probe, _wp07_containment_mutations)
+    run("containment", _security_containment_probe, _security_containment_mutations)
     run(
         "redaction",
-        lambda: _wp07_redaction_probe(documents, profile.policy),
-        _wp07_redaction_mutations,
+        lambda: _security_redaction_probe(documents, profile.policy),
+        _security_redaction_mutations,
     )
-    run("namespace", _wp07_namespace_probe, _wp07_namespace_mutations)
-    run("alias_ambiguity", _wp07_alias_probe, _wp07_alias_mutations)
-    run("last_good", _wp07_last_good_probe, _wp07_last_good_mutations)
+    run("namespace", _security_namespace_probe, _security_namespace_mutations)
+    run("alias_ambiguity", _security_alias_probe, _security_alias_mutations)
+    run("last_good", _security_last_good_probe, _security_last_good_mutations)
     run(
         "transport_cross_field",
-        _wp07_transport_cross_field_probe,
-        _wp07_transport_cross_field_mutations,
+        _security_transport_cross_field_probe,
+        _security_transport_cross_field_mutations,
     )
     run(
         "transport_authn",
-        _wp07_transport_authn_probe,
-        _wp07_transport_authn_mutations,
+        _security_transport_authn_probe,
+        _security_transport_authn_mutations,
     )
     run(
         "transport_authz",
-        _wp07_transport_authz_probe,
-        _wp07_transport_authz_mutations,
+        _security_transport_authz_probe,
+        _security_transport_authz_mutations,
     )
-    run("audit_content_free", _wp07_audit_probe, _wp07_audit_mutations)
+    run("audit_content_free", _security_audit_probe, _security_audit_mutations)
     run(
         "policy_backend_registry",
-        _wp07_policy_backend_probe,
-        _wp07_policy_backend_mutations,
+        _security_policy_backend_probe,
+        _security_policy_backend_mutations,
     )
     run(
         "lexical_features",
-        lambda: _wp07_lexical_features_probe(documents, profile.policy),
-        _wp07_lexical_features_mutations,
+        lambda: _security_lexical_features_probe(documents, profile.policy),
+        _security_lexical_features_mutations,
     )
     run(
         "lexical_scorer",
-        lambda: _wp07_lexical_scorer_probe(documents, profile.policy),
-        _wp07_lexical_scorer_mutations,
+        lambda: _security_lexical_scorer_probe(documents, profile.policy),
+        _security_lexical_scorer_mutations,
     )
     run(
         "freshness_unknown",
-        _wp07_freshness_unknown_probe,
-        _wp07_freshness_unknown_mutations,
+        _security_freshness_unknown_probe,
+        _security_freshness_unknown_mutations,
     )
     run(
         "build_prune",
-        lambda: _wp07_build_modes_probe(documents, profile.policy),
-        _wp07_build_prune_mutations,
+        lambda: _security_build_modes_probe(documents, profile.policy),
+        _security_build_prune_mutations,
     )
     run(
         "per_source_build_modes",
-        lambda: _wp07_build_modes_probe(documents, profile.policy),
-        _wp07_per_source_mode_mutations,
+        lambda: _security_build_modes_probe(documents, profile.policy),
+        _security_per_source_mode_mutations,
     )
     run(
         "carry_forward",
-        lambda: _wp07_build_modes_probe(documents, profile.policy),
-        _wp07_carry_forward_mutations,
+        lambda: _security_build_modes_probe(documents, profile.policy),
+        _security_carry_forward_mutations,
     )
     run(
         "mixed_mode",
-        lambda: _wp07_build_modes_probe(documents, profile.policy),
-        _wp07_per_source_mode_mutations,
+        lambda: _security_build_modes_probe(documents, profile.policy),
+        _security_per_source_mode_mutations,
     )
     run(
         "tombstone_rollback",
-        _wp07_tombstone_rollback_probe,
-        _wp07_tombstone_rollback_mutations,
+        _security_tombstone_rollback_probe,
+        _security_tombstone_rollback_mutations,
     )
     run(
         "vector_order_binding",
-        lambda: _wp07_vector_order_binding_probe(documents),
-        _wp07_vector_order_binding_mutations,
+        lambda: _security_vector_order_binding_probe(documents),
+        _security_vector_order_binding_mutations,
     )
     run(
         "vector_degradation",
-        lambda: _wp07_vector_degradation_probe(documents, profile.policy),
-        _wp07_vector_degradation_mutations,
+        lambda: _security_vector_degradation_probe(documents, profile.policy),
+        _security_vector_degradation_mutations,
     )
     run(
         "session_source_state",
-        _wp07_session_source_state_probe,
-        _wp07_session_source_state_mutations,
+        _security_session_source_state_probe,
+        _security_session_source_state_mutations,
     )
     run(
         "session_conflicts",
-        _wp07_session_conflict_probe,
-        _wp07_session_conflict_mutations,
+        _security_session_conflict_probe,
+        _security_session_conflict_mutations,
     )
     run(
         "snapshot_filename",
-        _wp07_snapshot_filename_probe,
-        _wp07_snapshot_filename_mutations,
+        _security_snapshot_filename_probe,
+        _security_snapshot_filename_mutations,
     )
     run(
         "snapshot_filename_injective",
-        _wp07_snapshot_injective_probe,
-        _wp07_snapshot_injective_mutations,
+        _security_snapshot_injective_probe,
+        _security_snapshot_injective_mutations,
     )
     run(
         "snapshot_modes",
-        _wp07_snapshot_modes_probe,
-        _wp07_snapshot_modes_mutations,
+        _security_snapshot_modes_probe,
+        _security_snapshot_modes_mutations,
     )
     run(
         "reduction_gate",
-        _wp07_reduction_gate_probe,
-        _wp07_reduction_gate_mutations,
+        _security_reduction_gate_probe,
+        _security_reduction_gate_mutations,
     )
     run(
         "reduction_grammar",
-        _wp07_reduction_grammar_probe,
-        _wp07_reduction_grammar_mutations,
+        _security_reduction_grammar_probe,
+        _security_reduction_grammar_mutations,
     )
     run(
         "authority_bounds",
-        _wp07_authority_probe,
-        _wp07_authority_mutations,
+        _security_authority_probe,
+        _security_authority_mutations,
     )
     run(
         "network_declaration",
-        _wp07_network_probe,
-        _wp07_network_mutations,
+        _security_network_probe,
+        _security_network_mutations,
     )
     run(
         "revision_pins",
-        _wp07_revision_pin_probe,
-        _wp07_revision_pin_mutations,
+        _security_revision_pin_probe,
+        _security_revision_pin_mutations,
     )
     run(
         "restore_gated_pruning",
-        _wp07_restore_gate_probe,
-        _wp07_restore_gate_mutations,
+        _security_restore_gate_probe,
+        _security_restore_gate_mutations,
     )
-    baseline_backend = _wp07_backend_report(fixtures)
-    controls["backend_conformance"] = _wp07_backend_report_valid(baseline_backend)
+    baseline_backend = _security_backend_report(fixtures)
+    controls["backend_conformance"] = _security_backend_report_valid(baseline_backend)
     if controls["backend_conformance"]:
         try:
-            with _wp07_patches(_wp07_backend_conformance_mutations()):
-                mutated_backend = _wp07_run_backend_suite(fixtures)
-            mutations["backend_conformance"] = not _wp07_backend_report_valid(
+            with _security_patches(_security_backend_conformance_mutations()):
+                mutated_backend = _security_run_backend_suite(fixtures)
+            mutations["backend_conformance"] = not _security_backend_report_valid(
                 mutated_backend
             )
         except Exception:
             mutations["backend_conformance"] = True
     else:
         mutations["backend_conformance"] = False
-    run("diagnostics_privacy", _wp07_diagnostics_probe)
-    run("input_limits", lambda: _wp07_input_limits_probe(profile.policy))
-    run("policy_refs", _wp07_policy_refs_probe)
-    run("source_scan", _wp07_source_scan_probe)
-    run("protocol_contract", _wp07_protocol_contract_probe)
-    controls["checkpoint_publication"] = _wp07_probe_result(
+    run("diagnostics_privacy", _security_diagnostics_probe)
+    run("input_limits", lambda: _security_input_limits_probe(profile.policy))
+    run("policy_refs", _security_policy_refs_probe)
+    run("source_scan", _security_source_scan_probe)
+    run("protocol_contract", _security_protocol_contract_probe)
+    controls["checkpoint_publication"] = _security_probe_result(
         _check_checkpoint_publication
     )
     # Stable aliases used by conformance evidence vocabulary.
@@ -4018,7 +4019,7 @@ def _junit_status_for_tests(
     return "NOT_RUN"
 
 
-def _wp07_requirement_map(
+def _security_requirement_map(
     checks,
     backend_report,
     profile_name,
@@ -4118,7 +4119,7 @@ def _wp07_requirement_map(
         "SEC-13": [
             "tests/security/test_storage_permissions.py::test_reader_is_query_only_and_parameterized",
             "tests/security/test_tool_errors.py::test_limit_and_input_boundaries",
-            "tests/integration/connectors/test_wp02_revision_connectors.py::test_pinned_reads_are_bounded",
+            "tests/integration/connectors/test_revision_connectors.py::test_pinned_reads_are_bounded",
         ],
         "SEC-14": [
             "tests/security/test_scan_sanitized.py::test_scan_sanitized",
@@ -4328,7 +4329,7 @@ def _wp07_requirement_map(
         "AC-19",
         owner="protocol",
         tests=[
-            "tests/test_mcp_descriptions.py::test_wp09_docstring_protocol_snapshot"
+            "tests/test_mcp_descriptions.py::test_docstring_protocol_snapshot"
         ],
         keys=("protocol_contract",),
     )
@@ -4389,7 +4390,7 @@ def _wp07_requirement_map(
     }
 
 
-def _wp07_compatibility(checks, junit_records=None) -> dict[str, object]:
+def _security_compatibility(checks, junit_records=None) -> dict[str, object]:
     import importlib.metadata
 
     try:
@@ -4403,7 +4404,7 @@ def _wp07_compatibility(checks, junit_records=None) -> dict[str, object]:
     )
     mcp_test = (
         "tests/test_mcp_descriptions.py::"
-        "test_wp09_docstring_protocol_snapshot"
+        "test_docstring_protocol_snapshot"
     )
     remote_status = _junit_status_for_node(records, remote_test)
     mcp_status = _junit_status_for_node(records, mcp_test)
@@ -4453,8 +4454,9 @@ def _wp07_compatibility(checks, junit_records=None) -> dict[str, object]:
         "PASS" if tests_pass else "FAIL" if tests_failed else "NOT_RUN"
     )
     n_n_minus_1 = (
-        "NOT_RUN: core 1.0.0 is the rollback-only previous generation; "
-        "no N/N-1 adapter compatibility test was exercised"
+        "NOT_RUN: adapter N/N-1 compatibility test is not exercised by the core-only suite; "
+        "core 1.1.0 is the rollback-only previous generation and core contract "
+        "negotiation is covered by core tests"
     )
     return {
         "core_version": CORE_VERSION,
@@ -4498,7 +4500,7 @@ def _wp07_compatibility(checks, junit_records=None) -> dict[str, object]:
     }
 
 
-def _wp07_platform_identity() -> dict[str, object]:
+def _security_platform_identity() -> dict[str, object]:
     import platform
     import sqlite3
     import sys

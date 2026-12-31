@@ -16,9 +16,9 @@ def abs_path(*parts: str) -> str:
 
 
 def make_turn(silo: str, session_id: str, index: int, marker: str):
-    from unified_context_core.conformance.runner import _wp07_make_turn
+    from unified_context_core.conformance.runner import _security_make_turn
 
-    return _wp07_make_turn(silo, session_id, index, marker)
+    return _security_make_turn(silo, session_id, index, marker)
 
 
 def make_service(config, policy, reader):

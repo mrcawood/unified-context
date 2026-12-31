@@ -84,15 +84,15 @@ mkdir -p config state/reports state/generations
 cp examples/config.example.json config/context.json
 ```
 
-The example's `sources[].root` values (`../../conformance/fixtures/kb`,
-`../../conformance/fixtures/git`, and
-`../../conformance/fixtures/workstreams`) are relative to `examples/`, so they
-do not resolve from `config/context.json`. Replace every source root before
-validating. For the repository's synthetic fixtures, the equivalent paths
-relative to `config/` are `../conformance/fixtures/kb`,
-`../conformance/fixtures/git`, and `../conformance/fixtures/workstreams`; for
-a real deployment use your actual source directories. An unresolved relative
-root fails `validate-config` with `CONFIG_PATH_INVALID`.
+The example's `sources[].root` values (`../conformance/fixtures/kb`,
+`../conformance/fixtures/git`, and
+`../conformance/fixtures/workstreams`) are relative to the config file
+directory. Both `examples/` and `config/` are one level below the repository
+root, so copying `examples/config.example.json` to `config/context.json`
+resolves them without edits. Pass `--work-dir state/generations` to index
+commands so `index.path` stays beneath the work directory. Replace the roots
+only when pointing at your real source directories. An unresolved relative root
+fails `validate-config` with `CONFIG_PATH_INVALID`.
 
 Edit `config/context.json`:
 
@@ -244,7 +244,10 @@ handling.
 
 Index builds create a private generation without activating it. Validate
 before activation; activation is an explicit step. Keep the work directory
-outside source roots and separate from the active index path.
+outside source roots and separate from the active index path. The example
+config sets `index.path` to `../state/generations/active/context_index.db`,
+which is beneath `WORK_DIR=state/generations`; activation requires `index.path`
+to resolve beneath the configured work directory.
 
 ```bash
 CONFIG=config/context.json

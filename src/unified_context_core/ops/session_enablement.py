@@ -1368,7 +1368,7 @@ def _load_approval(
         raise ValueError("session enablement approval decision is invalid")
     if approval.get("overall_status") != READY_FOR_OPERATOR_APPROVAL:
         raise ValueError("session enablement approval status is invalid")
-    if approval.get("wp_e_parity_verified") is not True:
+    if approval.get("parity_verified") is not True:
         raise ValueError("session enablement approval lacks parity verification")
     if approval.get("content_safe") is not True:
         raise ValueError("session enablement approval is not content-safe")
@@ -1401,7 +1401,7 @@ def record_session_enablement_approval(
     output_path: str | Path,
     *,
     operator: str,
-    wp_e_parity_verified: bool = False,
+    parity_verified: bool = False,
     note: str = "",
     timestamp: str | None = None,
     clock: Callable[[], datetime | str] | None = None,
@@ -1419,7 +1419,7 @@ def record_session_enablement_approval(
         now=current,
         max_age_seconds=max_age,
     )
-    if wp_e_parity_verified is not True:
+    if parity_verified is not True:
         raise ValueError("operator must verify parity before approval")
     operator_value = _validate_operator(operator)
     if not isinstance(note, str) or len(note) > 512:
@@ -1443,7 +1443,7 @@ def record_session_enablement_approval(
         .isoformat(),
         "gate_fingerprint": gate_report[GATE_FINGERPRINT_FIELD],
         "overall_status": READY_FOR_OPERATOR_APPROVAL,
-        "wp_e_parity_verified": True,
+        "parity_verified": True,
         "warnings": list(gate_report.get("warnings", []) or []),
         "note": note,
         "content_safe": True,
@@ -1613,7 +1613,7 @@ def apply_session_enablement(
         "gate_fingerprint": gate_report[GATE_FINGERPRINT_FIELD],
         "approval_fingerprint": approval[APPROVAL_FINGERPRINT_FIELD],
         "operator": approval.get("operator"),
-        "wp_e_parity_verified": True,
+        "parity_verified": True,
         "settings_fingerprint": _sha256_text(_canonical_json(settings_payload)),
         "restart_required": True,
         "content_safe": True,

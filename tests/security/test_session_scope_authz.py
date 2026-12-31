@@ -41,10 +41,10 @@ def test_scope_filtered_before_ambiguity_and_unauthorized_non_disclosure() -> No
 
 
 def test_ten_vs_twelve_complete_collectors_conflict_not_order_selected() -> None:
-    from unified_context_core.conformance.runner import _wp07_session_turns
+    from unified_context_core.conformance.runner import _security_session_turns
 
-    ten = _wp07_session_turns("silo-a", "same-id", 10, "ten")
-    twelve = _wp07_session_turns("silo-a", "same-id", 12, "twelve")
+    ten = _security_session_turns("silo-a", "same-id", 10, "ten")
+    twelve = _security_session_turns("silo-a", "same-id", 12, "twelve")
     first = models.CollectorBatch(
         silo="silo-a",
         session_id="same-id",

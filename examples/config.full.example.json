@@ -6,7 +6,7 @@
     "backend_options": {},
     "busy_timeout_ms": 5000,
     "expected_schema_major": 3,
-    "path": "../index/context_index.db",
+    "path": "../state/generations/active/context_index.db",
     "retain_previous": 1
   },
   "limits": {

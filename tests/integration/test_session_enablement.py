@@ -380,20 +380,20 @@ def test_approval_apply_and_rollback_helpers_require_gates_and_validate_config(
             gate_path,
             approval_path,
             operator="operator",
-            wp_e_parity_verified=False,
+            parity_verified=False,
             key_file=data["key_file"],
         )
     approval = record_session_enablement_approval(
         gate_path,
         approval_path,
         operator="operator",
-        wp_e_parity_verified=True,
+        parity_verified=True,
         timestamp=now_iso(),
         key_file=data["key_file"],
     )
     assert approval["kind"] == "session-enablement-approval"
     assert approval["decision"] == "APPROVED"
-    assert approval["wp_e_parity_verified"] is True
+    assert approval["parity_verified"] is True
     assert approval["gate_fingerprint"] == gate_report["gate_fingerprint"]
     assert len(approval["approval_fingerprint"]) == 64
 
@@ -404,7 +404,7 @@ def test_approval_apply_and_rollback_helpers_require_gates_and_validate_config(
             blocked_path,
             tmp_path / "blocked-approval.json",
             operator="operator",
-            wp_e_parity_verified=True,
+            parity_verified=True,
             key_file=data["key_file"],
         )
 
@@ -416,7 +416,7 @@ def test_approval_apply_and_rollback_helpers_require_gates_and_validate_config(
             tampered_gate_path,
             tmp_path / "tampered-approval.json",
             operator="operator",
-            wp_e_parity_verified=True,
+            parity_verified=True,
             key_file=data["key_file"],
         )
 
@@ -684,7 +684,7 @@ def test_session_cli_surface(repo_root: Path, tmp_path: Path) -> None:
             str(approval_path),
             "--operator",
             "operator",
-            "--wp-e-parity-verified",
+            "--parity-verified",
             "--key-file",
             str(data["key_file"]),
             "--json",
@@ -994,7 +994,7 @@ def test_gate_rejects_tampered_status_internals_and_fabricated_reports(
             fake_gate_path,
             fake_root / "fake-approval.json",
             operator="operator",
-            wp_e_parity_verified=True,
+            parity_verified=True,
             key_file=data["key_file"],
         )
     fake_output = fake_config.parent / "config.enabled.json"
@@ -1031,7 +1031,7 @@ def test_gate_report_structure_timestamps_and_config_binding(
         gate_path,
         approval_path,
         operator="operator",
-        wp_e_parity_verified=True,
+        parity_verified=True,
         timestamp=now_iso(),
         key_file=data["key_file"],
     )
@@ -1052,7 +1052,7 @@ def test_gate_report_structure_timestamps_and_config_binding(
             bad_gate_path,
             tmp_path / "bad-approval.json",
             operator="operator",
-            wp_e_parity_verified=True,
+            parity_verified=True,
             key_file=data["key_file"],
         )
     output_path = data["config"].parent / "config.enabled-bad.json"
@@ -1110,7 +1110,7 @@ def test_gate_report_structure_timestamps_and_config_binding(
                 tampered_path,
                 tmp_path / f"approval-timestamp-{index}.json",
                 operator="operator",
-                wp_e_parity_verified=True,
+                parity_verified=True,
                 key_file=data["key_file"],
             )
 
@@ -1205,7 +1205,7 @@ def test_freshness_policy_clock_injection_and_bounds(
             gate_path,
             tmp_path / "approval-too-old.json",
             operator="operator",
-            wp_e_parity_verified=True,
+            parity_verified=True,
             timestamp=old_approval_timestamp,
             clock=lambda: t0,
             max_age_seconds=60,
@@ -1216,7 +1216,7 @@ def test_freshness_policy_clock_injection_and_bounds(
         gate_path,
         approval_path,
         operator="operator",
-        wp_e_parity_verified=True,
+        parity_verified=True,
         timestamp=old_approval_timestamp,
         clock=lambda: t0,
         max_age_seconds=300,
@@ -1235,7 +1235,7 @@ def test_freshness_policy_clock_injection_and_bounds(
                 gate_path,
                 tmp_path / f"approval-bad-{index}.json",
                 operator="operator",
-                wp_e_parity_verified=True,
+                parity_verified=True,
                 timestamp=bad_timestamp,
                 clock=lambda: t0,
                 key_file=data["key_file"],
@@ -1433,7 +1433,7 @@ def test_session_cli_regressions_reject_unauthorized_tampered_and_stale(
             str(tmp_path / "cli-approval-bad.json"),
             "--operator",
             "operator",
-            "--wp-e-parity-verified",
+            "--parity-verified",
             "--key-file",
             str(data["key_file"]),
             "--json",
@@ -1583,7 +1583,7 @@ def test_gate_and_approval_reject_unkeyed_legacy_and_wrong_key_artifacts(
                 bad_path,
                 tmp_path / "bad-approval.json",
                 operator="operator",
-                wp_e_parity_verified=True,
+                parity_verified=True,
                 key_file=data["key_file"],
             )
     with pytest.raises(ValueError):
@@ -1591,14 +1591,14 @@ def test_gate_and_approval_reject_unkeyed_legacy_and_wrong_key_artifacts(
             gate_path,
             tmp_path / "no-key-approval.json",
             operator="operator",
-            wp_e_parity_verified=True,
+            parity_verified=True,
         )
 
     approval = record_session_enablement_approval(
         gate_path,
         tmp_path / "approval.json",
         operator="operator",
-        wp_e_parity_verified=True,
+        parity_verified=True,
         timestamp=now_iso(),
         key_file=data["key_file"],
     )
@@ -1657,7 +1657,7 @@ def test_gate_report_rejects_waived_status_outside_backup_erasure(
         gate_path,
         tmp_path / "approval.json",
         operator="operator",
-        wp_e_parity_verified=True,
+        parity_verified=True,
         timestamp=now_iso(),
         key_file=data["key_file"],
     )
@@ -1673,7 +1673,7 @@ def test_gate_report_rejects_waived_status_outside_backup_erasure(
             waived_path,
             tmp_path / "waived-approval.json",
             operator="operator",
-            wp_e_parity_verified=True,
+            parity_verified=True,
             key_file=data["key_file"],
         )
     output_path = data["config"].parent / "config.enabled-waived.json"

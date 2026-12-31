@@ -37,9 +37,9 @@
       "sha256": "1a83196b544eda906e7abc07b056c7f481ba2d63ab398a6df27f66131a46975a"
     },
     {
-      "bytes": 1779,
+      "bytes": 1747,
       "path": "synthetic_manifest.json",
-      "sha256": "4bd25c46e99ed403d413b83fef9131791db730c867ec96f5eca0ad9d7708538a"
+      "sha256": "b6d1c5f2c5a48690cee9ea695b50008747e5d2905855346c78bcc8efe382b5df"
     }
   ],
   "schema_version": "1.0.0",

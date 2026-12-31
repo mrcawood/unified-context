@@ -413,7 +413,7 @@ Options:
   objects or strings, a single query object with `query_text` or a single JSON
   string, or JSON Lines of query objects or strings. Query objects use `id`,
   `query_text`, and optional `limit`; plain strings receive deterministic
-  `q001`-style IDs. Duplicate or unsafe IDs, missing query text, empty files,
+  `query-001`-style IDs. Duplicate or unsafe IDs, missing query text, empty files,
   invalid JSON, and bad numeric or choice options (including argparse usage
   errors) fail closed with exit code 2 and a content-safe JSON error object.
 - `--limit`: caps per-query limits (1-50, default 10).

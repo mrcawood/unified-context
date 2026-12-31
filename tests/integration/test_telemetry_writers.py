@@ -511,7 +511,7 @@ def test_ops_backup_restore_and_session_enablement_emit_events(
             str(tmp_path / "approval.json"),
             "--operator",
             "synthetic-operator",
-            "--wp-e-parity-verified",
+            "--parity-verified",
             "--key-file",
             str(tmp_path / "key"),
             "--config",

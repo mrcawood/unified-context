@@ -328,7 +328,7 @@ def add_ops_parser(subparsers) -> None:
     approve.add_argument("--gate-report", required=True)
     approve.add_argument("--output", required=True)
     approve.add_argument("--operator", required=True)
-    approve.add_argument("--wp-e-parity-verified", action="store_true")
+    approve.add_argument("--parity-verified", action="store_true")
     approve.add_argument("--note", default="")
     approve.add_argument("--timestamp")
     approve.add_argument("--key-file", required=True)
@@ -853,7 +853,7 @@ def _dispatch_archive_ops(args: argparse.Namespace) -> int:
                     args.gate_report,
                     args.output,
                     operator=args.operator,
-                    wp_e_parity_verified=bool(args.wp_e_parity_verified),
+                    parity_verified=bool(args.parity_verified),
                     note=args.note,
                     timestamp=args.timestamp,
                     key_file=args.key_file,

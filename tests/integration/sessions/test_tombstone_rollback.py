@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from unified_context_core.conformance.runner import (
-    _wp07_build_session_generation,
-    _wp07_session_config,
-    _wp07_session_turns,
+    _security_build_session_generation,
+    _security_session_config,
+    _security_session_turns,
     load_profile,
 )
 from unified_context_core.errors import CoreError
@@ -22,10 +22,10 @@ def test_rollback_to_tombstoned_generation_activates_filtered_replacement(
     tmp_path: Path,
 ) -> None:
     work = tmp_path
-    config = _wp07_session_config(work)
-    target = _wp07_session_turns("silo-a", "delete-me", 3, "target")
-    keep = _wp07_session_turns("silo-a", "keep-me", 2, "keep")
-    path = _wp07_build_session_generation(
+    config = _security_session_config(work)
+    target = _security_session_turns("silo-a", "delete-me", 3, "target")
+    keep = _security_session_turns("silo-a", "keep-me", 2, "keep")
+    path = _security_build_session_generation(
         work, "pre-deletion", target + keep, config
     )
     original_hash = file_sha256(path)

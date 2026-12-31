@@ -52,7 +52,7 @@ def test_mcp_tool_names_and_reauthor_docstrings() -> None:
     assert "read-only" in tools.CAPABILITIES_DOC.lower()
 
 
-def test_wp09_docstring_protocol_snapshot() -> None:
+def test_docstring_protocol_snapshot() -> None:
     server = build_server(lambda: None)
     listed = asyncio.run(server.list_tools())
     names = tuple(tool.name for tool in listed)

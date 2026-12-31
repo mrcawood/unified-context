@@ -253,6 +253,80 @@
       "required": [],
       "type": "object"
     },
+    "telemetry": {
+      "additionalProperties": false,
+      "properties": {
+        "batch_size": {
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "detail_retention_days": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "evaluation_retention_days": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "flush_seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "type": "number"
+        },
+        "key_file": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_detail_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "probe_min_chunks": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queue_size": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rollup_retention_days": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "restore_receipt_key_file": {
       "anyOf": [
         {

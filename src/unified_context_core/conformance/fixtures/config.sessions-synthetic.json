@@ -55,18 +55,18 @@
   },
   "sessions": {
     "enabled": true,
-    "snapshots_dir": "../../../../../../planning/evidence/wp06/session-store/snapshots",
+    "snapshots_dir": "session-store/snapshots",
     "authorized_silos": ["silo-a", "silo-b"],
     "authorized_producers": [
       {
         "silo": "silo-a",
         "source_instance": "sessions-main",
-        "producer_id": "devin-a"
+        "producer_id": "producer-a"
       },
       {
         "silo": "silo-b",
         "source_instance": "sessions-main",
-        "producer_id": "devin-b"
+        "producer_id": "producer-b"
       }
     ],
     "legacy_v1_producers": [
@@ -76,7 +76,7 @@
         "producer_id": "legacy-v1-silo-a"
       }
     ],
-    "tombstones_path": "../../../../../../planning/evidence/wp06/session-store/tombstones.json",
+    "tombstones_path": "session-store/tombstones.json",
     "backup_adapter": null,
     "retention_days": 30,
     "allow_unqualified_legacy_lookup": true,

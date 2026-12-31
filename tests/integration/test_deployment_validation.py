@@ -537,7 +537,7 @@ def test_benchmark_accepts_single_line_jsonl_query_files(
 
     for query_path, expected_id in (
         (object_path, "solo-01"),
-        (string_path, "q001"),
+        (string_path, "query-001"),
     ):
         completed = _run_benchmark_cli(
             repo_root,
@@ -735,8 +735,8 @@ def test_benchmark_query_loader_formats(tmp_path: Path, repo_root: Path) -> None
     array_path.write_text(json.dumps(["alpha beta", "gamma delta"]))
     queries = load_benchmark_queries(array_path, default_limit=5)
     assert [(q.id, q.text, q.limit) for q in queries] == [
-        ("q001", "alpha beta", 5),
-        ("q002", "gamma delta", 5),
+        ("query-001", "alpha beta", 5),
+        ("query-002", "gamma delta", 5),
     ]
 
     jsonl_path = tmp_path / "queries.jsonl"
@@ -763,7 +763,7 @@ def test_benchmark_query_loader_formats(tmp_path: Path, repo_root: Path) -> None
     single_string_path.write_text(json.dumps("gamma delta") + "\n")
     queries = load_benchmark_queries(single_string_path, default_limit=7)
     assert [(q.id, q.text, q.limit) for q in queries] == [
-        ("q001", "gamma delta", 7)
+        ("query-001", "gamma delta", 7)
     ]
 
     golden_path = repo_root / "examples" / "validation" / "golden.example.json"
@@ -833,13 +833,13 @@ def test_benchmark_collector_counts_and_errors() -> None:
     from unified_context_core.evaluation.benchmark import BenchmarkQuery
 
     queries = (
-        BenchmarkQuery(id="q001", text="alpha", limit=10),
-        BenchmarkQuery(id="q002", text="beta", limit=10),
+        BenchmarkQuery(id="query-001", text="alpha", limit=10),
+        BenchmarkQuery(id="query-002", text="beta", limit=10),
     )
     collector = _Collector(queries)
-    collector.record("q001", 1.5)
-    collector.record("q001", 2.5, degraded=True)
-    collector.record("q002", 0.5, error="CoreError")
+    collector.record("query-001", 1.5)
+    collector.record("query-001", 2.5, degraded=True)
+    collector.record("query-002", 0.5, error="CoreError")
     summary = collector.summary()
     assert summary["latency_ms"]["samples"] == 3
     assert summary["success_count"] == 2
@@ -847,7 +847,7 @@ def test_benchmark_collector_counts_and_errors() -> None:
     assert summary["degraded_count"] == 1
     assert summary["errors_by_reason"] == {"CoreError": 1}
     per_query = {item["id"]: item for item in summary["per_query"]}
-    assert per_query["q001"]["samples"] == 2
-    assert per_query["q001"]["error_count"] == 0
-    assert per_query["q001"]["degraded_count"] == 1
-    assert per_query["q002"]["error_count"] == 1
+    assert per_query["query-001"]["samples"] == 2
+    assert per_query["query-001"]["error_count"] == 0
+    assert per_query["query-001"]["degraded_count"] == 1
+    assert per_query["query-002"]["error_count"] == 1

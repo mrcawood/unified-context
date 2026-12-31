@@ -32,9 +32,11 @@ same repository and distribution. The repository uses one layout with no
 
 ## Compatibility policy
 
-Core N/N-1 compatibility is the rollback-only previous generation `1.1.0`
-for core `1.2.0`. The explicit remote contract negotiation matrix is covered
-by core tests. N/N-1 is mandatory from this minor onwards.
+Core N/N-1 compatibility: core `1.2.0` treats `1.1.0` as the rollback-only
+previous generation. The remote contract negotiation matrix is covered by core
+tests. Adapter N/N-1 compatibility requires a prior-version adapter installed
+next to the core; the core-only conformance suite reports it as `NOT_RUN` and
+records `core_n_n_minus_1` with the previous core generation `1.1.0`.
 
 Within a major contract version:
 

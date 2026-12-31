@@ -208,13 +208,13 @@ def _normalise_query_items(
     seen: set[str] = set()
     for index, item in enumerate(items):
         if isinstance(item, str):
-            query_id = f"q{index + 1:03d}"
+            query_id = f"query-{index + 1:03d}"
             query_text = item
             query_limit = default_limit
         elif isinstance(item, Mapping):
             raw_id = item.get("id")
             if raw_id is None:
-                query_id = f"q{index + 1:03d}"
+                query_id = f"query-{index + 1:03d}"
             elif isinstance(raw_id, str) and QUERY_ID_RE.fullmatch(raw_id):
                 query_id = raw_id
             else:
@@ -264,7 +264,7 @@ def load_benchmark_queries(
     * JSON Lines of query objects or strings.
 
     Query objects use ``query_text`` and optional ``id``/``limit``.  Items that
-    are plain strings receive deterministic synthetic ids (``q001``...).
+    are plain strings receive deterministic synthetic ids (``query-001``...).
     """
 
     if isinstance(default_limit, bool) or not isinstance(default_limit, int):
