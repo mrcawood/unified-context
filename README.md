@@ -3,26 +3,57 @@
 [![ci](https://github.com/mrcawood/unified-context/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mrcawood/unified-context/actions/workflows/ci.yml)
 [![quality](https://github.com/mrcawood/unified-context/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/mrcawood/unified-context/actions/workflows/quality.yml)
 
-Portable context retrieval for operator-owned corpora.
+Local, read-only search for your notes, documents, and exported conversations.
 
-It reads operator-approved source material without modifying it, normalizes it
-into documents and conversation turns, screens it, stores it in
-generation-scoped indexes, and serves search and document retrieval through a
-CLI and MCP surfaces. The project is released under the MIT License.
+Unified Context lets you point at folders and repositories you own, build a
+searchable index, and query it from the command line or from an AI agent through
+MCP (Model Context Protocol). It never changes your source files, and each index
+build is kept as its own version, so you can validate it, switch to it, or roll
+back.
 
-## What it is
+## What you can do
 
-- The `unified-context-core` installable runtime distribution, import package
-  `unified_context_core`, and console command `unified-context-core`.
-- First-party source adapters in the same distribution
-  (`src/unified_context_adapters`), an explicit closed registry, and shared
-  screening, normalization, and tombstone contracts.
-- SQLite (`builtin:sqlite`) and Postgres/pgvector (`builtin:postgres`)
-  storage backends behind one storage/retrieval contract.
-- Lexical and hybrid retrieval, deterministic chunking, presentation, MCP
-  tools, content-free telemetry, operations tooling, and an evaluation
-  harness, with synthetic conformance fixtures, schemas, and examples in one
-  repository.
+- Search your Markdown notes and docs without copying them into another app.
+- Search Markdown and text files in local Git repositories.
+- Search exported conversations from tools such as Cursor, Codex, Hermes, and
+  omp, plus hx shell-history exports and bash/zsh history snapshots.
+- Let an AI agent query the same index through MCP using a small, bounded set
+  of tools.
+- Rebuild and switch index versions without touching the originals.
+
+## How it works
+
+1. Point Unified Context at a source folder or repository.
+2. It reads each source through a built-in connector or included first-party
+   adapter (a reader for a specific file or export format), turns the files
+   into documents or conversation turns, and applies screening rules that
+   redact or exclude sensitive text.
+3. It writes a versioned index that you validate and activate explicitly.
+4. You search the index from the `unified-context-core` command line or serve
+   it to an MCP client.
+
+Under the hood, the project supplies the runtime package, storage backends,
+retrieval, schemas, conformance fixtures, and examples described below.
+
+## What's in the box
+
+- The `unified-context-core` command line tool and Python package
+  (`unified_context_core`).
+- Built-in connectors for Markdown knowledge bases, Git repositories,
+  workstream notes, and conversation archives.
+- First-party adapters that read exported agent sessions and shell history,
+  selected explicitly in a `sources` entry. See
+  [First-party adapters](#first-party-adapters) and
+  [Examples layout](#examples-layout) for the concrete formats and example
+  configs.
+- SQLite by default, with optional Postgres/pgvector storage behind the same
+  interface.
+- Lexical search by default, with optional hybrid vector search when a vector
+  backend is configured.
+- Synthetic fixtures, JSON Schemas, example configs, and conformance tests so
+  you can try the core indexing, search, and conformance flow without real
+  data. Optional backends, restore receipts, and authenticated transports need
+  their own setup.
 
 ## What it is not
 
@@ -31,16 +62,17 @@ CLI and MCP surfaces. The project is released under the MIT License.
   provide; the optional vector leg degrades visibly to lexical retrieval.
 - Not a source-of-truth store. Source collection is read-only and never
   rewrites your knowledge base, repositories, workstream notes, or exports.
-- Not a plugin loader. Builtin connectors and first-party adapters come from
-  explicit closed registries, with no entry-point or module auto-discovery.
+- Not a plugin marketplace or auto-discovery system. Available connectors and
+  first-party adapters are included and selected explicitly in your config.
 
 ## Who it is for
 
-- Operators and small teams who want local, read-only search across their own
-  Markdown knowledge bases, Git repositories, workstream notes, and exported
-  agent sessions.
-- Anyone who needs a versioned retrieval contract with explicit schemas,
-  bounded validation, and a CLI plus MCP server rather than a hosted service.
+- People and small teams who want local, read-only search across their own
+  Markdown knowledge bases, Git repositories, workstream notes (structured
+  project notes), and exported agent sessions.
+- Anyone who wants a repeatable, versioned retrieval setup with explicit
+  schemas, validation, and a local CLI and MCP server rather than a hosted
+  service.
 - Projects that need to switch storage (SQLite or Postgres/pgvector) or add a
   first-party adapter without changing the query surface.
 
@@ -48,60 +80,6 @@ When not to use it: it is not a managed search service or a general-purpose
 vector store, and it should not be pointed at data you are not authorized to
 read. For one small folder of plain text with no schemas, screening, or
 generation rollback needs, `rg` or a static-site search index is simpler.
-
-## Key concepts
-
-- **Silo**: An isolation boundary for identities, indexes, and session data.
-  Every config sets one `silo` id; document, turn, and session URIs include it
-  (`ucdoc:v1:<silo>:...`), and session access names authorized silos explicitly.
-- **Source, connector, adapter**: Each `sources[]` entry declares a source
-  instance (`id`, `kind`, `root`, `connector`). `kind` selects normalized
-  identity and behavior (for example `kb`, `git`, `workstream`, `session`);
-  `connector` selects the implementation (`builtin.*` for Markdown KB, Git,
-  workstreams, and conversation archives; `firstparty.*` for public
-  harness/tool formats). There is no plugin autodiscovery.
-- **MCP**: Model Context Protocol, the JSON-RPC tool surface served over stdio
-  or an authenticated loopback streamable HTTP adapter. Clients configure the
-  core as an MCP server; it exposes four legacy and five structured tools.
-- **Screening, reduction, policy pack, `policy_scopes`**: Screening runs on
-  every normalized record and redacts or excludes sensitive spans using a
-  per-source preset. Relevance reduction is a separate optional phase driven by
-  data-driven rule packs. A policy pack is a validated JSON file (or the
-  builtin `generic-v1`) that supplies authority and redaction rules;
-  `policy_scopes` maps named scope keys to policy configurations and
-  `default_policy_ref` selects the default scope.
-- **Generation and tombstone**: An index build writes a private generation
-  identified by `build_id`; it is validated and activated explicitly, while the
-  previous generation is retained for rollback. A tombstone durably marks a
-  session as deleted so later builds filter it from managed stores.
-- **Golden set, golden harness, dual-run ledger**: A golden set is a validated
-  query file split into comparable and new-capability queries. The golden
-  harness runs it against a configured index and records scored reports. The
-  dual-run ledger appends baseline and candidate runs used for parity
-  comparison and soak checks.
-- **Soak epoch**: A named interval in the content-free telemetry store used to
-  judge steady-state and soak eligibility from recorded events.
-
-## Runtime contract
-
-| Component | Value |
-| --- | --- |
-| Distribution | `unified-context-core` `1.2.0` |
-| Import package | `unified_context_core` |
-| Python | `>=3.14,<3.15` (Linux/POSIX) |
-| Console command | `unified-context-core = unified_context_core.cli:main` |
-| Config/policy schema | `1.0.0` |
-| Document/turn schema | `1.0.0` |
-| Snapshot envelope | `2.0.0` |
-| Storage schema | `3.1.0` |
-| Backend contract | `storage-retrieval-v1` |
-| Identity map | `1.0.0` |
-| MCP contract | `1.0.0` |
-
-JSON Schemas for config, policy, policy packs, document, turn, source state,
-index metadata, connector descriptor, restore receipt, error envelope, and
-identity map live in `src/unified_context_core/contracts/` and are mirrored
-under `contracts/`.
 
 ## Quickstart
 
@@ -217,6 +195,62 @@ python -m unified_context_core.cli conformance run \
 `python -m unified_context_core.cli` is equivalent to the
 `unified-context-core` console command.
 
+## Key concepts
+
+- **Silo**: An isolation boundary for identities, indexes, and session data.
+  Every config sets one `silo` id; document, turn, and session URIs include it
+  (`ucdoc:v1:<silo>:...`), and session access names authorized silos explicitly.
+- **Source, connector, adapter**: Each `sources[]` entry declares a source
+  instance (`id`, `kind`, `root`, `connector`). `kind` selects normalized
+  identity and behavior (for example `kb`, `git`, `workstream`, `session`);
+  `connector` selects the implementation. Omitting `connector` or setting
+  `connector: "builtin"` resolves a built-in connector by kind; explicit
+  built-in IDs are `builtin.markdown-kb`, `builtin.git`, `builtin.workstream`,
+  and `builtin.conversation-archive`. First-party adapters use
+  `firstparty.<name>` IDs. There is no plugin autodiscovery.
+- **MCP**: Model Context Protocol, the JSON-RPC tool surface served over stdio
+  or an authenticated loopback streamable HTTP adapter. Clients configure the
+  core as an MCP server; it exposes four legacy and five structured tools.
+- **Screening, reduction, policy pack, `policy_scopes`**: Screening runs on
+  every normalized record and redacts or excludes sensitive spans using a
+  per-source preset. Relevance reduction is a separate optional phase driven by
+  data-driven rule packs. A policy pack is a validated JSON file (or the
+  builtin `generic-v1`) that supplies authority and redaction rules;
+  `policy_scopes` maps named scope keys to policy configurations and
+  `default_policy_ref` selects the default scope.
+- **Generation and tombstone**: An index build writes a private generation
+  identified by `build_id`; it is validated and activated explicitly, while the
+  previous generation is retained for rollback. A tombstone durably marks a
+  session as deleted so later builds filter it from managed stores.
+- **Golden set, golden harness, dual-run ledger**: A golden set is a validated
+  query file split into comparable and new-capability queries. The golden
+  harness runs it against a configured index and records scored reports. The
+  dual-run ledger appends baseline and candidate runs used for parity
+  comparison and soak checks.
+- **Soak epoch**: A named interval in the content-free telemetry store used to
+  judge steady-state and soak eligibility from recorded events.
+
+## Runtime contract
+
+| Component | Value |
+| --- | --- |
+| Distribution | `unified-context-core` `1.2.0` |
+| Import package | `unified_context_core` |
+| Python | `>=3.14,<3.15` (Linux/POSIX) |
+| Console command | `unified-context-core = unified_context_core.cli:main` |
+| Config/policy schema | `1.0.0` |
+| Document/turn schema | `1.0.0` |
+| Snapshot envelope | `2.0.0` |
+| Storage schema | `3.1.0` |
+| Backend contract | `storage-retrieval-v1` |
+| Identity map | `1.0.0` |
+| MCP contract | `1.0.0` |
+
+JSON Schemas for config, policy, policy packs, document, turn, source state,
+index metadata, connector descriptor, restore receipt, error envelope, and
+identity map live in `src/unified_context_core/contracts/` and are mirrored
+under `contracts/`.
+
 ## CLI overview
 
 | Command | Subcommands | Purpose |
@@ -285,27 +319,59 @@ content-free JSONL audit log. Adapter config is strict JSON with
 
 ## First-party adapters
 
-First-party adapters live in `src/unified_context_adapters` and register
-explicitly through a closed table. Kind-based auto-resolution remains limited
-to `builtin.*` IDs, so a first-party adapter is selected with
-`connector: "firstparty.<name>"` in config. All adapters are read-only,
-contained, bounded, fail closed on malformed input, apply shared screening
-and tombstones, and ship synthetic fixtures.
+Adapters are small read-only readers for a specific file or export format.
+They are included in the package and selected explicitly with
+`connector: "firstparty.<name>"` in a `sources` entry; nothing is downloaded
+or auto-discovered. Built-in `builtin.*` connectors cover Markdown knowledge
+bases, Git repositories, workstream notes, and conversation archives.
 
-- `firstparty.kb` (`kind: kb`): reference adapter delegating to builtin Markdown KB behavior.
-- `firstparty.cursor` (`kind: session`): Cursor agent transcripts under `<project>/agent-transcripts/<session-id>/<session-id>.jsonl`; optional subagent traces, never compaction artifacts.
-- `firstparty.hermes` (`kind: session`): Hermes JSONL session exports for user and assistant turns.
-- `firstparty.codex` (`kind: session`): Codex rollout JSONL files under `<root>/sessions` for supported CLI versions.
-- `firstparty.omp` (`kind: session`): omp session JSONL files under `<root>/agent/sessions/<project>/` for session format version 3.
-- `firstparty.hx` (`kind: session`): hx shell-history JSONL exports read from `hx export --format jsonl --all` (`schema_version` `1.0.0`), one screened turn per event with content-safe outcome summary; retained as a first-party source adapter.
-- `firstparty.bash-history` (`kind: session`): opt-in bash history snapshot adapter reading top-level `*.bash_history` files from a snapshot root.
-- `firstparty.zsh-history` (`kind: session`): opt-in zsh history snapshot adapter reading top-level `*.zsh_history` files from a snapshot root.
+| Adapter | Source kind | What it reads |
+| --- | --- | --- |
+| `firstparty.kb` | `kb` | Markdown notes through the reference KB adapter. |
+| `firstparty.cursor` | `session` | Cursor agent transcripts under `<root>/<project>/agent-transcripts/<session-id>/<session-id>.jsonl`; optional subagent traces, never compaction artifacts. |
+| `firstparty.hermes` | `session` | Top-level `<root>/*.jsonl` files from `hermes sessions export --format jsonl`, with user and assistant turns. |
+| `firstparty.codex` | `session` | Codex rollout JSONL files under `<root>/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl` for supported CLI versions. |
+| `firstparty.omp` | `session` | omp session JSONL files under `<root>/agent/sessions/<project>/<session>.jsonl` for session format version 3. |
+| `firstparty.hx` | `session` | Top-level `<root>/*.jsonl` files from `hx export --format jsonl --all` (`schema_version` `1.0.0`), one screened turn per event with a content-safe outcome summary. |
+| `firstparty.bash-history` | `session` | Opt-in bash history snapshots from top-level `<root>/*.bash_history` files. |
+| `firstparty.zsh-history` | `session` | Opt-in zsh history snapshots from top-level `<root>/*.zsh_history` files. |
 
-The bash and zsh history adapters are opt in: they run only when explicitly
-listed in `sources` with a matching connector, read snapshot directories
-rather than live host history, use opaque filename-hash session IDs, and
-invent no exit status, duration, working directory, or host. See
-`docs/ADAPTER-AUTHORING.md` and `examples/adapter_skeleton/`.
+All adapters are read-only, contained, bounded, fail closed on malformed input,
+apply shared screening and tombstones, and ship synthetic fixtures. The bash
+and zsh history adapters are opt in: they run only when explicitly listed in
+`sources` with a matching connector, read snapshot directories rather than live
+host history, use opaque filename-hash session IDs, and invent no exit status,
+duration, working directory, or host.
+
+For example, add a Cursor source to the `sources` array in your config. Paths
+resolve relative to the config file:
+
+```json
+{
+  "id": "cursor-main",
+  "kind": "session",
+  "connector": "firstparty.cursor",
+  "root": "../exports/cursor-projects",
+  "options": {
+    "include_subagents": false,
+    "screening_preset": "balanced"
+  }
+}
+```
+
+Concrete starting points:
+
+- `examples/config.example.json`: smallest working config, using the built-in
+  Markdown KB, Git, and workstream connectors over the synthetic fixtures.
+- `examples/config.full.example.json`: fuller config with a policy pack and
+  restore-receipt selection.
+- `examples/adapter_skeleton/`: starting point for writing your own adapter.
+- `examples/mcp_adapter/`: loopback MCP client configuration and snippets.
+- The full [Examples layout](#examples-layout) table lists the policy,
+  reduction, raw ChatGPT, archive, session, and validation examples.
+
+See `docs/ADAPTER-AUTHORING.md` for the adapter lifecycle, options, descriptor
+rules, and additional configuration examples.
 
 ## Config safety
 
