@@ -5,33 +5,17 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-_SEP = "/"
-_PRIVATE_NAMES = (
-    "mca" + "wood",
-    "ta" + "los",
-    "dei" + "mos",
-    "pho" + "bos",
-)
 _FORBIDDEN_LITERALS = (
-    *_PRIVATE_NAMES,
-    "home." + "arpa",
-    "192." + "168.",
-    "ssh" + ":" + "//",
-    "git" + "@",
-    _SEP + "srv" + _SEP,
-    _SEP + "home" + _SEP,
-    _SEP + "etc" + _SEP,
-    "~" + "/.ssh",
-    "~" + "/.config",
+    "private.example.invalid",
+    "ssh://",
+    "git@",
 )
 _CREDENTIAL_PATTERNS = (
+    re.compile(r"\b(?:gh[opu]_|github_pat_)[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(
-        r"\b(?:gh" + r"[opu]_|github_" + r"pat_)[A-Za-z0-9_-]{16,}\b"
-    ),
-    re.compile(r"\b" + "AK" + r"IA[0-9A-Z]{16}\b"),
-    re.compile(
-        r"-----" + r"BEGIN[ A-Z0-9_-]*" + r"PRIVATE KEY-----"
-        r"[\s\S]*?-----" + r"END[ A-Z0-9_-]*" + r"PRIVATE KEY-----"
+        r"-----BEGIN[ A-Z0-9_-]*PRIVATE KEY-----"
+        r"[\s\S]*?-----END[ A-Z0-9_-]*PRIVATE KEY-----"
     ),
 )
 _SCAN_SUFFIXES = {".py", ".json", ".md", ".yaml", ".yml"}

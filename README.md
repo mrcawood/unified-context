@@ -234,9 +234,10 @@ python -m unified_context_core.cli conformance run \
 | `telemetry` | `status`, `summary`, `rollup`, `prune`, `import-legacy` (alias `backfill-legacy`), `soak-status`, `export-prometheus`, and nested group `epoch {start,close,list,import-legacy}` | Content-free telemetry store queries, retention, soak epochs, and Prometheus export. `epoch` requires one of the listed subcommands. |
 
 `--backend-registry` is an explicit `module:factory` import and defaults to
-`builtin:sqlite`, which registers the `sqlite` backend; `builtin:postgres`
-registers `sqlite` and `postgres`. Resolving a backend during config
-validation never calls its factory and never opens a database.
+`builtin:sqlite`. Both `builtin:sqlite` and `builtin:postgres` resolve to the
+builtin registry, which provides the `sqlite` and `postgres` backends; `sqlite`
+is the default `index.backend`. Resolving a backend during config validation
+never calls its factory and never opens a database.
 
 Some commands overlap in wording but operate at different layers:
 

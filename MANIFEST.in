@@ -13,5 +13,16 @@ recursive-include conformance *
 recursive-include contracts *
 recursive-include examples *
 recursive-include .github *
+prune examples/adapter_skeleton/venv
+prune examples/adapter_skeleton/.venv
+prune examples/adapter_skeleton/env
+prune examples/adapter_skeleton/.pytest_cache
+prune examples/adapter_skeleton/.ruff_cache
+prune examples/adapter_skeleton/.mypy_cache
+prune examples/adapter_skeleton/example_context_adapter.egg-info
+prune examples/adapter_skeleton/src/example_context_adapter.egg-info
+prune conformance/fixtures/git/repo-one
+prune conformance/fixtures/git/repo-two
+exclude conformance/fixtures/raw_chatgpt/export.zip
 global-exclude *.pyc *.pyo
 recursive-exclude * __pycache__
