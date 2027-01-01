@@ -1,0 +1,300 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" role="img" aria-labelledby="uc-flow-title-dark uc-flow-desc-dark">
+  <title id="uc-flow-title-dark">Unified Context execution flow</title>
+  <desc id="uc-flow-desc-dark">Read-only sources including Markdown notes, Git repositories, workstreams, agent exports, and shell history pass through a connector or adapter where sensitive spans are screened and redacted before writing a versioned index generation that is validated and explicitly activated, keeping the previous build for rollback. Queries from the CLI or an MCP client hit the active generation and return bounded lexical or optional hybrid-vector matches with source links.</desc>
+  <style>
+    svg text { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .stage { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; fill: #9198a1; }
+    .card-title { font-size: 13px; font-weight: 600; fill: #e6edf3; }
+    .card-title-sm { font-size: 12px; font-weight: 600; fill: #e6edf3; }
+    .card-sub { font-size: 10.5px; font-weight: 400; fill: #9198a1; }
+    .pill-text { font-size: 10.5px; font-weight: 500; fill: #e6edf3; }
+    .redact-text { font-size: 10.5px; font-weight: 600; fill: #0d1117; }
+    .valid-text { font-size: 10.5px; font-weight: 600; fill: #3fb950; }
+    .rollback-text { font-size: 10.5px; font-weight: 500; fill: #d29922; }
+    .caption { font-size: 10.5px; font-weight: 500; fill: #9198a1; }
+    .footer-main { font-size: 11.5px; font-weight: 500; fill: #e6edf3; }
+    .footer-sub { font-size: 10.5px; font-weight: 400; fill: #9198a1; }
+
+    .node { fill: #0d1117; stroke: #6e7681; stroke-width: 1.25; }
+    .prev-node { fill: #161b22; stroke: #6e7681; stroke-width: 1.25; stroke-dasharray: 4 4; }
+    .bus-line { fill: none; stroke: #8b949e; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .flow-line { fill: none; stroke: #8b949e; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 4 5; }
+    .query-line { fill: none; stroke: #4493f8; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 4 5; }
+    .result-line { fill: none; stroke: #3fb950; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 4 5; }
+    .rollback-line { fill: none; stroke: #d29922; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 3 4; }
+
+    @keyframes screen-active {
+      0%, 10% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+      11.5%, 32% { stroke: #4493f8; fill: #10233a; stroke-width: 1.6; }
+      35%, 100% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+    }
+    .card-screen { animation: screen-active 9s ease-in-out infinite; }
+
+    @keyframes scan-beam {
+      0%, 11.5% { transform: translateX(0px); opacity: 0; }
+      14% { opacity: 0.9; }
+      28% { transform: translateX(160px); opacity: 0.9; }
+      31% { transform: translateX(160px); opacity: 0; }
+      100% { transform: translateX(160px); opacity: 0; }
+    }
+    .scan-beam { animation: scan-beam 9s ease-in-out infinite; }
+
+    @keyframes redact-bar {
+      0%, 15.5% { transform: scaleX(0); opacity: 0; }
+      16.5% { transform: scaleX(0.05); opacity: 1; }
+      23%, 93% { transform: scaleX(1); opacity: 1; }
+      97%, 100% { transform: scaleX(1); opacity: 0; }
+    }
+    .redact-bar { transform-box: fill-box; transform-origin: left center; animation: redact-bar 9s ease-in-out infinite; }
+
+    @keyframes redact-label {
+      0%, 22.5% { opacity: 0; }
+      25%, 93% { opacity: 1; }
+      97%, 100% { opacity: 0; }
+    }
+    .redact-label { animation: redact-label 9s ease-in-out infinite; }
+
+    @keyframes build-active {
+      0%, 40% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+      41.5%, 46% { stroke: #4493f8; fill: #10233a; stroke-width: 1.6; }
+      47.5%, 93.5% { stroke: #3fb950; fill: #0f2918; stroke-width: 1.6; }
+      97.5%, 100% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+    }
+    .card-build { animation: build-active 9s ease-in-out infinite; }
+
+    @keyframes build-check {
+      0%, 46.5% { opacity: 0; transform: scale(0.7); }
+      49.5% { opacity: 1; transform: scale(1.08); }
+      52%, 93.5% { opacity: 1; transform: scale(1); }
+      97.5%, 100% { opacity: 0; transform: scale(0.7); }
+    }
+    .build-check { transform-box: fill-box; transform-origin: center; animation: build-check 9s ease-in-out infinite; }
+
+    @keyframes valid-fade {
+      0%, 47.5% { opacity: 0; }
+      51%, 93.5% { opacity: 1; }
+      97.5%, 100% { opacity: 0; }
+    }
+    .valid-fade { animation: valid-fade 9s ease-in-out infinite; }
+
+    @keyframes question-active {
+      0%, 54% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+      55.5%, 64% { stroke: #4493f8; fill: #10233a; stroke-width: 1.6; }
+      67%, 100% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+    }
+    .card-question { animation: question-active 9s ease-in-out infinite; }
+
+    @keyframes matches-active {
+      0%, 78% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+      79.5%, 94% { stroke: #3fb950; fill: #0f2918; stroke-width: 1.6; }
+      97.5%, 100% { stroke: #6e7681; fill: #0d1117; stroke-width: 1.25; }
+    }
+    .card-matches { animation: matches-active 9s ease-in-out infinite; }
+
+    @keyframes cite-pop {
+      0%, 78.5% { fill: #6e7681; }
+      80.5%, 94% { fill: #3fb950; }
+      97.5%, 100% { fill: #6e7681; }
+    }
+    .cite-pip { animation: cite-pop 9s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+      .packet, .scan-beam { display: none !important; }
+      .redact-bar { opacity: 1; transform: scaleX(1); }
+      .redact-label, .valid-fade { opacity: 1; }
+      .card-screen { stroke: #4493f8; fill: #10233a; stroke-width: 1.4; }
+      .card-build, .card-matches { stroke: #3fb950; fill: #0f2918; stroke-width: 1.4; }
+      .build-check { opacity: 1; transform: none; }
+      .cite-pip { fill: #3fb950; }
+    }
+  </style>
+
+  <defs>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#8b949e"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#4493f8"/>
+    </marker>
+    <marker id="arrow-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#3fb950"/>
+    </marker>
+    <marker id="arrow-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#d29922"/>
+    </marker>
+    <filter id="card-shadow" x="-8%" y="-12%" width="116%" height="128%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" flood-color="#010409" flood-opacity="0.45"/>
+    </filter>
+    <clipPath id="screen-clip">
+      <rect x="269" y="113" width="182" height="142" rx="11"/>
+    </clipPath>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="958" height="428" rx="14" fill="#161b22" stroke="#6e7681" stroke-width="1"/>
+
+  <!-- Stage headers -->
+  <g id="headers">
+    <text x="24" y="35" class="stage">Your sources</text>
+    <g transform="translate(138, 20)">
+      <rect width="84" height="22" rx="11" fill="#21262d" stroke="#6e7681" stroke-width="1"/>
+      <path d="M 11.5 10.5 V 8.5 A 2.2 2.2 0 0 1 15.9 8.5 V 10.5" fill="none" stroke="#9198a1" stroke-width="1.3" stroke-linecap="round"/>
+      <rect x="9.2" y="10.5" width="9" height="6.8" rx="1.5" fill="none" stroke="#9198a1" stroke-width="1.3"/>
+      <text x="23" y="14.5" class="pill-text">read-only</text>
+    </g>
+    <text x="268" y="35" class="stage">Read &amp; screen</text>
+    <text x="502" y="35" class="stage">Versioned index</text>
+    <text x="744" y="35" class="stage">Search &amp; MCP</text>
+  </g>
+
+  <!-- Connectors (drawn strictly behind cards) -->
+  <g id="connectors">
+    <!-- Sources collector bus -->
+    <path d="M 206 84 H 224 M 206 134 H 224 M 206 184 H 224 M 206 234 H 224 M 206 284 H 224 M 224 84 V 284" class="bus-line"/>
+    <!-- Sources -> Read & screen -->
+    <path id="p-src-screen" d="M 224 184 H 261" class="flow-line" marker-end="url(#arrow-muted)"/>
+    <!-- Read & screen -> Active generation -->
+    <path id="p-screen-idx" d="M 452 184 H 495" class="flow-line" marker-end="url(#arrow-muted)"/>
+    <!-- Rollback: Previous build -> Active generation -->
+    <path id="p-rollback" d="M 576 254 V 231" class="rollback-line" marker-end="url(#arrow-warn)"/>
+    <text x="586" y="244" class="rollback-text">rollback</text>
+    <!-- Query: Your question -> Active generation -->
+    <path id="p-query" d="M 744 140 H 724 Q 717 140 717 147 V 167 Q 717 174 710 174 H 697" class="query-line" marker-end="url(#arrow-accent)"/>
+    <text x="718" y="131" text-anchor="middle" class="card-sub">query</text>
+    <!-- Result: Active generation -> Matches -->
+    <path id="p-result" d="M 690 198 H 710 Q 717 198 717 205 V 241 Q 717 248 724 248 H 737" class="result-line" marker-end="url(#arrow-ok)"/>
+    <text x="718" y="263" text-anchor="middle" class="card-sub">hits</text>
+  </g>
+
+  <!-- Cards -->
+  <g id="cards" filter="url(#card-shadow)">
+    <!-- Stage 1: Sources -->
+    <rect x="24" y="64" width="182" height="40" rx="10" class="node"/>
+    <rect x="34" y="73" width="22" height="22" rx="6" fill="#21262d"/>
+    <path d="M 40 79 H 50 M 40 84 H 50 M 40 89 H 46.5" fill="none" stroke="#9198a1" stroke-width="1.35" stroke-linecap="round"/>
+    <text x="66" y="88.5" class="card-title">Markdown notes</text>
+
+    <rect x="24" y="114" width="182" height="40" rx="10" class="node"/>
+    <rect x="34" y="123" width="22" height="22" rx="6" fill="#21262d"/>
+    <path d="M 41 129 V 139 M 49 130 C 49 135, 41 135, 41 139" fill="none" stroke="#9198a1" stroke-width="1.35" stroke-linecap="round"/>
+    <circle cx="41" cy="128.5" r="1.9" fill="#9198a1"/>
+    <circle cx="41" cy="140" r="1.9" fill="#9198a1"/>
+    <circle cx="49" cy="129.5" r="1.9" fill="#9198a1"/>
+    <text x="66" y="138.5" class="card-title">Git repos</text>
+
+    <rect x="24" y="164" width="182" height="40" rx="10" class="node"/>
+    <rect x="34" y="173" width="22" height="22" rx="6" fill="#21262d"/>
+    <rect x="39" y="178" width="4.5" height="12" rx="1.2" fill="none" stroke="#9198a1" stroke-width="1.3"/>
+    <rect x="46.5" y="178" width="4.5" height="8" rx="1.2" fill="none" stroke="#9198a1" stroke-width="1.3"/>
+    <text x="66" y="188.5" class="card-title">Workstreams</text>
+
+    <rect x="24" y="214" width="182" height="40" rx="10" class="node"/>
+    <rect x="34" y="223" width="22" height="22" rx="6" fill="#21262d"/>
+    <path d="M 40 229 H 50 V 236.5 H 44.5 L 41.5 239.5 V 236.5 H 40 Z" fill="none" stroke="#9198a1" stroke-width="1.3" stroke-linejoin="round"/>
+    <text x="66" y="238.5" class="card-title">Agent exports</text>
+
+    <rect x="24" y="264" width="182" height="40" rx="10" class="node"/>
+    <rect x="34" y="273" width="22" height="22" rx="6" fill="#21262d"/>
+    <path d="M 39.5 280.5 L 43 283.5 L 39.5 286.5 M 45 286.5 H 50.5" fill="none" stroke="#9198a1" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="66" y="288.5" class="card-title">Shell history</text>
+
+    <!-- Stage 2: Read & screen -->
+    <rect x="268" y="112" width="184" height="144" rx="12" class="node card-screen"/>
+    <rect x="282" y="124" width="136" height="22" rx="11" fill="#21262d" stroke="#6e7681" stroke-width="1"/>
+    <text x="350" y="138.5" text-anchor="middle" class="pill-text">connector / adapter</text>
+
+    <rect x="282" y="160" width="112" height="8" rx="4" fill="#484f58"/>
+    <rect x="282" y="178" width="156" height="18" rx="9" fill="#484f58"/>
+    <rect x="282" y="178" width="76" height="18" rx="9" fill="#d29922" class="redact-bar"/>
+    <text x="320" y="190.5" text-anchor="middle" class="redact-text redact-label">redacted</text>
+    <rect x="282" y="206" width="96" height="8" rx="4" fill="#484f58"/>
+    <rect x="282" y="224" width="128" height="8" rx="4" fill="#484f58"/>
+
+    <g clip-path="url(#screen-clip)">
+      <rect x="278" y="116" width="2.5" height="136" fill="#4493f8" class="scan-beam"/>
+    </g>
+
+    <!-- Stage 3: Versioned index -->
+    <rect x="502" y="144" width="188" height="80" rx="12" class="node card-build"/>
+    <rect x="514" y="155" width="22" height="22" rx="6" fill="#21262d"/>
+    <ellipse cx="525" cy="162" rx="5.5" ry="2.2" fill="none" stroke="#9198a1" stroke-width="1.3"/>
+    <path d="M 519.5 162 V 170 C 519.5 171.3, 530.5 171.3, 530.5 170 V 162" fill="none" stroke="#9198a1" stroke-width="1.3"/>
+    <g class="build-check">
+      <rect x="514" y="155" width="22" height="22" rx="6" fill="#3fb950"/>
+      <path d="M 519.5 166 L 523.2 169.7 L 530.5 162.3" fill="none" stroke="#0d1117" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text x="544" y="170" class="card-title">Active generation</text>
+    <text x="514" y="193" class="card-sub">build → validate → activate</text>
+    <text x="514" y="211" class="valid-text valid-fade">validated · activated</text>
+
+    <rect x="502" y="254" width="188" height="48" rx="10" class="prev-node"/>
+    <rect x="514" y="267" width="22" height="22" rx="6" fill="#21262d"/>
+    <path d="M 521 276 A 4.8 4.8 0 1 1 521.5 280.5 M 521 272.5 V 276.5 H 525" fill="none" stroke="#9198a1" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="544" y="276" class="card-title-sm">Previous build</text>
+    <text x="544" y="291" class="card-sub">retained for rollback</text>
+
+    <!-- Stage 4: Search & MCP -->
+    <rect x="744" y="112" width="192" height="56" rx="12" class="node card-question"/>
+    <rect x="754" y="122" width="22" height="22" rx="6" fill="#21262d"/>
+    <circle cx="764" cy="132" r="4" fill="none" stroke="#9198a1" stroke-width="1.35"/>
+    <path d="M 767.2 135.2 L 770.5 138.5" fill="none" stroke="#9198a1" stroke-width="1.4" stroke-linecap="round"/>
+    <text x="783" y="137" class="card-title">Your question</text>
+    <text x="754" y="158" class="card-sub">CLI or AI agent via MCP</text>
+
+    <rect x="744" y="198" width="192" height="104" rx="12" class="node card-matches"/>
+    <rect x="754" y="208" width="22" height="22" rx="6" fill="#21262d"/>
+    <path d="M 760 215 H 770 M 760 219 H 770 M 760 223 H 766" fill="none" stroke="#9198a1" stroke-width="1.35" stroke-linecap="round"/>
+    <text x="783" y="223" class="card-title">Matches</text>
+    <rect x="850" y="209" width="78" height="20" rx="10" fill="#21262d" stroke="#6e7681" stroke-width="1"/>
+    <text x="889" y="222.5" text-anchor="middle" class="pill-text">source links</text>
+
+    <rect x="754" y="242" width="10" height="7" rx="3.5" fill="#6e7681" class="cite-pip"/>
+    <rect x="770" y="242" width="128" height="7" rx="3.5" fill="#484f58"/>
+    <rect x="754" y="256" width="10" height="7" rx="3.5" fill="#6e7681" class="cite-pip"/>
+    <rect x="770" y="256" width="152" height="7" rx="3.5" fill="#484f58"/>
+    <rect x="754" y="270" width="10" height="7" rx="3.5" fill="#6e7681" class="cite-pip"/>
+    <rect x="770" y="270" width="104" height="7" rx="3.5" fill="#484f58"/>
+    <text x="754" y="293" class="card-sub">lexical · optional vector</text>
+  </g>
+
+  <!-- Motion packets (locked to exact path geometry via SMIL animateMotion) -->
+  <g id="packets">
+    <circle r="4.3" fill="#4493f8" stroke="#0d1117" stroke-width="1.5" opacity="0" class="packet">
+      <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.03;0.11;1" calcMode="spline" keySplines="0 0 1 1; 0.42 0 0.58 1; 0 0 1 1">
+        <mpath href="#p-src-screen"/>
+      </animateMotion>
+      <animate attributeName="opacity" dur="9s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.03;0.042;0.098;0.11;1"/>
+    </circle>
+    <circle r="4.3" fill="#4493f8" stroke="#0d1117" stroke-width="1.5" opacity="0" class="packet">
+      <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.32;0.41;1" calcMode="spline" keySplines="0 0 1 1; 0.42 0 0.58 1; 0 0 1 1">
+        <mpath href="#p-screen-idx"/>
+      </animateMotion>
+      <animate attributeName="opacity" dur="9s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.32;0.332;0.398;0.41;1"/>
+    </circle>
+    <circle r="4.3" fill="#4493f8" stroke="#0d1117" stroke-width="1.5" opacity="0" class="packet">
+      <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.58;0.68;1" calcMode="spline" keySplines="0 0 1 1; 0.42 0 0.58 1; 0 0 1 1">
+        <mpath href="#p-query"/>
+      </animateMotion>
+      <animate attributeName="opacity" dur="9s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.58;0.592;0.668;0.68;1"/>
+    </circle>
+    <circle r="4.3" fill="#3fb950" stroke="#0d1117" stroke-width="1.5" opacity="0" class="packet">
+      <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.69;0.79;1" calcMode="spline" keySplines="0 0 1 1; 0.42 0 0.58 1; 0 0 1 1">
+        <mpath href="#p-result"/>
+      </animateMotion>
+      <animate attributeName="opacity" dur="9s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.69;0.702;0.778;0.79;1"/>
+    </circle>
+  </g>
+
+  <!-- Stage captions and footer -->
+  <g id="captions-footer">
+    <text x="115" y="324" text-anchor="middle" class="caption">sources never change</text>
+    <text x="360" y="324" text-anchor="middle" class="caption">documents + turns · fail-closed</text>
+    <text x="596" y="324" text-anchor="middle" class="caption">SQLite or Postgres / pgvector</text>
+    <text x="840" y="324" text-anchor="middle" class="caption">bounded hits + source URIs</text>
+
+    <line x1="24" y1="346" x2="936" y2="346" stroke="#30363d" stroke-width="1"/>
+    <text x="480" y="376" text-anchor="middle" class="footer-main">Read once. Build a version. Search from the CLI or an MCP client. Your sources never change.</text>
+    <text x="480" y="398" text-anchor="middle" class="footer-sub">Static fallback if motion is reduced</text>
+  </g>
+</svg>
