@@ -11,6 +11,8 @@ MCP (Model Context Protocol). It never changes your source files, and each index
 build is kept as its own version, so you can validate it, switch to it, or roll
 back.
 
+![Unified Context flow: read-only sources pass through a connector or adapter into a versioned index, then queries from the CLI or an MCP client return matches with source links.](docs/assets/unified-context-flow.svg)
+
 ## What you can do
 
 - Search your Markdown notes and docs without copying them into another app.
